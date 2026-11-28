@@ -11,7 +11,8 @@ import type { JourneySourceChoice } from './journeySourceChoices';
 import { plainText } from '../mapSources/types';
 import type { JourneyTerrainBuffer } from './satelliteTerrainRenderer';
 import { JourneySkyLayers, useJourneySkyLayers } from './JourneySkyLayers';
-import { startSkyJourneyRecording, saveSkyJourneyRecording } from './journeyRecorder';
+import { startSkyJourneyRecording, saveSkyJourneyRecording, type SkyJourneyRecording } from './journeyRecorder';
+import { canShareGeneratedFile, deliverFile } from '../files/delivery';
 import './journeyViewer.css';
 
 type Phase='paused'|'preparing'|'playing'|'arming'|'recording'|'saving';
@@ -108,7 +109,7 @@ export function JourneyViewer({journey,sourceChoices,onClose}:{
   const [message,setMessage]=useState('');
   const [movie,setMovie]=useState<Blob|null>(null);
   const [canvas,setCanvas]=useState<HTMLCanvasElement|null>(null);
-  const recording=useRef<ReturnType<typeof startSkyJourneyRecording>|null>(null);
+  const recording=useRef<SkyJourneyRecording|null>(null);
   const captureSurface=useRef<HTMLCanvasElement|null>(null);
   const presented = useRef<{canvas: HTMLCanvasElement; fraction: number} | null>(null);
   const timing=useRef({index:0,count:1});
@@ -166,27 +167,28 @@ export function JourneyViewer({journey,sourceChoices,onClose}:{
   },[phase,playbackReady]);
   useEffect(()=>{
     if(phase!=='arming'||!canvas||!prepared)return;
-    let request = 0;
+    let request = 0, active = true;
     const startAtTrailhead = () => {
       if (presented.current?.canvas !== canvas || presented.current.fraction !== 0) {
         request = requestAnimationFrame(startAtTrailhead);
         return;
       }
-      try{
+      void (async()=>{try{
         const target=document.createElement('canvas');
         const scale=Math.min(1,960/Math.max(1,canvas.width,canvas.height));
         target.width=Math.max(16,16*Math.round(canvas.width*scale/16));
         target.height=Math.max(16,16*Math.round(canvas.height*scale/16));
         captureSurface.current=target;
         timing.current={index:0,count:seconds*recordingFps};
-        composeRecordingFrame(canvas,0);
-        recording.current=startSkyJourneyRecording(target,{frameRate:recordingFps,maxDurationMs:seconds*12000+60000});
+        const recorder=await startSkyJourneyRecording(target,{frameRate:recordingFps,maxDurationMs:seconds*12000+60000});
+        if(!active || !mounted.current){recorder.cancel();return;}
+        recording.current=recorder;
         composeRecordingFrame(canvas,0);
         setMessage('');setPhase('recording');
-      }catch(e){abort(e instanceof Error?e.message:'此设备无法录制视频');}
+      }catch(e){if(active)abort(e instanceof Error?e.message:'此设备无法录制视频');}})();
     };
     request = requestAnimationFrame(startAtTrailhead);
-    return ()=>cancelAnimationFrame(request);
+    return ()=>{active=false;cancelAnimationFrame(request);};
   },[phase,canvas,prepared,seconds,abort,composeRecordingFrame]);
   useEffect(()=>{
     if(phase!=='recording' && phase!=='playing')return;
@@ -213,7 +215,7 @@ export function JourneyViewer({journey,sourceChoices,onClose}:{
     // Let the compositor paint the arrival moment before asking for the final encoded chunk.
     const timer=window.setTimeout(async()=>{
       const rec=recording.current;if(!rec)return;
-      try{const blob=await rec.stop();if(mounted.current && recording.current===rec){setMovie(blob);setMessage('录像已完成，可以保存');}}
+      try{const blob=await rec.stop();if(mounted.current && recording.current===rec){setMovie(blob);setMessage(blob.type.split(';')[0]==='video/mp4'?'MP4 录像已完成，可以保存或分享':'兼容格式 WebM 录像已完成，可以保存；部分应用可能不支持该格式');}}
       catch(e){if(mounted.current)setMessage(e instanceof Error?e.message:'视频编码失败');}
       finally{if(mounted.current && recording.current===rec){recording.current=null;captureSurface.current=null;setPhase('paused');}}
     },150);
@@ -249,6 +251,17 @@ export function JourneyViewer({journey,sourceChoices,onClose}:{
     try{await saveSkyJourneyRecording(movie);setMessage('已发起保存录像');}
     catch(e){setMessage(e instanceof Error?e.message:'保存失败，可以重试');}
   };
+  const share=async()=>{
+    if(!movie)return;
+    try{
+      const mimeType=movie.type.split(';')[0];
+      const extension=mimeType==='video/mp4'?'mp4':mimeType==='video/webm'?'webm':'';
+      if(!extension)throw new Error('录像格式无效');
+      await deliverFile(new File([movie],`Shantu-sky-journey-${Date.now()}.${extension}`,{type:mimeType}),true);
+      setMessage('已发起分享录像');
+    }catch(e){setMessage(e instanceof Error?e.message:'分享失败，可以重试');}
+  };
+  const shareName=`Shantu-sky-journey-${Date.now()}.${movie?.type.split('/')[1]||'mp4'}`;
   const at=start===null ? Date.now() : journeyTimeAt(start,end??start,progress);
   const count=buffer?.total ? ` ${buffer.loaded}/${buffer.total}` : '';
   const degraded=buffer?.frameReady && buffer.frameDegraded;
@@ -342,7 +355,8 @@ export function JourneyViewer({journey,sourceChoices,onClose}:{
         </select>
         <button disabled={capture||!origin} onClick={()=>phase==='playing'||phase==='preparing'?setPhase('paused'):launch(false)}>{phase==='preparing'?'取消等待':phase==='playing'?'暂停':progress>=1?'重播':'播放'}</button>
         <button disabled={phase==='saving'||!origin} onClick={()=>capture?abort('录像已取消'):launch(true)}>{capture?'取消录像':'录制整段'}</button>
-        {movie && <button disabled={capture} onClick={()=>void save()}>保存录像</button>}
+        {movie && <><button disabled={capture} onClick={()=>void save()}>保存录像</button>
+          <button disabled={capture||!canShareGeneratedFile(shareName,movie.type.split(';')[0])} onClick={()=>void share()}>分享录像</button></>}
       </div>
       {(message||capture||!valid) && <small role="status">{message || (phase==='arming'?'正在准备起点画面…':phase==='recording'?'正在录制整段行程':phase==='saving'?'正在生成视频…':!origin?'轨迹没有可播放的线段':'到达时间须晚于出发时间')}</small>}
     </section>

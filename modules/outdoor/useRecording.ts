@@ -12,6 +12,7 @@ import {
   emptyRecording,
   readRecording,
   RECORDING_KEY,
+  resumeAfterForeground,
   resumeRecording,
   type Recording,
 } from './recording';
@@ -20,6 +21,7 @@ declare global {
     GuanyunNative?: {
       record(command: string): void;
       recordState(): string;
+      recordStateIfChanged?(): string;
       saveFile(name: string, mime: string, text: string): void;
       photoFolders?(): boolean;
       photoImportInfo?(): string;
@@ -108,9 +110,15 @@ export function useRecording() {
     setNative(!!bridge);
     if (bridge) {
       const snapshot = nativeRecordingSnapshot();
-      const read = () => {
+      const read = (force = false) => {
         try {
-          setRecord(snapshot(bridge.recordState()));
+          const raw = !force && bridge.recordStateIfChanged
+            ? bridge.recordStateIfChanged()
+            : bridge.recordState();
+          if (!raw) return;
+          const next = snapshot(raw);
+          current.current = next;
+          setRecord(next);
           nativeCommand.current = null;
         } catch {
           nativeCommand.current = null;
@@ -121,7 +129,7 @@ export function useRecording() {
           );
         }
       };
-      read();
+      read(true);
       const timer = window.setInterval(() => {
         if (!document.hidden) read();
       }, 1500);
@@ -136,15 +144,23 @@ export function useRecording() {
     }
     try {
       const restored = readRecording(localStorage.getItem(RECORDING_KEY));
-      setRecord(
-        restored.phase === 'recording'
-          ? {
-              ...restored,
-              phase: 'paused',
-              error: '上次记录中断，点击继续恢复',
-            }
-          : restored,
-      );
+      if (restored.phase === 'recording') {
+        if (document.hidden) {
+          persist({
+            ...restored,
+            phase: 'paused',
+            autoPaused: true,
+            error: '页面在后台打开；回到前台后自动继续',
+          });
+        } else {
+          persist({ ...restored, error: '上次记录中断，已自动继续；等待真实定位' });
+        }
+      } else if (restored.phase === 'paused' && restored.autoPaused && !document.hidden) {
+        persist(resumeAfterForeground(restored));
+      } else {
+        current.current = restored;
+        setRecord(restored);
+      }
     } catch {
       writable.current = false;
       setRecord((r) => ({
@@ -153,6 +169,34 @@ export function useRecording() {
       }));
     }
   }, []);
+  useEffect(() => {
+    if (native) return;
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (current.current.phase !== 'recording') return;
+        persist({
+          ...current.current,
+          phase: 'paused',
+          error: '网页版已在切入后台时暂停；回到前台后自动继续',
+          autoPaused: true,
+        });
+        return;
+      }
+      try {
+        const latest = readRecording(localStorage.getItem(RECORDING_KEY));
+        if (latest.phase !== 'paused' || latest.autoPaused !== true) {
+          current.current = latest;
+          setRecord(latest);
+          return;
+        }
+        persist(resumeAfterForeground(latest));
+      } catch (error) {
+        setRecord((r) => ({ ...r, error: (error as Error).message }));
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [native]);
   useEffect(() => {
     if (native || record.phase !== 'recording') return;
     if (!navigator.geolocation) {
@@ -163,8 +207,10 @@ export function useRecording() {
       });
       return;
     }
+    let watching = true;
     const watch = navigator.geolocation.watchPosition(
       (p) => {
+        if (!watching || current.current.phase !== 'recording') return;
         setQualityNote(
           recordingAccuracyMessage(p.coords.accuracy, maximum.current),
         );
@@ -182,27 +228,21 @@ export function useRecording() {
         );
         if (next !== current.current) persist(next);
       },
-      (e) =>
+      (e) => {
+        if (!watching || current.current.phase !== 'recording') return;
         persist({
           ...current.current,
           phase: e.code === 1 ? 'paused' : current.current.phase,
+          ...(e.code === 1 ? { autoPaused: false } : {}),
           error:
             e.code === 1 ? '定位权限被拒绝' : '定位信号暂缺；恢复后自动继续',
-        }),
+        });
+      },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 },
     );
-    const pause = () => {
-      if (document.hidden)
-        persist({
-          ...current.current,
-          phase: 'paused',
-          error: '网页版已在切入后台时暂停；安卓安装包支持后台记录',
-        });
-    };
-    document.addEventListener('visibilitychange', pause);
     return () => {
+      watching = false;
       navigator.geolocation.clearWatch(watch);
-      document.removeEventListener('visibilitychange', pause);
     };
   }, [native, record.phase]);
   const command = (
@@ -265,13 +305,17 @@ export function useRecording() {
             startedAt: Date.now(),
           }),
         );
-      } else if (action === 'resume') persist(resumeRecording(current.current));
+      } else if (action === 'resume') {
+        persist(resumeRecording(current.current));
+      }
       else if (action === 'clear') persist(emptyRecording());
-      else
+      else {
         persist({
           ...current.current,
           phase: action === 'pause' ? 'paused' : 'finished',
+          ...(action === 'pause' ? { autoPaused: false } : {}),
         });
+      }
     } catch (e) {
       setRecord((r) => ({ ...r, error: (e as Error).message }));
     }

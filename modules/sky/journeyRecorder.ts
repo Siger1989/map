@@ -6,6 +6,8 @@ const MAX_DURATION = 120_000;
 const MAX_TIMED_ENCODING_DURATION = 15 * 60_000;
 const TIMESLICE = 500;
 const VIDEO_TYPES = [
+  'video/mp4;codecs=avc1.42E01E',
+  'video/mp4',
   'video/webm;codecs=vp8',
   'video/webm;codecs=vp9',
   'video/webm',
@@ -28,8 +30,14 @@ export interface SkyJourneyRecording {
   cancel(): void;
 }
 
-export function skyJourneyRecordingSupported(): boolean {
-  return typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined' || canUseMediaRecorder();
+export async function skyJourneyRecordingSupported(width = 16, height = 16, frameRate = 24): Promise<boolean> {
+  if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return false;
+  try {
+    return !!(await VideoEncoder.isConfigSupported({
+      codec: 'avc1.42001f', width, height, bitrate: 3_000_000, framerate: frameRate,
+      latencyMode: 'realtime', hardwareAcceleration: 'no-preference',
+    })).supported;
+  } catch { return false; }
 }
 
 function canUseMediaRecorder(): boolean {
@@ -49,20 +57,21 @@ function makeRecorder(stream: MediaStream): MediaRecorder {
   throw new Error('当前设备无法编码 MP4 或 WebM 视频');
 }
 
-export function startSkyJourneyRecording(
+export async function startSkyJourneyRecording(
   canvas: HTMLCanvasElement,
   { frameRate = 24, maxDurationMs = MAX_DURATION, signal }: RecordingOptions = {},
-): SkyJourneyRecording {
+): Promise<SkyJourneyRecording> {
   signal?.throwIfAborted();
-  if (!skyJourneyRecordingSupported()) throw new Error('当前浏览器或 WebView 不支持录像');
   if (!canvas.width || !canvas.height || canvas.width * canvas.height > 3840 * 2160)
     throw new Error('录像画布尺寸无效');
   const fps = Number.isFinite(frameRate) ? Math.max(1, Math.min(30, frameRate)) : 24;
   const requestedLimit = Number.isFinite(maxDurationMs) ? Math.max(TIMESLICE, maxDurationMs) : MAX_DURATION;
   const limit = Math.min(MAX_DURATION, requestedLimit);
-  const encoder = startJourneyVideoEncoder(canvas, fps, Math.min(MAX_TIMED_ENCODING_DURATION, requestedLimit), MAX_BYTES, signal);
-  if (encoder) return encoder;
-  if (!canUseMediaRecorder()) throw new Error('当前设备无法编码视频');
+  const encoded = await startJourneyVideoEncoder(canvas, fps, Math.min(MAX_TIMED_ENCODING_DURATION, requestedLimit), MAX_BYTES, signal);
+  if (encoded) return encoded;
+  if (!canUseMediaRecorder()) throw new Error('当前设备没有可用的 H.264 编码器，无法生成录像；已保留已有录像');
+  // Compatibility path for WebViews without a WebCodecs AVC encoder. MediaRecorder's
+  // actual MIME type is retained and exposed; the file extension is never used to fake MP4.
   const stream = canvas.captureStream(fps);
   const captureTrack = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack | undefined;
   const stopTracks = () => stream.getTracks().forEach(track => track.stop());

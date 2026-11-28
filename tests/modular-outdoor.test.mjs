@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFix, emptyRecording } from '../modules/outdoor/recording.ts';
+import { appendFix, emptyRecording, resumeAfterForeground } from '../modules/outdoor/recording.ts';
 import { nativeRecordingSnapshot } from '../modules/outdoor/nativeRecordingSnapshot.ts';
 import { composeTrackOverlay } from '../modules/workbench/trackOverlay.ts';
 import { startRouteEdit } from '../modules/tracks/routeEdit.ts';
@@ -97,8 +97,37 @@ test('append reuses completed segments, rejects without allocation, and never ch
   assert.equal(next.segments[1].length, 2);
   assert.equal(JSON.stringify(old), raw);
   const gap = appendFix(old, fix(104.001, time + 121000), time + 121000);
-  assert.equal(gap.segments[1], old.segments[1]);
-  assert.equal(gap.segments.length, 3);
+  assert.equal(gap.segments[0], old.segments[0]);
+  assert.notEqual(gap.segments[1], old.segments[1]);
+  assert.equal(gap.segments.length, 2);
+  assert.equal(gap.segments[1].length, 2);
+  assert.equal(gap.segments[1][1].time - gap.segments[1][0].time, 121000);
+});
+
+test('foreground continuation resumes only an auto-paused recording without inventing fixes', () => {
+  const paused = {
+    ...emptyRecording(),
+    id: 'browser-recording',
+    startedAt: time,
+    phase: 'paused',
+    autoPaused: true,
+    segments: [[fix(103, time)]],
+    error: 'background',
+  };
+  const manualPause = { ...paused, autoPaused: false };
+  assert.equal(resumeAfterForeground(manualPause), manualPause);
+  const resumed = resumeAfterForeground(paused);
+  assert.equal(resumed.phase, 'recording');
+  assert.equal(resumed.autoPaused, false);
+  assert.equal(resumed.segments.length, 1);
+  assert.deepEqual(resumed.segments[0], paused.segments[0]);
+  assert.equal(resumed.segments.flat().length, 1);
+  const nextFix = appendFix(resumed, fix(103.001, time + 10000), time + 10000);
+  assert.equal(nextFix.segments.length, 1);
+  assert.deepEqual(nextFix.segments[0], [fix(103, time), fix(103.001, time + 10000)]);
+  assert.equal(resumeAfterForeground(paused).phase, 'recording');
+  const malformed = { ...paused, autoPaused: 'yes' };
+  assert.equal(resumeAfterForeground(malformed), malformed);
 });
 
 test('native quality and phase updates retain geometry, but changed coordinates and heights do not', () => {

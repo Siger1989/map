@@ -1125,24 +1125,29 @@ class FloatingNavigationService : Service(), LocationListener {
     private data class RecordingSnapshot(val phase: String, val segments: List<List<FloatingCoordinate>>)
 
     private fun parseRecordingSnapshot(snapshot: JSONObject): RecordingSnapshot {
-        FloatingNavigationGeometry.validatePayloadBytes(snapshot.toString().toByteArray(Charsets.UTF_8))
         val phase = snapshot.optString("phase")
         require(phase in setOf("idle", "recording", "paused", "finished")) { "记录状态无效" }
         val rawSegments = snapshot.optJSONArray("segments") ?: JSONArray()
         require(rawSegments.length() <= 100) { "记录分段超限" }
-        var pointCount = 0
+        val pointCount = (0 until rawSegments.length()).sumOf { rawSegments.optJSONArray(it)?.length()?.toLong() ?: 0L }
+        val budget = FloatingNavigationGeometry.MAX_RECORDING_POINTS
+        val interiorBudget = (budget - 2 * rawSegments.length()).coerceAtLeast(1)
+        val stride = if (pointCount <= budget) 1L else (pointCount + interiorBudget - 1L) / interiorBudget
         val segments = ArrayList<List<FloatingCoordinate>>(rawSegments.length())
         for (segmentIndex in 0 until rawSegments.length()) {
             val rawSegment = rawSegments.optJSONArray(segmentIndex) ?: throw IllegalArgumentException("记录分段无效")
-            val points = ArrayList<FloatingCoordinate>(rawSegment.length())
-            for (pointIndex in 0 until rawSegment.length()) {
-                require(++pointCount <= FloatingNavigationGeometry.MAX_RECORDING_POINTS) { "记录点数超限" }
+            val points = ArrayList<FloatingCoordinate>(minOf(rawSegment.length(), budget))
+            val last = rawSegment.length() - 1
+            var pointIndex = 0
+            while (pointIndex <= last) {
                 val point = rawSegment.optJSONObject(pointIndex) ?: throw IllegalArgumentException("记录点无效")
                 val coordinates = point.optJSONArray("coordinates") ?: throw IllegalArgumentException("记录坐标缺失")
                 require(coordinates.length() == 2 && coordinates.opt(0) is Number && coordinates.opt(1) is Number) { "记录坐标格式无效" }
                 val coordinate = FloatingCoordinate(coordinates.getDouble(0), coordinates.getDouble(1))
                 FloatingNavigationGeometry.validateCoordinate(coordinate.longitude, coordinate.latitude)
                 points += coordinate
+                if (pointIndex == last) break
+                pointIndex = minOf(pointIndex + stride, last.toLong()).toInt()
             }
             segments += points
         }

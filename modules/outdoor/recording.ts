@@ -22,6 +22,8 @@ export type Recording = {
   startedAt: number;
   segments: Fix[][];
   error: string;
+  /** True only when the browser paused this active recording on backgrounding. */
+  autoPaused?: boolean;
 };
 export const RECORDING_KEY = 'guanyun.recording.v1';
 export const emptyRecording = (): Recording => ({
@@ -50,10 +52,10 @@ export function readRecording(raw: string | null): Recording {
     typeof v.id !== 'string' ||
     !['idle', 'recording', 'paused', 'finished'].includes(v.phase) ||
     !Number.isFinite(v.startedAt) ||
+    (v.autoPaused !== undefined && typeof v.autoPaused !== 'boolean') ||
     !Array.isArray(v.segments) ||
     v.segments.length > 100 ||
-    !v.segments.every((s) => Array.isArray(s) && s.every(validFix)) ||
-    v.segments.flat().length > 6000
+    !v.segments.every((s) => Array.isArray(s) && s.every(validFix))
   )
     throw new Error('记录存档损坏，请先导出备份');
   return v;
@@ -74,15 +76,8 @@ export function appendFix(
     fix.time > now + 5000
   )
     return record;
-  if (record.segments.reduce((count, line) => count + line.length, 0) >= 6000)
-    return {
-      ...record,
-      phase: 'paused',
-      error: '已达 6000 点，请结束保存后开始新记录',
-    };
   const previous = record.segments.at(-1);
   const last = previous?.at(-1);
-  let newSegment = !previous;
   if (last) {
     const seconds = (fix.time - last.time) / 1000,
       distance = metresBetween(last.coordinates, fix.coordinates);
@@ -94,20 +89,11 @@ export function appendFix(
         : distance < 5 && seconds < 30)
     )
       return record;
-    if (seconds > 120) {
-      if (record.segments.length >= 100)
-        return {
-          ...record,
-          phase: 'paused',
-          error: '记录分段已达上限，请结束保存',
-        };
-      newSegment = true;
-    }
   }
   // Rejected fixes allocate no geometry; accepted fixes copy only the active segment.
-  const segments = newSegment
-    ? [...record.segments, [fix]]
-    : [...record.segments.slice(0, -1), [...previous!, fix]];
+  const segments = previous
+    ? [...record.segments.slice(0, -1), [...previous, fix]]
+    : [[fix]];
   return { ...record, segments, error: '' };
 }
 export function resumeRecording(record: Recording): Recording {
@@ -117,6 +103,13 @@ export function resumeRecording(record: Recording): Recording {
     ...record,
     phase: 'recording',
     error: '',
+    autoPaused: false,
     segments: [...record.segments.filter((s) => s.length), []],
   };
+}
+/** Resume only a session that was recording when the browser entered background. */
+export function resumeAfterForeground(record: Recording): Recording {
+  return record.autoPaused === true && record.phase === 'paused'
+    ? { ...record, phase: 'recording', error: '', autoPaused: false }
+    : record;
 }

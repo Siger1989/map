@@ -13,4 +13,5 @@ final class BridgePageState {
     void foreground(boolean value) { foreground = value; }
 
     boolean trustedForeground() { return foreground && trusted; }
+    boolean trustedPage() { return trusted; }
 }

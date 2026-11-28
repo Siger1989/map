@@ -41,6 +41,28 @@ test('native share capability requires the matching output bridge', () => {
     });
     assert.equal(canShareGeneratedFile('collection.zip', 'application/zip'), true);
     assert.equal(canShareGeneratedFile('Shantu-route-coordinates-123.csv', 'text/csv'), true);
+    assert.equal(canShareGeneratedFile('Shantu-sky-journey-123.mp4', 'video/mp4'), true);
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else delete globalThis.window;
+  }
+});
+
+test('Android streamed MP4 can be delivered to the system share sheet', async () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  let finishShare = null;
+  const bridge = {
+    archiveBegin(name, size) { assert.equal(name, 'Shantu-sky-journey-123.mp4'); assert.ok(size > 0); return 'ok:video'; },
+    archiveAppend(token, offset, encoded) { assert.equal(token, 'video'); assert.equal(offset, 0); assert.ok(encoded.length > 0); return 'ok'; },
+    archiveFinish(token, share) { assert.equal(token, 'video'); finishShare = share; return 'ok'; },
+    archiveCancel(token) { assert.equal(token, 'video'); },
+  };
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { GuanyunNative: bridge } });
+  try {
+    const file = new File([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])], 'Shantu-sky-journey-123.mp4', { type: 'video/mp4' });
+    assert.equal(canShareGeneratedFile(file.name, file.type), true);
+    await deliverFile(file, true);
+    assert.equal(finishShare, true);
   } finally {
     if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
     else delete globalThis.window;

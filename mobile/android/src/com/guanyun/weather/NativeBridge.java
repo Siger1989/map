@@ -102,7 +102,20 @@ final class NativeBridge {
     @JavascriptInterface public boolean offlineHas(String url) { return OfflineStore.has(activity,url); }
     @JavascriptInterface public String offlineVerify(String id) { return OfflineStore.verify(activity,id); }
     @JavascriptInterface public boolean offlineRemove(String id) { return OfflineStore.remove(activity,id); }
+    private java.lang.ref.WeakReference<String> deliveredRecording = new java.lang.ref.WeakReference<>(null);
     @JavascriptInterface public String recordState() { return RecordingStore.snapshot(activity); }
+    @JavascriptInterface public synchronized String recordStateIfChanged() {
+        String snapshot = RecordingStore.snapshot(activity);
+        if (snapshot == deliveredRecording.get()) return "";
+        deliveredRecording = new java.lang.ref.WeakReference<>(snapshot);
+        return snapshot;
+    }
+    @JavascriptInterface public String trackArchiveRead() {
+        return activity.trustedPage() ? RecordedTrackArchive.read(activity) : "";
+    }
+    @JavascriptInterface public boolean trackArchiveWrite(String value) {
+        return activity.trustedPage() && RecordedTrackArchive.write(activity, value);
+    }
     @JavascriptInterface public boolean photoFolders() { return true; }
     @JavascriptInterface public String routeOutput(String name, String encoded, boolean share) { return RouteOutput.file(activity, files, name, encoded, share); }
     @JavascriptInterface public String routeLinkShare(String url) { return RouteOutput.link(activity, url); }

@@ -110,8 +110,9 @@ export function parseSavedTracks(value: string | null): ManualTrack[] {
                       Number.isFinite(sample.altitude)),
                 ),
             ))) &&
-        v.segments.reduce((n: number, line: unknown[]) => n + line.length, 0) <=
-          MAX_TRACK_POINTS,
+        (v.source === 'recorded' ||
+          v.segments.reduce((n: number, line: unknown[]) => n + line.length, 0) <=
+            MAX_TRACK_POINTS),
     )
     .map((track) => {
       // Optional new metadata must not make an otherwise valid legacy track disappear.

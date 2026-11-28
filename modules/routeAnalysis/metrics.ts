@@ -61,7 +61,11 @@ export function analyzeRoute(track: TrackSamples): RouteMetrics {
       inSteep = false;
     for (let end = 1; end < line.length; end++) {
       const height = altitude(samples?.[end]?.altitude);
-      if (height === null || altitude(samples?.[end - 1]?.altitude) === null) {
+      const fromTime = samples?.[end - 1]?.time;
+      const toTime = samples?.[end]?.time;
+      const missingInterval = fromTime != null && toTime != null &&
+        toTime - fromTime > ANALYSIS_POLICY.maximumGapSeconds * 1000;
+      if (missingInterval || height === null || altitude(samples?.[end - 1]?.altitude) === null) {
         runStart = end;
         anchor = end;
         windowStart = end;

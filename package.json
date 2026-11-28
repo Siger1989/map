@@ -43,6 +43,7 @@
     "lucide-react": "1.31.0",
     "maplibre-contour": "^0.1.0",
     "maplibre-gl": "^6.7.0",
+    "mediabunny": "^1.66.5",
     "proj4": "2.22.0",
     "qrcode": "^1.5.4",
     "react": "19.2.6",

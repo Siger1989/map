@@ -35,6 +35,14 @@ public class MainActivity extends Activity {
         });
     }
     private boolean foreground;
+    private final android.os.Handler recordingRecovery = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable checkRecordingService = new Runnable() {
+        @Override public void run() {
+            if (!foreground) return;
+            RecordingService.recoverIfNeeded(MainActivity.this);
+            recordingRecovery.postDelayed(this, 30_000L);
+        }
+    };
     private final BridgePageState bridgePageState = new BridgePageState();
     private boolean screenRequested;
     void requestScreenOn(boolean enabled) { screenRequested = enabled; applyScreenOn(); }
@@ -43,6 +51,7 @@ public class MainActivity extends Activity {
         else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     boolean trustedForeground() { return bridgePageState.trustedForeground(); }
+    boolean trustedPage() { return bridgePageState.trustedPage(); }
     private static final String START = "https://appassets.androidplatform.net/index.html";
 
     // Default factories preserve the existing bundled APK. The isolated native
@@ -151,8 +160,38 @@ public class MainActivity extends Activity {
             if (!"true".equals(result)) MainActivity.super.onBackPressed();
         });
     }
-    @Override protected void onPause() { bridgePageState.foreground(false); foreground = false; applyScreenOn(); if(nativeBridge!=null)nativeBridge.compass.pause(); if(nativeBridge!=null)nativeBridge.motion.pause(); if(nativeBridge!=null)nativeBridge.position.pause(); webView.onPause(); webView.pauseTimers(); super.onPause(); }
-    @Override protected void onResume() { super.onResume(); bridgePageState.foreground(true); foreground = true; applyScreenOn(); if(nativeBridge!=null)nativeBridge.compass.resume(); if(nativeBridge!=null)nativeBridge.motion.resume(); if (webView != null) { webView.resumeTimers(); webView.onResume(); if(incomingPlaces!=null&&incomingPlaces.hasPending())webView.post(this::notifyIncomingPlace); } if(nativeBridge!=null)nativeBridge.position.resume(); if(locationPermissions!=null)locationPermissions.camera.resume(); }
+    @Override protected void onPause() {
+        bridgePageState.foreground(false);
+        foreground = false;
+        recordingRecovery.removeCallbacks(checkRecordingService);
+        applyScreenOn();
+        if (nativeBridge != null) {
+            nativeBridge.compass.pause();
+            nativeBridge.motion.pause();
+            nativeBridge.position.pause();
+        }
+        webView.onPause();
+        webView.pauseTimers();
+        super.onPause();
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        bridgePageState.foreground(true);
+        foreground = true;
+        applyScreenOn();
+        recordingRecovery.post(checkRecordingService);
+        if (nativeBridge != null) {
+            nativeBridge.compass.resume();
+            nativeBridge.motion.resume();
+        }
+        if (webView != null) {
+            webView.resumeTimers();
+            webView.onResume();
+            if (incomingPlaces != null && incomingPlaces.hasPending()) webView.post(this::notifyIncomingPlace);
+        }
+        if (nativeBridge != null) nativeBridge.position.resume();
+        if (locationPermissions != null) locationPermissions.camera.resume();
+    }
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (requestCode == NativeBridge.REQUEST && nativeBridge != null) nativeBridge.resolve();

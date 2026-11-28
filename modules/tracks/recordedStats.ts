@@ -2,7 +2,7 @@ import type { ManualTrack } from './drawing';
 import { metresBetween } from '../navigation/types.ts';
 import { ANALYSIS_POLICY } from '../routeAnalysis/config.ts';
 
-/** Only measured adjacent samples contribute; never bridge a pause or missing interval. */
+/** Distance follows the drawn segments. Timed and elevation statistics skip missing intervals. */
 export function recordedStats(track: Pick<ManualTrack, 'segments' | 'samples'>) {
   let start: number | null = null, end: number | null = null;
   let distance = 0, timedDistance = 0, seconds = 0, movingSeconds = 0, movingDistance = 0;

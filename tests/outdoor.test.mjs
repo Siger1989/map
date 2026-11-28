@@ -20,7 +20,7 @@ const fix = (time, x = 103, accuracy = 5) => ({
   accuracy,
   altitude: null,
 });
-test('recording filters bad fixes, preserves pauses and long signal gaps', () => {
+test('recording filters bad fixes, keeps long GPS gaps straight and manual pauses split segments', () => {
   let r = resumeRecording({ ...emptyRecording(), id: 'one', startedAt: 1000 });
   r = appendFix(r, fix(1000), 1000);
   assert.equal(r.segments[0].length, 1);
@@ -30,12 +30,16 @@ test('recording filters bad fixes, preserves pauses and long signal gaps', () =>
   r = appendFix(r, fix(10000, 103.001), 10000);
   assert.equal(r.segments[0].length, 2);
   r = resumeRecording({ ...r, phase: 'paused' });
+  assert.deepEqual(r.segments[1], []);
   r = appendFix(r, fix(20000, 104), 20000);
   assert.equal(r.segments.length, 2);
   assert.equal(r.segments[1].length, 1);
   r = appendFix(r, fix(150001, 104.001), 150001);
-  assert.equal(r.segments.length, 3);
+  assert.equal(r.segments.length, 2);
+  assert.equal(r.segments[1].length, 2);
+  assert.equal(r.segments[1][1].time - r.segments[1][0].time, 130001);
   assert.throws(() => readRecording('{"phase":"recording"}'));
+  assert.throws(() => readRecording(JSON.stringify({ ...emptyRecording(), autoPaused: 'yes' })));
 });
 const blank = () => ({
   format: 'guanyun-backup',

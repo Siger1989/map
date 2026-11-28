@@ -10,7 +10,7 @@ export function canShareGeneratedFile(name: string, mime: string) {
   if (typeof window !== 'undefined' && window.GuanyunNative) {
     const native = window.GuanyunNative;
     if (streamedTerrain(name)) return false;
-    return name.endsWith('.zip') || streamedText(name)
+    return name.endsWith('.zip') || streamedText(name) || streamedVideo(name)
       ? !!(native.archiveBegin && native.archiveAppend && native.archiveFinish && native.archiveCancel)
       : !!native.routeOutput;
   }
@@ -43,7 +43,6 @@ export async function deliverFile(
         !native.archiveCancel
       )
         throw new Error('此 APK 尚不支持完整文件输出，请安装新版');
-      if (streamedVideo(file.name) && share) throw new Error('请先保存录像再分享');
       if (streamedTerrain(file.name) && share)
         throw new Error(file.name.endsWith('.fbx') ? '请先保存 FBX 再分享' : '请先保存 STL 再分享');
       if (streamedTerrain(file.name) && file.name.endsWith('.fbx') && file.size > fbxLimit)

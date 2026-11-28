@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { recordedStats } from '../modules/tracks/recordedStats.ts';
+import { analyzeRoute } from '../modules/routeAnalysis/metrics.ts';
+import { matchPhoto } from '../modules/photos/matching.ts';
+import { appendFix, emptyRecording, resumeRecording } from '../modules/outdoor/recording.ts';
+import { recordingTransfer } from '../modules/outdoor/savedRecording.ts';
+import { exportGPX } from '../modules/dataTransfer/xmlExport.ts';
 import { recordedProfile, speedColor } from '../modules/tracks/recordedProfileData.ts';
 import { startRouteEdit, styleRouteEdit, moveEditNode, prepareRouteEdit } from '../modules/tracks/routeEdit.ts';
 import { parseSavedTracks } from '../modules/tracks/drawing.ts';
@@ -29,6 +34,25 @@ test('measured duration and speeds exclude gaps; profile keeps segment boundarie
   const p=recordedProfile(t); assert.equal(p[3].connected,false); assert.equal(p[3].speed,null); assert.equal(p[3].distance,p[2].distance);
   assert.equal(speedColor(null),'#8b9699'); assert.notEqual(speedColor(1),speedColor(40));
   const untimed=recordedStats({...t,samples:undefined}); assert.equal(untimed.elapsed,null); assert.equal(untimed.averageSpeed,null);
+});
+test('a recovered GPS fix adds straight-line distance and exports only the measured endpoints', () => {
+  const first = { time: 1000000, coordinates: [103, 30], altitude: 10, accuracy: 5 };
+  const second = { ...first, time: first.time + 300000, coordinates: [103.01, 30], altitude: 100 };
+  let record = resumeRecording({ ...emptyRecording(), id: 'signal-loss', startedAt: first.time });
+  for (const fix of [first, second]) record = appendFix(record, fix, fix.time);
+  const data = recordingTransfer(record);
+  const track = data.tracks[0];
+  assert.deepEqual(track.segments, [[first.coordinates, second.coordinates]]);
+  const stats = recordedStats(track);
+  assert.ok(stats.distance > 900 && stats.distance < 1000);
+  assert.equal(stats.gapSeconds, 300);
+  assert.equal(stats.averageSpeed, null);
+  assert.equal(stats.ascent, null);
+  assert.equal(analyzeRoute(track).maximumSlopePercent, null);
+  assert.equal(matchPhoto(track, first.time + 150000), null);
+  const xml = exportGPX(data);
+  assert.equal((xml.match(/<trkseg>/g) ?? []).length, 1);
+  assert.equal((xml.match(/<trkpt /g) ?? []).length, 2);
 });
 test('appearance saves on measured original; geometry saves a named copy with no measured data', () => {
   const styled=styleRouteEdit(startRouteEdit(t),{color:'#55d6ff',width:2,colorMode:'solid'});

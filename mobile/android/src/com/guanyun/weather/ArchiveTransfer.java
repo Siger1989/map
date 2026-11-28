@@ -31,14 +31,15 @@ final class ArchiveTransfer {
         if (token != null) return "已有压缩包正在输出";
         boolean zip = name != null && name.matches("Shantu-(route|collection)-[0-9]{1,16}\\.zip");
         boolean text = name != null && name.matches("(Shantu-workspace\\.json|Shantu-(route-coordinates-[0-9]{1,16}|coordinates-[0-9]{4}-[0-9]{2}-[0-9]{2})\\.(json|csv))");
+        boolean track = name != null && name.matches("Shantu-(recording\\.gpx|tracks\\.(gpx|kml))");
         boolean video = isSkyVideo(name);
         boolean stl = isTerrainStl(name);
         boolean fbx = isTerrainFbx(name);
-        if ((!zip && !text && !video && !stl && !fbx) || size < (zip ? 22 : video ? 12 : stl ? 134 : fbx ? FBX_MINIMUM : 2)
-                || size > (zip ? LIMIT : video ? VIDEO_LIMIT : stl ? 32 * 1024 * 1024 : fbx ? FBX_LIMIT : 100 * 1024 * 1024)) return "文件名称或大小无效";
+        if ((!zip && !text && !track && !video && !stl && !fbx) || size < (zip ? 22 : video ? 12 : stl ? 134 : fbx ? FBX_MINIMUM : 2)
+                || size > (zip || track ? LIMIT : video ? VIDEO_LIMIT : stl ? 32 * 1024 * 1024 : fbx ? FBX_LIMIT : 100 * 1024 * 1024)) return "文件名称或大小无效";
         try {
             if (!directory.isDirectory() && !directory.mkdirs()) throw new Exception();
-            File[] old = directory.listFiles(f -> f.getName().matches("[a-f0-9-]{36}\\.(zip|json|csv|webm|mp4|stl|fbx)") && System.currentTimeMillis() - f.lastModified() > 86400000L);
+            File[] old = directory.listFiles(f -> f.getName().matches("[a-f0-9-]{36}\\.(zip|json|csv|gpx|kml|webm|mp4|stl|fbx)") && System.currentTimeMillis() - f.lastModified() > 86400000L);
             if (old != null) for (File f : old) f.delete();
             token = UUID.randomUUID().toString(); this.name = name; expected = size; written = 0;
             file = new File(directory, token + name.substring(name.lastIndexOf('.'))); stream = new FileOutputStream(file); touched = System.currentTimeMillis();

@@ -150,7 +150,12 @@ public final class FloatingRecordingCoordinator {
         } catch (Exception ignored) {
             return;
         }
-        if (!enabled) { lastFloatingEnabled = false; return; }
+        android.os.PowerManager power = (android.os.PowerManager) context.getSystemService(Context.POWER_SERVICE);
+        if (!enabled || (power != null && !power.isInteractive())) {
+            lastFloatingEnabled = false;
+            lastSnapshot = null;
+            return;
+        }
         final String serialized = RecordingStore.snapshot(context);
 
         boolean changed = !Objects.equals(lastSnapshot, serialized);

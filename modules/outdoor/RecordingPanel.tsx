@@ -24,7 +24,7 @@ export function RecordingPanel({ recorder, onShow, onSavedTrack, onTrackRemapped
   const status = { idle: '未开始', recording: '记录中', paused: '已暂停', finished: '待处理' }[record.phase];
   const error = record.error || recorder.appearance.error || recorder.preferences.error || recorder.sampling.error;
   const hasStatusError = !!error || (!message && !recorder.qualityNote && locationError);
-  const act = (work: () => void) => { try { setMessage(''); work(); } catch (error) { setMessage((error as Error).message); } };
+  const act = async (work: () => unknown) => { try { setMessage(''); await work(); } catch (error) { setMessage((error as Error).message); } };
   const finish = async (keep:boolean) => {
     try {setMessage('');const id=await recorder.finish(keep,onTrackRemapped);setEnding(false);setMessage(keep?'记录已保存，可在收藏中查看':'本次记录已结束');if(id)onSavedTrack(id);}
     catch(e){setMessage((e as Error).message);}

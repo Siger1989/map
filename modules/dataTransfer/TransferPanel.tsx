@@ -31,9 +31,9 @@ export function TransferPanel({ importOnly = false, filePickerStyle = 'native', 
   const [syncLoading, setSyncLoading] = useState(false);
   const [loading, setLoading] = useState(false),
     [message, setMessage] = useState('');
-  const act = (work: () => void) => {
+  const act = async (work: () => unknown) => {
     try {
-      work();
+      await work();
       setMessage('操作完成');
     } catch (error) {
       setMessage((error as Error).message);
