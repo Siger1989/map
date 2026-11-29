@@ -65,15 +65,13 @@ test('tilting through zenith or nadir keeps the physical lens facing the pole', 
 });
 
 const p = (x,y) => ({coordinates:[x,y]});
-test('camera turns continuously through a corner while the motion arrow stays on the real edge', () => {
+test('camera stays north through a corner while the motion arrow stays on the real edge', () => {
   const model=createJourneyPlayback({name:'bend',segments:[[p(0,0),p(0,.002),p(.002,.002)]]});
   const turn = model.segments[0].points[1].distanceM;
   const frames=Array.from({length:101},(_,i)=>getJourneyPlaybackFrame(model,turn-25+i*.5,{turnRadiusM:20}));
   const deltaMax = field => Math.max(...frames.slice(1).map((f,i)=>delta(frames[i][field],f[field])));
   assert.ok(deltaMax('headingDeg')>89);
-  assert.ok(deltaMax('cameraHeadingDeg')<2.3);
-  assert.ok(Math.abs(frames[50].cameraHeadingDeg-45)<.001);
-  assert.ok(delta(frames[0].cameraHeadingDeg,0)<.001 && delta(frames.at(-1).cameraHeadingDeg,90)<.001);
+  assert.ok(frames.every(frame => frame.cameraHeadingDeg === 0));
   assert.deepEqual(getJourneyPlaybackFrame(model,turn,{turnRadiusM:20}),frames[50]);
 });
 
@@ -83,5 +81,6 @@ test('short turns across north never spin, and random seeks never blend across a
   assert.ok(delta(getJourneyPlaybackFrame(model,turn).cameraHeadingDeg,0)<.005);
   const next=getJourneyPlaybackFrame(model,model.segments[1].startDistanceM+.1,{turnRadiusM:2400});
   assert.equal(next.segmentIndex,1);
-  assert.ok(delta(next.headingDeg,next.cameraHeadingDeg)<.001);
+  assert.equal(next.cameraHeadingDeg, 0);
+  assert.ok(delta(next.arrowHeadingDeg, 270) < .01);
 });

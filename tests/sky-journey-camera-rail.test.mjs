@@ -108,7 +108,7 @@ test('gimbal keeps a recorded zigzag on the true route and suppresses camera and
   }
   const peakTurn = (list, angle) => Math.max(...list.slice(1).map((view, i) =>
     Math.abs(shortestTurn(angle(list[i]), angle(view)))));
-  assert.ok(peakTurn(views[1], view => view.camera.pose.azimuth) < .6 * peakTurn(views[0], view => view.camera.pose.azimuth));
+  assert.ok(views.every(samples => samples.every(view => view.camera.pose.azimuth === 0)));
   assert.ok(peakTurn(views[1], view => view.arrow) < .2 * peakTurn(views[0], view => view.arrow));
 });
 
@@ -125,6 +125,7 @@ test('gimbal stays on frame through a hairpin, at the dateline, and after backwa
   const dot = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
   for (let i = 0; i <= 240; i++) {
     const { frame, camera } = sample(lastStation * i / 240);
+    assert.equal(camera.pose.azimuth, 0);
     const eye = earthPosition(...camera.position, camera.altitude);
     const arrow = earthPosition(...frame.coordinates, camera.subjectAltitude + 2.5);
     const vector = arrow.map((value, j) => value - eye[j]);

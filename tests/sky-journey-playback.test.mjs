@@ -118,7 +118,7 @@ test("planned adapter joins shared endpoints and omits temporary saved-track bri
   assert.deepEqual(savedPlan.segments[0].at(-1).coordinates, first.coordinates.at(-1));
   assert.deepEqual(savedPlan.segments[1][0].coordinates, second.coordinates[0]);
 });
-test("launch and finish remain 90 metres behind their own local heading even at the date line", () => {
+test("launch and finish remain 90 metres south of the route point even at the date line", () => {
   const route = createJourneyPlayback({ name: "crossing", segments: [
     [point(179.9998, 0, 10), point(-179.998, 0, 20)],
   ] });
@@ -141,11 +141,12 @@ test("a hairpin and nearby parallel segment use their own forward edges independ
   assert.ok(getJourneyPlaybackFrame(model, bend - 2).headingDeg < 100);
   assert.ok(getJourneyPlaybackFrame(model, bend).headingDeg > 250);
   const outbound = getJourneyPlaybackFrame(model, bend + 2);
-  assert.ok(outbound.cameraCoordinates[0] > outbound.coordinates[0]);
+  assert.ok(outbound.cameraCoordinates[1] < outbound.coordinates[1]);
   const next = getJourneyPlaybackFrame(model, boundary + 1);
   assert.equal(next.segmentIndex, 1);
   assert.ok(next.headingDeg > 250);
-  assert.ok(Math.abs(next.cameraCoordinates[1] - .00012) < 0.000001);
+  assert.ok(next.cameraCoordinates[1] < next.coordinates[1]);
+  assert.ok(Math.abs(next.cameraCoordinates[0] - next.coordinates[0]) < .000001);
 });
 
 const optics = { horizontalFov: 32, verticalFov: 65 };

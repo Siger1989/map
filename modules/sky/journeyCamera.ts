@@ -1,7 +1,6 @@
 import { metresBetween } from '../navigation/types.ts';
 import type { DeviceSkyOptics, DeviceSkyPose } from './deviceSkyCamera.ts';
 import type { JourneyPlaybackFrame, SkyJourneyCoordinate } from './journeyPlayback.ts';
-import { shortestTurn } from './skyPoseMotion.ts';
 
 const radiusM = 6_371_008.8;
 const degrees = 180 / Math.PI;
@@ -20,6 +19,7 @@ const horizonSamples = [
   distance, sinArc:Math.sin(distance/radiusM), cosArc:Math.cos(distance/radiusM),
   curvature:distance*distance/(2*radiusM),
 }));
+export const JOURNEY_CAMERA_NORTH_DEG = 0;
 export const JOURNEY_CAMERA_LAG_M = 90;
 export const JOURNEY_CAMERA_HEIGHT_M = 43;
 export const JOURNEY_CAMERA_DISTANCE_MIN_M = 55;
@@ -78,14 +78,6 @@ export function limitCameraOffset(value: number, limit: number, linearFraction =
   const magnitude = Math.abs(value);
   if (magnitude <= linear) return value;
   return Math.sign(value) * (linear + tail * Math.tanh((magnitude - linear) / tail));
-}
-
-export function journeyCameraAzimuth(frame: JourneyPlaybackFrame, position: SkyJourneyCoordinate, horizontalFov: number) {
-  const subjectBearing = journeyBearing(position, frame.coordinates);
-  if (!frame.cameraMotion) return subjectBearing;
-  const aimBearing = journeyBearing(position, frame.cameraTarget);
-  // A separate yaw axis follows the softened target while leaving room for the true arrow.
-  return wrap(subjectBearing + limitCameraOffset(shortestTurn(subjectBearing, aimBearing), horizontalFov * .4, .85));
 }
 
 export function keepJourneySubjectInFrame(pitch: number, eye: number, subject: number, distance: number, verticalFov: number, cushioned = false) {
@@ -176,11 +168,11 @@ export function resolveJourneyCamera(
       altitude = Math.max(altitude, subjectAltitude + Math.min(eyeHeight, eyeHeight < height ? 20 : 35));
     }
     const distance = metresBetween(position, frame.coordinates);
-    const azimuth = distance > 0.1 ? journeyCameraAzimuth(frame, position, optics.horizontalFov) : frame.cameraHeadingDeg ?? frame.headingDeg ?? 0;
+    const azimuth = JOURNEY_CAMERA_NORTH_DEG;
     let subjectOccluded = false;
     if (terrain && ground !== null && subjectGround !== null && subjectAltitude !== null && altitude !== null && distance > 1) {
       let minimumVisible = altitude;
-      const subjectBearing = frame.cameraMotion ? journeyBearing(position, frame.coordinates) : azimuth;
+      const subjectBearing = journeyBearing(position, frame.coordinates);
       for (const fraction of [.10, .20, .30, .40, .50, .60, .70, .80, .90, .95]) {
         const obstacle = heightAt(terrain, journeyDestination(position, subjectBearing, distance * fraction));
         if (obstacle === null) continue;
@@ -206,7 +198,7 @@ export function resolveJourneyCamera(
   let best = base;
   if (base.groundKnown && base.distance > 1 && frame.headingDeg !== null &&
       (base.subjectOccluded || base.skyFraction < targetSky - .012)) {
-    const travel = (frame.cameraHeadingDeg ?? frame.headingDeg) + 180;
+    const travel = JOURNEY_CAMERA_NORTH_DEG + 180;
     const reducedEye = Math.min(height, JOURNEY_MIN_EYE_HEIGHT_M);
     const boom = frame.cameraLagM;
     const setback = boom + clamp((targetSky - base.skyFraction) * 400, 13, 67);

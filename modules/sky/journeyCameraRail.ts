@@ -1,6 +1,6 @@
 import type { DeviceSkyOptics, DeviceSkyPose } from './deviceSkyCamera.ts';
 import { metresBetween } from '../navigation/types.ts';
-import { JOURNEY_MIN_EYE_HEIGHT_M, journeyCameraAzimuth, journeyDestination, keepJourneySubjectInFrame, resolveJourneyCamera, type JourneyCameraTerrain } from './journeyCamera.ts';
+import { JOURNEY_MIN_EYE_HEIGHT_M, JOURNEY_CAMERA_NORTH_DEG, journeyDestination, keepJourneySubjectInFrame, resolveJourneyCamera, type JourneyCameraTerrain } from './journeyCamera.ts';
 import { getJourneySegmentFrame, type JourneyPlaybackFrame, type JourneyPlaybackModel } from './journeyPlayback.ts';
 
 interface FollowView {
@@ -25,8 +25,7 @@ export function createJourneyCameraRail() {
   function resolve(route: JourneyPlaybackModel, frame: JourneyPlaybackFrame, optics: DeviceSkyOptics,
     terrain: JourneyCameraTerrain, revision: number): FollowView {
     const segment = route.segments[frame.segmentIndex];
-    const heading = frame.cameraHeadingDeg;
-    if (!segment || heading === null || frame.cameraLagM === 0) return resolveJourneyCamera(frame, optics, terrain);
+    if (!segment || frame.headingDeg === null || frame.cameraLagM === 0) return resolveJourneyCamera(frame, optics, terrain);
     const key = [frame.segmentIndex, frame.cameraLagM, frame.cameraHeightM, frame.cameraTurnRadiusM,
       optics.horizontalFov, optics.verticalFov].join('/');
     if (model !== route || motion !== frame.cameraMotion || key !== settingsKey) {
@@ -68,7 +67,7 @@ export function createJourneyCameraRail() {
     }
     if (!weight) return resolveJourneyCamera(frame, optics, terrain);
     distance /= weight;
-    const position = journeyDestination(frame.cameraTarget, heading + 180, distance);
+    const position = journeyDestination(frame.cameraTarget, JOURNEY_CAMERA_NORTH_DEG + 180, distance);
     const ground = terrain.heightAt(...position);
     const sampledSubject = terrain.heightAt(...frame.coordinates);
     const subject = sampledSubject !== null && Number.isFinite(sampledSubject) ? sampledSubject : frame.elevationM;
@@ -83,7 +82,7 @@ export function createJourneyCameraRail() {
     if (subjectAltitude !== null)
       pitch = keepJourneySubjectInFrame(pitch, altitude, subjectAltitude, motion ? metresBetween(position, frame.coordinates) : distance,
         optics.verticalFov, Boolean(motion));
-    return { position, altitude, subjectAltitude, pose: { azimuth: journeyCameraAzimuth(frame, position, optics.horizontalFov), altitude: pitch, roll: 0 } };
+    return { position, altitude, subjectAltitude, pose: { azimuth: JOURNEY_CAMERA_NORTH_DEG, altitude: pitch, roll: 0 } };
   }
   return { resolve };
 }

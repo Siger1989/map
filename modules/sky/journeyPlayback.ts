@@ -1,6 +1,6 @@
 import { metresBetween, type PlannedRoute } from "../navigation/types.ts";
 import type { ManualTrack } from "../tracks/drawing.ts";
-import { journeyBearing, journeyDestination, JOURNEY_CAMERA_HEIGHT_M, JOURNEY_CAMERA_LAG_M, limitCameraOffset, normalizeJourneyCameraDistance } from "./journeyCamera.ts";
+import { journeyBearing, journeyDestination, JOURNEY_CAMERA_NORTH_DEG, JOURNEY_CAMERA_HEIGHT_M, JOURNEY_CAMERA_LAG_M, limitCameraOffset, normalizeJourneyCameraDistance } from "./journeyCamera.ts";
 import { createJourneyGimbal, JOURNEY_GIMBAL_RADIUS_SECONDS } from "./journeyGimbal.ts";
 import { indexJourneyTurns, journeyCameraHeading, type JourneyTurn } from "./journeyHeadingProfile.ts";
 
@@ -317,8 +317,7 @@ export function getJourneySegmentFrame(
   const cameraMotion = cameraLagM > 0 && headingDeg !== null ? settings.cameraMotion : undefined;
   const gimbal = cameraMotion?.sample(segment, distanceM);
   const stationInSegment = distanceM - segment.startDistanceM;
-  const cameraHeadingDeg = gimbal?.headingDeg ?? (headingDeg === null ? null :
-    journeyCameraHeading(segment.turns, stationInSegment, headingDeg, cameraTurnRadiusM));
+  const cameraHeadingDeg = JOURNEY_CAMERA_NORTH_DEG;
   let cameraTarget: SkyJourneyCoordinate = frame.coordinates;
   if (gimbal) {
     // Keep the subject in front of the boom even when the stabilized target shortcuts a tight hairpin.
@@ -327,7 +326,7 @@ export function getJourneySegmentFrame(
     cameraTarget = offset > bounded
       ? interpolateCoordinates(frame.coordinates, gimbal.coordinates, bounded / offset) : gimbal.coordinates;
   }
-  const cameraCoordinates = cameraHeadingDeg === null ? frame.coordinates
+  const cameraCoordinates = headingDeg === null ? frame.coordinates
     : journeyDestination(cameraTarget, cameraHeadingDeg + 180, cameraLagM);
   const arrowHeadingDeg = headingDeg !== null && cameraMotion ? journeyCameraHeading(
     segment.turns, stationInSegment, headingDeg, Math.min(35, cameraMotion.metresPerSecond * .14),

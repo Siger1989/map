@@ -9,6 +9,17 @@ const line = lengthKm => createJourneyPlayback({segments:[[
   {coordinates:[103.57,30.9]}, {coordinates:[103.57+lengthKm/95.4,30.9]},
 ]]});
 
+test('an eastbound route loads the terrain north of the camera', () => {
+  const model = createJourneyPlayback({ segments: [[
+    { coordinates: [.005, -.003] }, { coordinates: [.02, -.003] },
+  ]] });
+  const frame = getJourneyPlaybackFrame(model, 0);
+  const { middle } = journeyGroundFootprint({ model, frame }, 28);
+  assert.ok(Math.abs(frame.arrowHeadingDeg - 90) < .01);
+  const northTile = tileAt(.005, .001, 15);
+  assert.ok(middle.some(tile => tile.key === northTile.key));
+});
+
 test('a typical 7.34 km itinerary warms its entire route, including the final high resolution tile',()=>{
   const route=line(7.34), window=planJourneyWindow(route,0);
   assert.equal(window.end, route.totalDistanceM);
