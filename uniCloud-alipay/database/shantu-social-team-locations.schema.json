@@ -1,0 +1,32 @@
+{
+  "bsonType": "object",
+  "description": "山兔队内经成员授权的最后定位",
+  "required": ["recipients", "expiresAt", "stoppedAt", "teamId", "sharerToken", "recipientTokens"],
+  "permission": {
+    "read": false,
+    "create": false,
+    "update": false,
+    "delete": false
+  },
+  "properties": {
+    "_id": { "bsonType": "string" },
+    "recipients": {
+      "bsonType": "array",
+      "items": { "bsonType": "string" }
+    },
+    "expiresAt": { "bsonType": "string" },
+    "stoppedAt": { "bsonType": "number" },
+    "teamId": { "bsonType": "string" },
+    "sharerToken": { "bsonType": "string" },
+    "recipientTokens": { "bsonType": "object" },
+    "fix": {
+      "bsonType": ["object", "null"],
+      "required": ["lng", "lat", "time"],
+      "properties": {
+        "lng": { "bsonType": "number" },
+        "lat": { "bsonType": "number" },
+        "time": { "bsonType": "number" }
+      }
+    }
+  }
+}

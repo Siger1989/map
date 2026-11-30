@@ -1,0 +1,37 @@
+{
+  "bsonType": "object",
+  "description": "山兔好友关系",
+  "required": [
+    "low",
+    "high",
+    "requestedBy",
+    "status",
+    "changedAt"
+  ],
+  "permission": {
+    "read": false,
+    "create": false,
+    "update": false,
+    "delete": false
+  },
+  "properties": {
+    "_id": {
+      "bsonType": "string"
+    },
+    "low": {
+      "bsonType": "string"
+    },
+    "high": {
+      "bsonType": "string"
+    },
+    "requestedBy": {
+      "bsonType": "string"
+    },
+    "status": {
+      "bsonType": "string"
+    },
+    "changedAt": {
+      "bsonType": "string"
+    }
+  }
+}

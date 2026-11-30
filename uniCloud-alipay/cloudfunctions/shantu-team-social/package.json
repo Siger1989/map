@@ -1,0 +1,10 @@
+{
+  "name": "shantu-team-social",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.js",
+  "cloudfunction-config": {
+    "path": "/shantu-social",
+    "runtime": "Nodejs18"
+  }
+}

@@ -76,6 +76,7 @@ class NativeReactActivity : MainActivity() {
                 maps?.handleMessage(json)
             }
         }, "ShantuNativeMap")
+        content.addJavascriptInterface(SocialLocationService.Bridge(this), SocialLocationService.BRIDGE_NAME)
         skyCamera = SkyCameraBridge(this, root, content) { covered ->
             mapRoot.visibility = if (covered) View.INVISIBLE else View.VISIBLE
         }.also {

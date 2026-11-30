@@ -1,0 +1,41 @@
+{
+  "bsonType": "object",
+  "description": "山兔队伍邀请",
+  "required": [
+    "from",
+    "to",
+    "teamId",
+    "inviterToken",
+    "pending",
+    "createdAt"
+  ],
+  "permission": {
+    "read": false,
+    "create": false,
+    "update": false,
+    "delete": false
+  },
+  "properties": {
+    "_id": {
+      "bsonType": "string"
+    },
+    "from": {
+      "bsonType": "string"
+    },
+    "to": {
+      "bsonType": "string"
+    },
+    "teamId": {
+      "bsonType": "string"
+    },
+    "inviterToken": {
+      "bsonType": "string"
+    },
+    "pending": {
+      "bsonType": "string"
+    },
+    "createdAt": {
+      "bsonType": "string"
+    }
+  }
+}

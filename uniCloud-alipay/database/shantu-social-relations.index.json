@@ -1,0 +1,48 @@
+[
+  {
+    "IndexName": "by_low_status_activity",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {
+          "Name": "low",
+          "Direction": "1",
+          "Type": "varchar"
+        },
+        {
+          "Name": "status",
+          "Direction": "1",
+          "Type": "varchar"
+        },
+        {
+          "Name": "changedAt",
+          "Direction": "-1",
+          "Type": "varchar"
+        }
+      ],
+      "MgoIsUnique": false
+    }
+  },
+  {
+    "IndexName": "by_high_status_activity",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {
+          "Name": "high",
+          "Direction": "1",
+          "Type": "varchar"
+        },
+        {
+          "Name": "status",
+          "Direction": "1",
+          "Type": "varchar"
+        },
+        {
+          "Name": "changedAt",
+          "Direction": "-1",
+          "Type": "varchar"
+        }
+      ],
+      "MgoIsUnique": false
+    }
+  }
+]

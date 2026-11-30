@@ -78,6 +78,8 @@ import { basemapConfiguration } from '@/modules/cartography/basemaps';
 import { usesSentinel, usesTianditu, SENTINEL_MAXZOOM, SENTINEL_NAME } from '@/modules/cartography/sentinel';
 import { tiandituBase, TIANDITU_LAYERS } from '@/modules/cartography/tianditu';
 import { ControlDock, type ControlPanel } from '@/modules/controls/ControlDock';
+import { FriendsPanel } from '@/modules/social/FriendsPanel';
+import { fixTime, TeamLocationControl, TeamPanel, useTeammates } from '@/modules/social/teammates';
 import { INDUSTRY_TOOLS_ENABLED, mountIndustryToolsPanel, showIndustryToolsEntry } from '@/config/features';
 import { createIndustryToolsState, IndustryTools, type IndustryToolsState } from '@/modules/industry/IndustryTools';
 import { MapActions } from '@/modules/controls/MapActions';
@@ -208,6 +210,7 @@ import { QuickAdd } from '@/modules/annotations/QuickAdd';
 import type { MapHold } from '@/modules/map/MapLongPress';
 import {
   ANNOTATION_CHOICES,
+  newAnnotation,
   type Annotation,
 } from '@/modules/annotations/data';
 import { TrackPanel, TrackTools } from '@/modules/tracks/TrackPanel';
@@ -304,6 +307,9 @@ export default function Home() {
   const [mapStatus, setMapStatus] = useState('正在加载真实地形…');
   const [lockedMarkerNotice, setLockedMarkerNotice] = useState('');
   const [panel, setPanelState] = useState<ControlPanel>(null);
+  const [chatCompact, setChatCompact] = useState(false);
+  const [friendsVisit, setFriendsVisit] = useState(0);
+  const [sharedPoint, setSharedPoint] = useState<{name: string; lng: number; lat: number} | null>(null);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   useEffect(() => { if (panel !== 'about') setAppearanceOpen(false); }, [panel]);
   const [geologyDetailsOpen, setGeologyDetailsOpen] = useState(false);
@@ -650,6 +656,21 @@ export default function Home() {
     () => recordingPosition(recorder.record),
     [recorder.record],
   );
+  const team = useTeammates(panel === 'friends' || chatCompact,
+    recorder.record.phase === 'recording' && recordingFix && recordingFix.timestamp > (position.fix?.timestamp ?? 0)
+      ? recordingFix : position.fix,
+    () => { if (!position.watching && recorder.record.phase !== 'recording') position.locate(); });
+  const shareableMarkers = useMemo(() => annotations.items.map(item => ({
+    id: item.id, name: item.name, lng: item.coordinates[0], lat: item.coordinates[1],
+  })), [annotations.items]);
+  const teamPins = useMemo(() => team.snapshot.locations.map(point => ({
+    ...newAnnotation('pin', [point.lng, point.lat], null, 'teammate-' + point.id),
+    name: point.name + ' · ' + fixTime(point.time), color: '#55caba',
+  })), [team.snapshot.locations]);
+  const sharedPin = useMemo(() => sharedPoint ? [{
+    ...newAnnotation('pin', [sharedPoint.lng, sharedPoint.lat], null, 'social-received-point'),
+    name: sharedPoint.name,
+  }] : [], [sharedPoint]);
   const cameraFix = guidance.active
     ? guidance.session?.quality
       ? null
@@ -1082,8 +1103,8 @@ export default function Home() {
     return annotationOverlay.map(a => a.kind === 'pin' && photoMarkerIds.has(a.id) ? { ...a, visible: false } : a);
   }, [annotationOverlay, photoOverlay]);
   const mapAnnotations = useMemo(
-    () => [...displayedAnnotations, ...(editor.session?.pendingMarkers ?? [])],
-    [displayedAnnotations, editor.session?.pendingMarkers],
+    () => [...displayedAnnotations, ...(editor.session?.pendingMarkers ?? []), ...teamPins, ...sharedPin],
+    [displayedAnnotations, editor.session?.pendingMarkers, teamPins, sharedPin],
   );
   const mapSection = useMemo(() => section.survey ? { ...section, enabled: false } : section, [section]);
   const mapSections = useMemo(() => sections.items.filter(s => !s.settings.survey), [sections.items]);
@@ -3533,6 +3554,19 @@ export default function Home() {
                 }
               })
           )}
+        {(panel === 'friends' || chatCompact) && <FriendsPanel key={friendsVisit}
+          onReady={team.onReady} markers={shareableMarkers}
+          onCompactChange={compact => { setChatCompact(compact); setPanel(compact ? null : 'friends'); }}
+          onClose={() => { setChatCompact(false); setSharedPoint(null); setPanel('tools'); }}
+          onViewPoint={point => {
+            setSharedPoint(point);
+            userBrowse();
+            recenterCoordinates([[point.lng, point.lat]], 'marker');
+          }}
+          teamPanel={friends => <TeamPanel friends={friends} team={team}
+            onView={point => { userBrowse(); recenterCoordinates([[point.lng, point.lat]], 'marker'); }} />}
+          locationControl={peer => <TeamLocationControl peer={peer} team={team} showError
+            onView={point => { userBrowse(); recenterCoordinates([[point.lng, point.lat]], 'marker'); }} />} />}
         <ControlDock
           floatingNavigation={floatingNavigation.supported || process.env.NEXT_PUBLIC_SHANTU_APK_PREVIEW === '1' ? <FloatingNavigationControls controls={floatingNavigation} preview={process.env.NEXT_PUBLIC_SHANTU_APK_PREVIEW === '1'} /> : undefined}
           industryEnabled={showIndustryToolsEntry(INDUSTRY_TOOLS_ENABLED)}
@@ -3606,6 +3640,7 @@ export default function Home() {
           sectionReady={sectionReady}
           active={
             panel === 'layers' ||
+            panel === 'friends' ||
             (panel === 'annotations' && selectedAnnotation)
               ? null
               : panel
@@ -3702,6 +3737,10 @@ export default function Home() {
               tracks.start();
               setPanelPrepared(null);
               return;
+            }
+            if (next === 'friends' && chatCompact) {
+              setChatCompact(false);
+              setFriendsVisit(visit => visit + 1);
             }
             setPanelPrepared(next);
           }}

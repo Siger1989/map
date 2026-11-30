@@ -31,6 +31,16 @@ if (usePersonalSignature) {
     check(fingerprint == identityField("certificateSha256")) { "Personal Android signing identity mismatch; refusing an incompatible update." }
 }
 val buildStage = providers.gradleProperty("buildStage").orElse("${System.getProperty("java.io.tmpdir")}/shantu-mobile-native-build").get()
+fun socialEnvFile(name: String): String? = rootProject.file("../$name").takeIf(File::isFile)?.useLines { lines ->
+    lines.firstNotNullOfOrNull { line ->
+        val raw = Regex("""^\s*(?:export\s+)?VITE_SHANTU_SOCIAL_API_URL\s*=\s*(.*)$""").matchEntire(line)?.groupValues?.get(1)?.trim()
+            ?: return@firstNotNullOfOrNull null
+        if (raw.startsWith("\"") || raw.startsWith("'")) raw.substringAfter(raw.first()).substringBefore(raw.first())
+        else raw.substringBefore('#').trim()
+    }
+}
+val socialEndpoint = providers.environmentVariable("VITE_SHANTU_SOCIAL_API_URL").orNull?.trim()
+    ?: socialEnvFile(".env.native-hybrid.local") ?: socialEnvFile(".env.local") ?: ""
 val webAssets = rootProject.file("../mobile/dist-hybrid")
 val mergedAssets = file("$buildStage/hybrid/generated/combinedAssets")
 val sharedCadJni = file("$buildStage/hybrid/generated/cadJni")
@@ -164,6 +174,7 @@ val prepareHybridContractTests by tasks.registering(Sync::class) {
 
 android {
     namespace = "com.shantu.nativeapp"
+    buildFeatures { resValues = true }
     compileSdk = 37
     ndkVersion = "28.2.13676358"
     defaultConfig {
@@ -173,6 +184,7 @@ android {
         versionCode = if (usePersonalSignature) personalVersionCode else 1
         versionName = if (usePersonalSignature) personalVersionName else "0.1.0-hybrid-internal"
         manifestPlaceholders["hybridApplicationLabel"] = if (isolatedOldEngine) "山兔·优化" else if (personalDelivery) identityField("applicationLabel") else "山兔·混合验证"
+        resValue("string", "shantu_social_api_url", socialEndpoint)
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64") }
     }
     if (usePersonalSignature) {

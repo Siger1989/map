@@ -1,0 +1,25 @@
+{
+  "bsonType": "object",
+  "description": "山兔设备好友账号",
+  "required": [
+    "fingerprint",
+    "name"
+  ],
+  "permission": {
+    "read": false,
+    "create": false,
+    "update": false,
+    "delete": false
+  },
+  "properties": {
+    "_id": {
+      "bsonType": "string"
+    },
+    "fingerprint": {
+      "bsonType": "string"
+    },
+    "name": {
+      "bsonType": "string"
+    }
+  }
+}

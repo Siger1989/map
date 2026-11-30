@@ -1,0 +1,46 @@
+{
+  "bsonType": "object",
+  "description": "山兔好友私聊",
+  "required": [
+    "pair",
+    "from",
+    "text",
+    "time",
+    "order"
+  ],
+  "permission": {
+    "read": false,
+    "create": false,
+    "update": false,
+    "delete": false
+  },
+  "properties": {
+    "_id": {
+      "bsonType": "string"
+    },
+    "pair": {
+      "bsonType": "string"
+    },
+    "from": {
+      "bsonType": "string"
+    },
+    "text": {
+      "bsonType": "string"
+    },
+    "time": {
+      "bsonType": "number"
+    },
+    "order": {
+      "bsonType": "string"
+    },
+    "marker": {
+      "bsonType": "object",
+      "required": ["name", "lng", "lat"],
+      "properties": {
+        "name": { "bsonType": "string" },
+        "lng": { "bsonType": "number" },
+        "lat": { "bsonType": "number" }
+      }
+    }
+  }
+}

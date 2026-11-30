@@ -1,0 +1,25 @@
+{
+  "bsonType": "object",
+  "description": "山兔账号的唯一有效队伍",
+  "required": [
+    "teamId",
+    "token"
+  ],
+  "permission": {
+    "read": false,
+    "create": false,
+    "update": false,
+    "delete": false
+  },
+  "properties": {
+    "_id": {
+      "bsonType": "string"
+    },
+    "teamId": {
+      "bsonType": "string"
+    },
+    "token": {
+      "bsonType": "string"
+    }
+  }
+}

@@ -1,0 +1,110 @@
+'use strict';
+
+const { randomBytes } = require('node:crypto');
+const MAX_TEAM_SIZE = 32;
+
+function token() {
+  return randomBytes(16).toString('hex');
+}
+
+function memberToken(team, id) {
+  return team?.members?.find(member => member.id === id)?.token;
+}
+
+async function activeTeam(getMember, getTeam, id) {
+  const member = await getMember(id);
+  const team = member?.teamId ? await getTeam(member.teamId) : null;
+  return member?.token && memberToken(team, id) === member.token ? team : null;
+}
+
+function validInvite(invite, team) {
+  return invite?.pending === 'yes' && invite.teamId === team?.id &&
+    invite.inviterToken === memberToken(team, invite.from);
+}
+
+async function describeTeam(store, id) {
+  const [team, invites] = await Promise.all([
+    activeTeam(store.getTeamMember, store.getTeam, id),
+    store.listTeamInvites(id),
+  ]);
+  const teamIds = [...new Set(invites.map(invite => invite.teamId))].filter(teamId => teamId !== team?.id);
+  const teams = new Map((await store.listTeams(teamIds)).map(team => [team.id, team]));
+  if (team) teams.set(team.id, team);
+  const active = invites.filter(invite => validInvite(invite, teams.get(invite.teamId)));
+  const memberIds = team?.members.map(member => member.id) ?? [];
+  const incoming = active.filter(invite => invite.to === id && !team).map(invite => invite.from);
+  const outgoing = active.filter(invite => invite.from === id).map(invite => invite.to);
+  const ids = [...new Set([...memberIds, ...incoming, ...outgoing])];
+  const profiles = new Map((await store.listProfiles(ids)).map(({ id, name }) => [id, { id, name }]));
+  const lookup = list => list.map(id => profiles.get(id)).filter(Boolean);
+  return { members: lookup(memberIds), incoming: lookup(incoming), outgoing: lookup(outgoing), teamId: team?.id ?? null };
+}
+
+async function inviteMember(tx, id, peer, fail) {
+  const inviter = await tx.getMember(id);
+  const invited = await tx.getMember(peer);
+  if (invited?.teamId) throw fail('对方已在队伍中');
+  let team = inviter?.teamId ? await tx.getTeam(inviter.teamId) : null;
+  if (!team) {
+    const seat = { id, token: token() };
+    team = { id: token(), members: [seat] };
+    await tx.saveTeam(null, team);
+    await tx.saveMember(inviter, { ...seat, teamId: team.id });
+  } else if (memberToken(team, id) !== inviter.token) {
+    throw fail('队伍状态有变化，请刷新后重试');
+  }
+  if (team.members.length >= MAX_TEAM_SIZE) throw fail('队伍人数已满');
+  const inviteId = `${id}-${peer}`;
+  const previous = await tx.getInvite(inviteId);
+  if (validInvite(previous, team)) return;
+  await tx.saveInvite(previous, {
+    id: inviteId,
+    from: id,
+    to: peer,
+    teamId: team.id,
+    inviterToken: memberToken(team, id),
+    pending: 'yes',
+    createdAt: String(Date.now()).padStart(16, '0'),
+  });
+}
+
+async function replyToInvite(tx, id, peer, join, fail) {
+  const invite = await tx.getInvite(`${peer}-${id}`);
+  if (!invite || invite.pending !== 'yes') throw fail('找不到收到的入队邀请');
+  if (join) {
+    const me = await tx.getMember(id);
+    if (me?.teamId) throw fail('请先退出当前队伍');
+    const team = await tx.getTeam(invite.teamId);
+    if (!validInvite(invite, team)) throw fail('队伍邀请已失效');
+    if (team.members.length >= MAX_TEAM_SIZE) throw fail('队伍人数已满');
+    const seat = { id, token: token() };
+    await tx.saveTeam(team, { ...team, members: [...team.members, seat] });
+    await tx.saveMember(me, { ...seat, teamId: team.id });
+  }
+  await tx.saveInvite(invite, { ...invite, pending: 'no' });
+}
+
+async function leaveTeam(tx, id) {
+  const me = await tx.getMember(id);
+  if (!me?.teamId) return;
+  const team = await tx.getTeam(me.teamId);
+  if (memberToken(team, id) === me.token) {
+    await tx.saveTeam(team, { ...team, members: team.members.filter(member => member.id !== id) });
+  }
+  await tx.saveMember(me, { id, teamId: '', token: '' });
+}
+
+async function handleTeam(store, id, action, peer, fail) {
+  if (action !== 'team') {
+    await store.teamTransaction(tx => {
+      if (action === 'teamInvite') return inviteMember(tx, id, peer, fail);
+      if (action === 'teamLeave') return leaveTeam(tx, id);
+      return replyToInvite(tx, id, peer, action === 'teamJoin', fail);
+    });
+  }
+  return describeTeam(store, id);
+}
+
+exports.activeTeam = activeTeam;
+exports.memberToken = memberToken;
+exports.handleTeam = handleTeam;

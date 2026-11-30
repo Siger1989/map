@@ -19,6 +19,7 @@
   <!-- Imported raster services can declare HTTP. Keep the existing WebView mixed-content and origin guards. -->
   <application android:label="${hybridApplicationLabel}" tools:replace="android:label,android:usesCleartextTraffic" android:icon="@drawable/shantu_hybrid_launcher" android:roundIcon="@drawable/shantu_hybrid_launcher" android:theme="@style/ShantuHybridTheme"
     android:allowBackup="false" android:usesCleartextTraffic="true" android:hardwareAccelerated="true" android:largeHeap="true" android:supportsRtl="true" android:enableOnBackInvokedCallback="false">
+    <service android:name="com.guanyun.weather.SocialLocationService" android:exported="false" android:foregroundServiceType="location" />
     <service android:name="com.guanyun.weather.RecordingService" android:exported="false" android:foregroundServiceType="location" />
     <service android:name="com.guanyun.weather.RecordingTileService" android:exported="true"
       android:icon="@drawable/ic_recording_tile" android:label="@string/recording_tile_label"

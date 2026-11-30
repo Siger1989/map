@@ -1,0 +1,48 @@
+[
+  {
+    "IndexName": "by_from_pending_date",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {
+          "Name": "from",
+          "Direction": "1",
+          "Type": "varchar"
+        },
+        {
+          "Name": "pending",
+          "Direction": "1",
+          "Type": "varchar"
+        },
+        {
+          "Name": "createdAt",
+          "Direction": "-1",
+          "Type": "varchar"
+        }
+      ],
+      "MgoIsUnique": false
+    }
+  },
+  {
+    "IndexName": "by_to_pending_date",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {
+          "Name": "to",
+          "Direction": "1",
+          "Type": "varchar"
+        },
+        {
+          "Name": "pending",
+          "Direction": "1",
+          "Type": "varchar"
+        },
+        {
+          "Name": "createdAt",
+          "Direction": "-1",
+          "Type": "varchar"
+        }
+      ],
+      "MgoIsUnique": false
+    }
+  }
+]

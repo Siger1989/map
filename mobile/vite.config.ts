@@ -19,6 +19,9 @@ export default defineConfig(({ mode }) => {
   return ({
   worker: { format: 'es' },
   define: {
+    'process.env.NEXT_PUBLIC_SHANTU_SOCIAL_API_URL': JSON.stringify(
+      env.VITE_SHANTU_SOCIAL_API_URL || env.NEXT_PUBLIC_SHANTU_SOCIAL_API_URL || '',
+    ),
     'process.env.NEXT_PUBLIC_SHANTU_APK_PREVIEW': JSON.stringify(privatePreview ? '1' : ''),
     'process.env.NEXT_PUBLIC_TIANDITU_KEY': JSON.stringify(
       env.NEXT_PUBLIC_TIANDITU_KEY ?? '',

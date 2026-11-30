@@ -1,0 +1,20 @@
+[
+  {
+    "IndexName": "by_recipient",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        { "Name": "recipients", "Direction": "1", "Type": "array" }
+      ],
+      "MgoIsUnique": false
+    }
+  },
+  {
+    "IndexName": "by_expiry",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        { "Name": "expiresAt", "Direction": "-1", "Type": "varchar" }
+      ],
+      "MgoIsUnique": false
+    }
+  }
+]

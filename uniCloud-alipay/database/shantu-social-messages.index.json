@@ -1,0 +1,20 @@
+[
+  {
+    "IndexName": "by_pair_order",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {
+          "Name": "pair",
+          "Direction": "1",
+          "Type": "varchar"
+        },
+        {
+          "Name": "order",
+          "Direction": "-1",
+          "Type": "varchar"
+        }
+      ],
+      "MgoIsUnique": false
+    }
+  }
+]

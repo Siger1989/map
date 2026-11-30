@@ -1,0 +1,36 @@
+{
+  "bsonType": "object",
+  "description": "山兔队伍与当前成员",
+  "required": [
+    "members"
+  ],
+  "permission": {
+    "read": false,
+    "create": false,
+    "update": false,
+    "delete": false
+  },
+  "properties": {
+    "_id": {
+      "bsonType": "string"
+    },
+    "members": {
+      "bsonType": "array",
+      "items": {
+        "bsonType": "object",
+        "required": [
+          "id",
+          "token"
+        ],
+        "properties": {
+          "id": {
+            "bsonType": "string"
+          },
+          "token": {
+            "bsonType": "string"
+          }
+        }
+      }
+    }
+  }
+}
