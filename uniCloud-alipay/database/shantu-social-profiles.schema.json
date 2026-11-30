@@ -20,6 +20,12 @@
     },
     "name": {
       "bsonType": "string"
+    },
+    "avatar": {
+      "bsonType": "string"
+    },
+    "notificationDigest": {
+      "bsonType": "string"
     }
   }
 }

@@ -32,6 +32,9 @@ export type Annotation = {
   id: string;
   kind: AnnotationKind;
   name: string;
+  /** Display-only teammate data. It is never sourced from saved annotations. */
+  teamAvatar?: string;
+  teamName?: string;
   note: string;
   trackAnchor?: TrackAnchor;
   sectionAnchor?: SectionAnchor;

@@ -1,15 +1,31 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { canStartNativeStartupLocation, type NativePositionBridge } from '../position/nativePosition';
 import type { PositionFix } from '../position/types';
+import { AvatarImage, type SocialPerson } from './avatar';
 import { callSocial, nativeSocialSender, SocialRequestError, startNativeSharing } from './client';
 
-type Person = { id: string; name: string };
+type Person = SocialPerson;
 type Membership = { teamId: string | null; members: Person[]; incoming: Person[]; outgoing: Person[] };
-type TeamFix = { id: string; name: string; lng: number; lat: number; time: number; expiresAt: number };
-type Snapshot = { teamId: string | null; locations: TeamFix[]; shareWith: string[]; expiresAt: number };
+type TeamFix = Person & { lng: number; lat: number; time: number; expiresAt: number };
+type Snapshot = { teamId: string | null; locations: TeamFix[]; enabled: boolean; grantToken: string | null; expiresAt: number };
 type TeamAction = 'teamInvite' | 'teamJoin' | 'teamDecline' | 'teamLeave';
-const solo: Membership = { teamId: null, members: [], incoming: [], outgoing: [] };
-const empty: Snapshot = { teamId: null, locations: [], shareWith: [], expiresAt: 0 };
+const empty: Snapshot = { teamId: null, locations: [], enabled: true, grantToken: null, expiresAt: 0 };
 const interval = 30_000;
+
+function changePendingPreference(id: string, value?: boolean) {
+  try {
+    const key = `shantu-location-switch-pending:${id}`;
+    if (value === undefined) localStorage.removeItem(key);
+    else localStorage.setItem(key, value ? 'on' : 'off');
+  } catch { /* The live hook still preserves the pending switch while open. */ }
+}
+
+function pendingPreference(id: string) {
+  try {
+    const value = localStorage.getItem(`shantu-location-switch-pending:${id}`);
+    return value === 'on' ? true : value === 'off' ? false : undefined;
+  } catch { return undefined; }
+}
 
 export function fixTime(time: number) {
   return new Date(time).toLocaleString('zh-CN', {
@@ -24,6 +40,10 @@ function shareableFix(value: PositionFix | null) {
   return { lng: value.coordinates[0], lat: value.coordinates[1], time: value.timestamp };
 }
 
+function nativePositionBridge() {
+  return (window as Window & { GuanyunNative?: Partial<NativePositionBridge> }).GuanyunNative;
+}
+
 function stopNative() {
   try { nativeSocialSender()?.stop(); }
   catch { /* A bridge failure cannot delay revoking the cloud grant. */ }
@@ -36,7 +56,7 @@ function scopedLocations(data: Snapshot, team: Membership, self: string): Snapsh
   return {
     ...data,
     locations: data.locations.filter(point => peers.has(point.id) && point.expiresAt > now),
-    shareWith: data.expiresAt > now ? data.shareWith.filter(id => peers.has(id)) : [],
+    grantToken: data.enabled && peers.size && data.expiresAt > now ? data.grantToken : null,
   };
 }
 
@@ -44,21 +64,25 @@ export function useTeammates(open: boolean, position: PositionFix | null, locate
   const [self, setSelf] = useState('');
   const [membership, setMembership] = useState<Membership>();
   const [watchMembership, setWatchMembership] = useState(false);
-  const verified = useRef<Membership | undefined>(undefined);
-  const lastTeamId = useRef<string | null>(null);
+  const [enabled, setEnabled] = useState(true);
   const [snapshot, setSnapshot] = useState<Snapshot>(empty);
-  const latest = useRef(snapshot);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [nativeNotice, setNativeNotice] = useState('');
+  const verified = useRef<Membership | undefined>(undefined);
+  const lastTeamId = useRef<string | null>(null);
+  const latest = useRef(snapshot);
   const fix = useRef(position);
+  const locationSession = useRef('');
   fix.current = position;
   const requestFix = useRef(locate);
   requestFix.current = locate;
+  const awaitingPreference = useRef<boolean | undefined>(undefined);
+  const identity = useRef('');
+  const refreshAfterPoll = useRef(false);
   const polling = useRef(false);
   const changing = useRef(false);
   const generation = useRef(0);
-  const paused = useRef(false);
   const revokedAt = useRef(0);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -70,7 +94,6 @@ export function useTeammates(open: boolean, position: PositionFix | null, locate
   }, []);
 
   const saveMembership = useCallback((response: Membership) => {
-    // Peers are authorized only by a roster that also contains this device.
     const next = response.teamId && response.members.some(person => person.id === self)
       ? response : { ...response, teamId: null, members: [] };
     if (next.members.length < 2 || (lastTeamId.current && lastTeamId.current !== next.teamId)) {
@@ -85,14 +108,72 @@ export function useTeammates(open: boolean, position: PositionFix | null, locate
     return next;
   }, [self, saveLocations]);
 
-  const onReady = useCallback((profile: Person) => setSelf(profile.id), []);
-  const active = open || watchMembership;
+  const acceptLocations = useCallback(async (data: Snapshot, roster: Membership, current: () => boolean) => {
+    if (!current()) return;
+    if (typeof data.enabled !== 'boolean') throw new Error('队伍位置服务需要更新。');
+    if (data.teamId !== roster.teamId) {
+      stopNative();
+      saveLocations(empty);
+      setNativeNotice('');
+      verified.current = undefined;
+      setMembership(undefined);
+      return;
+    }
+    const next = scopedLocations(data, roster, self);
+    saveLocations(next);
+    setEnabled(awaitingPreference.current ?? data.enabled);
+    if (!next.enabled || !next.teamId || !next.grantToken || awaitingPreference.current === false) {
+      locationSession.current = '';
+      stopNative();
+      setNativeNotice('');
+      return;
+    }
+    const sender = nativeSocialSender();
+    if (!sender) {
+      if (locationSession.current !== next.grantToken) {
+        locationSession.current = next.grantToken;
+        const native = nativePositionBridge();
+        const allowed = native ? canStartNativeStartupLocation(native)
+          : await navigator.permissions?.query({ name: 'geolocation' }).then(result => result.state === 'granted').catch(() => false);
+        if (allowed && current()) requestFix.current();
+      }
+      return;
+    }
+    if (sender.active(next.teamId, next.grantToken)) return;
+    if (!canStartNativeStartupLocation(nativePositionBridge())) {
+      setNativeNotice('允许系统定位后即可上传。');
+      return;
+    }
+    try {
+      const notice = await startNativeSharing(next.expiresAt, next.teamId, next.grantToken, current);
+      if (current()) {
+        setNativeNotice(notice);
+        if (notice && locationSession.current !== next.grantToken) {
+          locationSession.current = next.grantToken;
+          requestFix.current();
+        }
+      }
+    } catch {
+      if (current()) setNativeNotice('后台定位尚未启动，当前仅在前台更新');
+    }
+  }, [self, saveLocations]);
+
+  const onReady = useCallback((profile: Person) => {
+    if (identity.current === profile.id) return;
+    identity.current = profile.id;
+    const pending = pendingPreference(profile.id);
+    awaitingPreference.current = pending;
+    setEnabled(pending ?? true);
+    if (pending === false) stopNative();
+    setSelf(profile.id);
+  }, []);
+  const active = open || watchMembership || membership === undefined;
   useEffect(() => {
     const expiries = snapshot.locations.map(point => point.expiresAt);
-    if (snapshot.shareWith.length) expiries.push(snapshot.expiresAt);
+    if (snapshot.grantToken) expiries.push(snapshot.expiresAt);
     if (!expiries.length || !membership) return;
     const timer = window.setTimeout(() => {
-      if (latest.current.shareWith.length && latest.current.expiresAt <= Date.now()) {
+      if (latest.current.grantToken && latest.current.expiresAt <= Date.now()) {
         stopNative();
         setNativeNotice('');
       }
@@ -100,18 +181,14 @@ export function useTeammates(open: boolean, position: PositionFix | null, locate
     }, Math.min(...expiries) - Date.now() + 5);
     return () => window.clearTimeout(timer);
   }, [snapshot, membership, self, saveLocations]);
-  const poll = useCallback(async () => {
+
+  const poll = useCallback(async function refresh(): Promise<void> {
     if (!self || polling.current || changing.current || document.hidden) return;
     const previous = verified.current;
     if (previous) {
       const pruned = scopedLocations(latest.current, previous, self);
-      if (pruned.shareWith.length !== latest.current.shareWith.length && !pruned.shareWith.length) {
-        stopNative();
-        setNativeNotice('');
-      }
-      if (pruned.locations.length !== latest.current.locations.length || pruned.shareWith.length !== latest.current.shareWith.length) {
-        saveLocations(pruned);
-      }
+      if (latest.current.grantToken && !pruned.grantToken) stopNative();
+      if (pruned.locations.length !== latest.current.locations.length || pruned.grantToken !== latest.current.grantToken) saveLocations(pruned);
     }
     const revision = generation.current;
     const current = () => alive.current && revision === generation.current;
@@ -120,56 +197,60 @@ export function useTeammates(open: boolean, position: PositionFix | null, locate
     try {
       const status = await callSocial<Membership>('team');
       if (!current()) return;
-      const next = saveMembership(status);
+      const roster = saveMembership(status);
       confirmedRoster = true;
-      if (next.teamId && next.members.length > 1) {
-        const myFix = !paused.current && latest.current.shareWith.length && !nativeSocialSender()?.active()
+      const pending = awaitingPreference.current;
+      if (roster.teamId || pending !== undefined) {
+        const base = { teamPolicy: true, teamId: roster.teamId };
+        const token = latest.current.grantToken;
+        const bridge = nativePositionBridge();
+        const permitted = !bridge || canStartNativeStartupLocation(bridge);
+        const myFix = permitted && pending === undefined && roster.teamId && token && !nativeSocialSender()?.active(roster.teamId, token)
           ? shareableFix(fix.current) : undefined;
-        const update = myFix && myFix.time > revokedAt.current ? { fix: myFix, teamId: next.teamId } : {};
         let locations: Snapshot;
         try {
-          locations = await callSocial<Snapshot>('locations', update);
+          locations = await callSocial<Snapshot>('locations', pending !== undefined ? { ...base, enabled: pending }
+            : myFix && myFix.time > revokedAt.current ? { ...base, grantToken: token, fix: myFix } : base);
         } catch (failure) {
           if (!current()) return;
           if (!(failure instanceof SocialRequestError) || failure.code !== 'LOCATION_GRANT_INACTIVE') throw failure;
           stopNative();
-          saveLocations({ ...latest.current, shareWith: [], expiresAt: 0 });
-          setNativeNotice('');
-          locations = await callSocial<Snapshot>('locations');
+          saveLocations({ ...latest.current, grantToken: null, expiresAt: 0 });
+          locations = await callSocial<Snapshot>('locations', base);
         }
         if (!current()) return;
-        if (locations.teamId !== next.teamId) {
-          // The roster and location reads crossed a leave or join on another client.
-          stopNative();
-          saveLocations(empty);
-          setNativeNotice('');
-          verified.current = undefined;
-          setMembership(undefined);
-          return;
+        if (pending !== undefined && locations.enabled === pending) {
+          awaitingPreference.current = undefined;
+          changePendingPreference(self);
         }
-        saveLocations(scopedLocations(locations, next, self));
+        await acceptLocations(locations, roster, current);
       }
-      if (!paused.current) setError('');
+      if (current()) setError('');
     } catch (failure) {
       if (current()) {
         if (!confirmedRoster) {
-          const hadTeam = !!lastTeamId.current;
           verified.current = undefined;
           saveLocations(empty);
           setMembership(undefined);
-          setError(hadTeam ? '队伍身份暂未确认，位置已隐藏。' : failure instanceof Error ? failure.message : '队伍连接失败，请重试。');
-        } else {
-          setError('队友位置暂未同步，保留仍有效的最后定位时间。');
         }
+        setError(awaitingPreference.current === false ? '本机已停止上传，联网后会同步关闭设置。'
+          : !confirmedRoster && lastTeamId.current ? '队伍身份暂未确认，位置已隐藏。'
+            : failure instanceof Error ? failure.message : '队伍位置尚未同步。');
       }
-    } finally { polling.current = false; }
-  }, [self, saveLocations, saveMembership]);
+    } finally {
+      polling.current = false;
+      if (refreshAfterPoll.current) {
+        refreshAfterPoll.current = false;
+        if (alive.current) void refresh();
+      }
+    }
+  }, [self, saveLocations, saveMembership, acceptLocations]);
 
   useEffect(() => {
     if (!self || !active) return;
-    void poll();
-    const timer = window.setInterval(poll, interval);
     const refresh = () => void poll();
+    refresh();
+    const timer = window.setInterval(refresh, interval);
     document.addEventListener('visibilitychange', refresh);
     window.addEventListener('focus', refresh);
     window.addEventListener('online', refresh);
@@ -191,7 +272,11 @@ export function useTeammates(open: boolean, position: PositionFix | null, locate
   };
   const endChange = () => {
     changing.current = false;
-    if (alive.current) setBusy(false);
+    if (alive.current) {
+      setBusy(false);
+      if (polling.current) refreshAfterPoll.current = true;
+      else void poll();
+    }
   };
 
   async function changeTeam(action: TeamAction, peer?: string) {
@@ -200,20 +285,15 @@ export function useTeammates(open: boolean, position: PositionFix | null, locate
     if (reset) {
       revokedAt.current = Date.now();
       stopNative();
-      paused.current = true;
       setNativeNotice('');
       verified.current = undefined;
       saveLocations(empty);
-      setMembership(solo);
+      setMembership(undefined);
     }
     try {
       const next = await callSocial<Membership>(action, peer ? { peer } : {});
       if (!alive.current) return false;
       saveMembership(next);
-      if (reset) {
-        revokedAt.current = Date.now();
-        paused.current = false;
-      }
       return true;
     } catch (failure) {
       if (alive.current) setError(failure instanceof Error ? failure.message : '队伍操作失败，请重试。');
@@ -221,47 +301,36 @@ export function useTeammates(open: boolean, position: PositionFix | null, locate
     } finally { endChange(); }
   }
 
-  async function toggle(peer: string) {
+  async function changeSharing(value: boolean) {
     const roster = verified.current;
-    if (!roster?.teamId || peer === self || !roster.members.some(person => person.id === peer) || !beginChange()) return;
-    const recipients = scopedLocations(latest.current, roster, self).shareWith;
-    const removing = recipients.includes(peer);
-    const nextPeers = removing ? recipients.filter(id => id !== peer) : [...recipients, peer];
-    paused.current = true;
-    if (removing) stopNative();
+    if (!roster?.teamId || !beginChange()) return;
+    const revision = generation.current;
+    const current = () => alive.current && revision === generation.current;
+    awaitingPreference.current = value;
+    changePendingPreference(self, value);
+    setEnabled(value);
+    if (!value) {
+      revokedAt.current = Date.now();
+      stopNative();
+      saveLocations({ ...latest.current, enabled: false, grantToken: null, expiresAt: 0 });
+      setNativeNotice('');
+    }
     try {
-      if (!removing) requestFix.current();
-      const myFix = removing ? undefined : shareableFix(fix.current);
-      const initialFix = myFix && myFix.time > revokedAt.current ? { fix: myFix } : {};
-      const teamId = roster.teamId;
-      const response = await callSocial<Snapshot>('locations', nextPeers.length
-        ? { teamId, shareWith: nextPeers, ...initialFix } : { teamId, stop: true });
-      if (removing && !nextPeers.length) revokedAt.current = Date.now();
-      if (!alive.current) return;
-      if (response.teamId !== teamId) {
-        saveLocations(empty);
-        stopNative();
-        verified.current = undefined;
-        setMembership(undefined);
-        setError('队伍已变更，请重新打开队伍。');
-        setNativeNotice('');
-        return;
+      if (value && !shareableFix(fix.current)) requestFix.current();
+      const next = await callSocial<Snapshot>('locations', { teamPolicy: true, teamId: roster.teamId, enabled: value });
+      if (!current()) return;
+      if (next.enabled === value) {
+        awaitingPreference.current = undefined;
+        changePendingPreference(self);
       }
-      const next = scopedLocations(response, roster, self);
-      paused.current = false;
-      saveLocations(next);
-      if (next.shareWith.length) {
-        try { setNativeNotice(await startNativeSharing(next.expiresAt)); }
-        catch { setNativeNotice('后台定位尚未启动，当前仅在前台更新'); }
-      } else setNativeNotice('');
+      await acceptLocations(next, roster, current);
     } catch (failure) {
-      if (alive.current) setError(removing ? '停止共享尚未同步，已暂停上传。联网后请重试。'
-        : failure instanceof Error ? failure.message : '开启共享失败，请重试');
-      if (!removing) paused.current = false;
+      if (current()) setError(value ? failure instanceof Error ? failure.message : '分享设置尚未同步。'
+        : '本机已停止上传，联网后会同步关闭设置。');
     } finally { endChange(); }
   }
 
-  return { self, membership, snapshot, error, nativeNotice, busy, toggle, changeTeam, onReady,
+  return { self, membership, snapshot, enabled, error, nativeNotice, busy, changeSharing, changeTeam, onReady,
     refresh: poll, hasFix: !!shareableFix(position) };
 }
 
@@ -273,14 +342,9 @@ export function TeamLocationControl({ peer, team, onView, showError }: {
 }) {
   if (!team.membership?.teamId || peer.id === team.self || !team.membership.members.some(member => member.id === peer.id)) return null;
   const point = team.snapshot.locations.find(item => item.id === peer.id && item.expiresAt > Date.now());
-  const sharing = team.snapshot.expiresAt > Date.now() && team.snapshot.shareWith.includes(peer.id);
+  if (!point && !(showError && team.error)) return null;
   return <div className="team-location-control">
-    <button type="button" disabled={team.busy} aria-pressed={sharing} onClick={() => void team.toggle(peer.id)}>
-      {sharing ? '停止共享位置' : '共享位置 4 小时'}
-    </button>
-    {point && <button type="button" onClick={() => { if (point.expiresAt > Date.now()) onView(point); }}>最后位置 <time dateTime={new Date(point.time).toISOString()}>{fixTime(point.time)}</time></button>}
-    {sharing && !team.hasFix && <small>等待设备 GPS 定位</small>}
-    {sharing && team.nativeNotice && <small>{team.nativeNotice}</small>}
+    {point && <button type="button" className="team-point" onClick={() => { if (point.expiresAt > Date.now()) onView(point); }}><AvatarImage person={point} />最后位置 <time dateTime={new Date(point.time).toISOString()}>{fixTime(point.time)}</time></button>}
     {showError && team.error && <small role="status">{team.error}</small>}
   </div>;
 }
@@ -301,9 +365,17 @@ export function TeamPanel({ friends, team, onView }: { friends: Person[]; team: 
     {team.error && <div className="friends-row"><p role="alert">{team.error}</p><button type="button" disabled={team.busy} onClick={() => void team.refresh()}>刷新队伍</button></div>}
     {status && <>
       {status.teamId ? <>
+        <div className="team-master-share">
+          <button type="button" role="switch" aria-label="共享我的位置" aria-checked={team.enabled} disabled={team.busy}
+            onClick={() => void team.changeSharing(!team.enabled)}>
+            <span>共享我的位置</span><span aria-hidden="true" className="team-switch-track" />
+          </button>
+          {team.enabled && !team.hasFix && <small>等待设备 GPS 定位</small>}
+          {team.enabled && team.nativeNotice && <small>{team.nativeNotice}</small>}
+        </div>
         <h3>队伍成员 · {members.length} 人</h3>
         {members.map(person => <div className="team-member" key={person.id}>
-          <span className="friends-person">{person.name}{person.id === team.self ? '（我）' : ''}<small>{person.id}</small></span>
+          <div className="friends-row"><AvatarImage person={person} /><span className="friends-person">{person.name}{person.id === team.self ? '（我）' : ''}<small>{person.id}</small></span></div>
           <TeamLocationControl peer={person} team={team} onView={onView} />
         </div>)}
         {confirmLeave ? <div className="friends-row team-leave">
@@ -322,6 +394,7 @@ export function TeamPanel({ friends, team, onView }: { friends: Person[]; team: 
       {!!status.incoming.length && <>
         <h3>收到的组队邀请</h3>
         {status.incoming.map(person => <div key={person.id} className="friends-row">
+          <AvatarImage person={person} />
           <span className="friends-person">{person.name}<small>{person.id}</small></span>
           <button type="button" disabled={team.busy || !!status.teamId} aria-label={`接受 ${person.name} 的组队邀请`} onClick={() => void team.changeTeam('teamJoin', person.id)}>加入</button>
           <button type="button" disabled={team.busy} aria-label={`拒绝 ${person.name} 的组队邀请`} onClick={() => void team.changeTeam('teamDecline', person.id)}>拒绝</button>

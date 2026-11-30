@@ -15,6 +15,7 @@ import { modelGeometry, modelRotation } from './modelGeometry';
 import { markerIconElement } from './icons';
 import { markerScale, markerPresentation } from './markerScale';
 import { NearbyMarker } from '../map/NearbyMarker';
+import { teamAvatarPin } from './teamAvatar';
 
 /** One world metre per geometry unit; buried solids render as transparent X-ray overlays. */
 export class AnnotationLayer implements CustomLayerInterface {
@@ -45,6 +46,7 @@ export class AnnotationLayer implements CustomLayerInterface {
     const scale = markerScale(zoom).toFixed(3);
     this.markers.forEach(marker => {
       const element = marker.getElement();
+      if (element.classList.contains('is-teammate')) return;
       element.dataset.presentation = markerPresentation(zoom, element.classList.contains('is-selected'));
       if (element.style.getPropertyValue('--marker-scale') !== scale)
         element.style.setProperty('--marker-scale', scale);
@@ -189,7 +191,9 @@ export class AnnotationLayer implements CustomLayerInterface {
       element.classList.add('annotation-marker');
       element.classList.toggle('is-point', item.kind === 'pin');
       element.classList.toggle('is-selected', item.id === this.selected);
-      element.dataset.presentation = markerPresentation(map.getZoom(), item.id === this.selected);
+      const isTeammate = item.kind === 'pin' && typeof item.teamAvatar === 'string';
+      element.classList.toggle('is-teammate', isTeammate);
+      element.dataset.presentation = isTeammate ? 'team' : markerPresentation(map.getZoom(), item.id === this.selected);
       element.classList.toggle(
         'is-underground',
         item.placement === 'underground',
@@ -214,7 +218,8 @@ export class AnnotationLayer implements CustomLayerInterface {
       label.textContent = `${item.placement === 'underground' ? '▽ ' : ''}${item.name || '未命名'}`;
       const body = document.createElement('span');
       body.className = 'annotation-marker-body';
-      body.replaceChildren(markerIconElement(item.icon), label);
+      if (isTeammate) body.appendChild(teamAvatarPin(item.teamAvatar!, item.teamName ?? item.name));
+      else body.replaceChildren(markerIconElement(item.icon), label);
       const visual = document.createElement('span');
       visual.className = 'annotation-marker-visual';
       visual.appendChild(body);
@@ -231,6 +236,14 @@ export class AnnotationLayer implements CustomLayerInterface {
         event.preventDefault();
         this.onSelect(item.id);
       };
+      if (isTeammate) {
+        element.setAttribute('role', 'img');
+        element.setAttribute('aria-label', `队友位置 ${item.name}`);
+        element.title = item.name;
+        element.removeAttribute('tabindex');
+        element.onclick = null;
+        element.onkeydown = null;
+      }
       const opacityWhenCovered = item.kind !== 'pin' && item.placement === 'underground' ? 1 : 0;
       if (existing) {
         existing.setLngLat(item.coordinates);

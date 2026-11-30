@@ -2,11 +2,13 @@ package com.shantu.nativeapp.map
 
 import android.graphics.Color as AndroidColor
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.text.TextUtils
 import android.text.TextPaint
+import android.util.Base64
 import earth.worldwind.geom.AltitudeMode
 import earth.worldwind.geom.Angle.Companion.degrees
 import earth.worldwind.geom.Offset
@@ -67,6 +69,7 @@ private data class MarkerGlyphPresentation(
     val mode: String,
     val density: Int,
     val attributes: PlacemarkAttributes,
+    val teamAvatar: String? = null,
 )
 
 /** Builds truthful WorldWind renderables from the complete Web annotation record. */
@@ -87,17 +90,18 @@ internal object NativeModelRenderer {
 
     /** Update one placemark in place; it keeps its last ready image during async texture retrieval. */
     internal fun updateMarkerPresentation(renderables: List<Renderable>, zoom: Double, cssScale: Double, resolvedMode: String): Boolean {
-        val mode = NativeMarkerPresentation.resolvedMode(zoom, resolvedMode)
         val density = NativeMarkerPresentation.densityBucket(cssScale)
         renderables.filterIsInstance<Placemark>().forEach { placemark ->
             val presentation = synchronized(placemarkPresentation) { placemarkPresentation[placemark] } ?: return@forEach
+            val mode = if (presentation.teamAvatar == null) NativeMarkerPresentation.resolvedMode(zoom, resolvedMode) else "team"
             val imageScale = NativeMarkerPresentation.imageScale(zoom, cssScale, density, mode)
             if (presentation.mode == mode && presentation.density == density) {
                 val nativePlacemark = placemark as? NativeMarkerPlacemark ?: return false
                 nativePlacemark.updateImageScale(zoom, cssScale, imageScale)
                 return@forEach
             }
-            val source = markerImage(presentation.icon, presentation.color, presentation.title, density, mode)
+            val source = presentation.teamAvatar?.let { teammateImage(it, presentation.title, presentation.color, density) }
+                ?: markerImage(presentation.icon, presentation.color, presentation.title, density, mode)
             val nextAttributes = PlacemarkAttributes(presentation.attributes).apply {
                 imageSource = source
                 this.imageScale = imageScale
@@ -310,13 +314,16 @@ internal object NativeModelRenderer {
         color: Int,
         previousMarkerPresentation: NativeMarkerFallbackPresentation?,
     ): NativeMarkerRenderResult {
-        val mode = NativeMarkerPresentation.resolvedMode(marker.optDouble("_mapZoom", Double.NaN), marker.optString("_markerMode"))
-        val title = marker.optString("name").ifBlank { marker.optString("note").ifBlank { "未命名" } }.take(120)
+        val teamAvatar = (marker.opt("teamAvatar") as? String)?.let { acceptedTeammateAvatar(it) }
+        val mode = if (teamAvatar == null) NativeMarkerPresentation.resolvedMode(marker.optDouble("_mapZoom", Double.NaN),
+            marker.optString("_markerMode")) else "team"
+        val title = if (teamAvatar == null) marker.optString("name").ifBlank { marker.optString("note").ifBlank { "未命名" } }.take(120)
+            else teammateInitial(marker.optString("teamName", marker.optString("name")))
         val icon = marker.optString("icon", "pin").takeIf { it in MARKER_IDS } ?: "pin"
         val cssScale = safeCssScale(marker.optDouble("_cssScale", 1.0))
         val density = NativeMarkerPresentation.densityBucket(cssScale)
         val attrs = PlacemarkAttributes().apply {
-            imageSource = markerImage(icon, color, title, density, mode)
+            imageSource = teamAvatar?.let { teammateImage(it, title, color, density) } ?: markerImage(icon, color, title, density, mode)
             imageScale = NativeMarkerPresentation.imageScale(marker.optDouble("_mapZoom", Double.NaN), cssScale, density, mode)
             // WorldWind defaults to center anchoring. Pin/icon/badge art reaches y=62,
             // so its bottom-center remains tied to the ground. The distance dot is centered.
@@ -329,12 +336,12 @@ internal object NativeModelRenderer {
         }
         val placemark = NativeMarkerPlacemark(
             Position(lat.degrees, wrapLongitude(lon).degrees, 0.0), attrs, mode, density,
-            previousMarkerPresentation,
+            previousMarkerPresentation.takeIf { teamAvatar == null },
         ).apply {
             altitudeMode = AltitudeMode.CLAMP_TO_GROUND
             isAlwaysOnTop = false
             synchronized(placemarkPresentation) {
-                placemarkPresentation[this] = MarkerGlyphPresentation(icon, color, title, mode, density, attrs)
+                placemarkPresentation[this] = MarkerGlyphPresentation(icon, color, title, mode, density, attrs, teamAvatar)
             }
         }
         val renderables=mutableListOf<Renderable>(placemark)
@@ -421,6 +428,71 @@ internal object NativeModelRenderer {
         "label" -> markerBadgeImage(icon,color,title,density)
         "dot" -> markerDotImage(color,density)
         else -> markerIconImage(icon,color,density)
+    }
+
+    private const val TEAM_AVATAR_PREFIX = "data:image/jpeg;base64,"
+    private val teamAvatarData = Regex("^[A-Za-z0-9+/]+={0,2}$")
+
+    private fun acceptedTeammateAvatar(avatar: String): String {
+        val encoded = avatar.removePrefix(TEAM_AVATAR_PREFIX)
+        return avatar.takeIf {
+            avatar.startsWith(TEAM_AVATAR_PREFIX) && encoded.length <= 16 * 1024 && teamAvatarData.matches(encoded)
+        } ?: ""
+    }
+
+    private fun teammateInitial(name: String): String = name.trim().let {
+        if (it.isEmpty()) "山" else String(Character.toChars(it.codePointAt(0)))
+    }
+
+    private fun decodeTeammateAvatar(avatar: String): Bitmap? {
+        if (avatar.isEmpty()) return null
+        val bytes = runCatching { Base64.decode(avatar.removePrefix(TEAM_AVATAR_PREFIX), Base64.DEFAULT) }.getOrNull() ?: return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth !in 1..128 || bounds.outHeight !in 1..128 || bounds.outMimeType != "image/jpeg") return null
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    }
+
+    private fun teammateImage(avatar: String, initial: String, color: Int, density: Int): earth.worldwind.render.image.ImageSource {
+        val key = "team:$color:$density:$initial:$avatar"
+        return markerGlyph(key) {
+            markerImageSource(key) {
+                val size = 64 * density
+                val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap).apply { scale(density.toFloat(), density.toFloat()) }
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                paint.color = color
+                val tip = android.graphics.Path().apply {
+                    moveTo(21f, 44f); lineTo(43f, 44f); lineTo(32f, 62f); close()
+                }
+                canvas.drawPath(tip, paint)
+                canvas.drawCircle(32f, 26f, 24f, paint)
+                paint.color = AndroidColor.rgb(23, 53, 43)
+                canvas.drawCircle(32f, 26f, 20f, paint)
+                val photo = decodeTeammateAvatar(avatar)
+                if (photo != null) {
+                    val side = min(photo.width, photo.height)
+                    val left = (photo.width - side) / 2
+                    val top = (photo.height - side) / 2
+                    canvas.save()
+                    canvas.clipPath(android.graphics.Path().apply { addCircle(32f, 26f, 20f, android.graphics.Path.Direction.CW) })
+                    canvas.drawBitmap(photo, android.graphics.Rect(left, top, left + side, top + side),
+                        android.graphics.RectF(12f, 6f, 52f, 46f), paint)
+                    canvas.restore()
+                    photo.recycle()
+                } else {
+                    paint.color = AndroidColor.WHITE
+                    paint.textSize = 23f
+                    paint.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    paint.textAlign = Paint.Align.CENTER
+                    canvas.drawText(initial, 32f, 26f - (paint.ascent() + paint.descent()) / 2f, paint)
+                }
+                val pixels = IntArray(size * size)
+                bitmap.getPixels(pixels, 0, size, 0, 0, size, size)
+                bitmap.recycle()
+                ArgbImage(size, size, pixels)
+            }
+        }
     }
 
     private fun markerIconImage(icon:String,color:Int,density:Int):earth.worldwind.render.image.ImageSource = markerGlyph("icon:$icon:$color:$density") {

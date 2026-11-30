@@ -3,6 +3,7 @@
 const PROFILES = 'shantu-social-profiles';
 const RELATIONS = 'shantu-social-relations';
 const MESSAGES = 'shantu-social-messages';
+const INBOX = 'shantu-social-inbox';
 const LOCATIONS = 'shantu-social-team-locations';
 const TEAMS = 'shantu-social-teams';
 const MEMBERS = 'shantu-social-team-members';
@@ -33,6 +34,12 @@ function messageOrder(row) {
   return `${timestamp(row.time)}-${row.id}`;
 }
 
+function retryableWrite(error) {
+  const code = String(error?.code ?? error?.errCode ?? '');
+  return code === '11000' || code === '112' ||
+    /duplicate key|write.?conflict|transienttransaction/i.test(String(error?.message ?? ''));
+}
+
 async function transact(db, work) {
   // The Alipay uniCloud wrapper can drop both promises in runTransaction.
   const transaction = await db.startTransaction();
@@ -57,7 +64,7 @@ function changeRow(db, collection, id, change, serialize) {
   return transact(db, async transaction => {
     const previous = await getRow(transaction, collection, id);
     const next = await change(previous, transaction);
-    if (next !== previous) await saveRow(transaction, collection, previous, serialize(next));
+    if (next !== previous) await saveRow(transaction, collection, previous, serialize(next, previous));
     return next;
   });
 }
@@ -77,23 +84,25 @@ function createStore(db) {
 
   return {
     getProfile: id => getRow(db, PROFILES, id),
-    async putProfile(id, fingerprint, name, rename) {
+    async putProfile(id, fingerprint, changes) {
       let current = await getRow(db, PROFILES, id);
       if (!current) {
         try {
-          await db.collection(PROFILES).add({ _id: id, fingerprint, name });
-          return { id, name };
+          const created = { id, fingerprint, name: `山兔 ${id.slice(-4)}`, ...changes };
+          await db.collection(PROFILES).add(toDocument(created));
+          return created;
         } catch (error) {
           current = await getRow(db, PROFILES, id);
           if (!current) throw error;
         }
       }
       if (current.fingerprint !== fingerprint) return false;
-      if (!rename || current.name === name) return current;
-      await db.collection(PROFILES).doc(id).update({ name });
-      return { id, name };
+      if (Object.entries(changes).some(([field, value]) => current[field] !== value)) {
+        await db.collection(PROFILES).doc(id).update(changes);
+      }
+      return { ...current, ...changes };
     },
-    listProfiles: ids => listByIds(PROFILES, ids, { _id: true, name: true }),
+    listProfiles: (ids, avatars = true) => listByIds(PROFILES, ids, { _id: true, name: true, ...(avatars ? { avatar: true } : {}) }),
     async listRelations(id) {
       const statuses = ['pending', 'accepted'];
       const reads = ['low', 'high'].flatMap(side => statuses.map(status =>
@@ -115,23 +124,47 @@ function createStore(db) {
         .orderBy('order', 'desc').limit(limit).get();
       return data.map(toRow);
     },
-    async addMessage(row) {
-      try {
-        await db.collection(MESSAGES).add({ ...toDocument(row), order: messageOrder(row) });
-        return row;
-      } catch (error) {
-        const saved = await getRow(db, MESSAGES, row.id);
-        if (!saved) throw error;
-        return saved;
+    async addMessage(row, recipient) {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await transact(db, async tx => {
+            const saved = await getRow(tx, MESSAGES, row.id);
+            const message = saved ?? { ...row, order: messageOrder(row) };
+            if (!saved) await saveRow(tx, MESSAGES, null, message);
+            const inboxId = `${recipient}-${message.from}`;
+            const current = await getRow(tx, INBOX, inboxId);
+            const order = message.order ?? messageOrder(message);
+            if (!current || current.order < order) {
+              await saveRow(tx, INBOX, current, {
+                id: inboxId, recipient, from: message.from, messageId: message.id, time: message.time, order,
+              });
+            }
+            return message;
+          });
+        } catch (error) {
+          if (attempt === 2 || !retryableWrite(error)) throw error;
+        }
       }
+    },
+    async listInbox(recipient) {
+      const { data } = await db.collection(INBOX).where({ recipient })
+        .orderBy('order', 'desc').limit(LIST_LIMIT * 2).get();
+      return data.map(toRow);
     },
     getLocation: id => getRow(db, LOCATIONS, id),
     changeLocation: (id, change) => changeRow(db, LOCATIONS, id, (previous, tx) => change(previous, {
       getMember: id => getRow(tx, MEMBERS, id),
       getTeam: id => getRow(tx, TEAMS, id),
-    }), row => ({
-      ...row,
+    }), (row, previous) => ({
+      id: row.id,
+      teamId: row.teamId,
+      sharerToken: row.sharerToken,
+      recipients: row.recipients,
+      recipientTokens: previous ? command.set(row.recipientTokens) : row.recipientTokens,
+      fix: previous && row.fix ? command.set(row.fix) : row.fix,
       expiresAt: timestamp(row.expiresAt),
+      stoppedAt: row.stoppedAt,
+      ...(typeof row.enabled === 'boolean' ? { enabled: row.enabled, grantToken: row.grantToken } : {}),
     })),
     listLocations: ids => listByIds(LOCATIONS, ids),
     getTeamMember: id => getRow(db, MEMBERS, id),

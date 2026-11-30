@@ -1,0 +1,23 @@
+.home-map .social-map-prompt, .home-map .social-inbox-alert {
+  position: absolute;
+  z-index: 35;
+  top: calc(var(--home-top, 0px) + var(--home-header-height, 48px) + 8px);
+  left: max(8px, var(--home-left, 0px));
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(260px, calc(100% - 96px));
+  padding: 4px 8px;
+  box-sizing: border-box;
+  background: #263027;
+  color: #fff;
+  border: 1px solid #71806c;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.social-map-prompt span, .social-inbox-alert span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.social-map-prompt button, .social-inbox-alert small { flex: none; }
+.home-map .social-map-prompt button { min-height: 36px; border: 0; background: #414e42; color: #fff; border-radius: 4px; }
+.social-inbox-alert { min-height: 40px; font-weight: 600; }
+.social-inbox-alert::before { content: ''; width: 8px; height: 8px; flex: none; background: var(--ui-accent, #d2e96d); border-radius: 50%; }
+.home-map[data-social-picking='true'] :is(.friends-panel, .control-dock) { display: none; }

@@ -256,6 +256,51 @@
 }
 .annotation-marker.is-point[data-presentation='label'] .annotation-marker-body svg { width: 14px; height: 14px; }
 .annotation-marker.is-point.is-selected[data-presentation='label'] .annotation-marker-body { outline: none; }
+.annotation-marker.is-teammate {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  pointer-events: none;
+}
+.annotation-marker.is-teammate .annotation-marker-visual {
+  padding-bottom: 10px;
+  transform: none;
+}
+.annotation-marker.is-teammate .annotation-marker-visual::after {
+  border-left-width: 7px;
+  border-right-width: 7px;
+  border-top-width: 12px;
+  filter: none;
+}
+.annotation-marker.is-teammate .annotation-marker-body {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 34px;
+  height: 34px;
+  min-height: 0;
+  padding: 0;
+  border: 3px solid var(--marker-color);
+  border-radius: 50%;
+  background: #17352b;
+}
+.annotation-team-face {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+}
+.annotation-team-face img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .annotation-location { font-size: 12px; color: #26413f; border: 1px solid #91a59d; border-radius: 6px; padding: 5px; background: #f5f8f0; }
 .annotation-location header { display: flex; align-items: center; justify-content: space-between; }
 .annotation-location header button { min-height: 44px; padding: 0 6px; font-size: 12px; }

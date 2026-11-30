@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const REPLACE = Symbol('replace value');
 
 function localDatabase() {
   const tables = new Map();
@@ -20,7 +21,15 @@ function localDatabase() {
           },
           async update(values) {
             assert.ok(rows.has(id));
-            rows.set(id, { ...rows.get(id), ...structuredClone(values) });
+            const previous = rows.get(id);
+            const updates = Object.entries(values).map(([key, value]) => {
+              if (value && typeof value === 'object' && REPLACE in value) return [key, value[REPLACE]];
+              if (value && typeof value === 'object' && !Array.isArray(value) && previous[key] === null) {
+                throw new Error('cannot add nested fields to a null value');
+              }
+              return [key, value];
+            });
+            rows.set(id, { ...previous, ...structuredClone(Object.fromEntries(updates)) });
           },
         };
       },
@@ -58,6 +67,7 @@ function localDatabase() {
       in: values => actual => values.includes(actual),
       lt: value => actual => actual < value,
       gt: value => actual => actual > value,
+      set: value => ({ [REPLACE]: value }),
     },
     runTransaction() {
       throw new Error('Alipay wrapper does not await the transaction callback');

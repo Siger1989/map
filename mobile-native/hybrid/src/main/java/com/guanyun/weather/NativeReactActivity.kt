@@ -21,6 +21,7 @@ class NativeReactActivity : MainActivity() {
     private var floatingNavigation: FloatingNavigationBridge? = null
     private var skyCamera: SkyCameraBridge? = null
     private var recordingSystem: RecordingSystemBridge? = null
+    private var socialNotifications: SocialNotifications? = null
 
     override fun createContentRoot(): FrameLayout = object : FrameLayout(this) {
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -77,6 +78,10 @@ class NativeReactActivity : MainActivity() {
             }
         }, "ShantuNativeMap")
         content.addJavascriptInterface(SocialLocationService.Bridge(this), SocialLocationService.BRIDGE_NAME)
+        socialNotifications = SocialNotifications(this).also {
+            it.accept(intent)
+            content.addJavascriptInterface(it, "ShantuChatNotifications")
+        }
         skyCamera = SkyCameraBridge(this, root, content) { covered ->
             mapRoot.visibility = if (covered) View.INVISIBLE else View.VISIBLE
         }.also {
@@ -100,6 +105,7 @@ class NativeReactActivity : MainActivity() {
     override fun onContentInsets(keyboardVisible: Boolean) { overlay?.setImeVisible(keyboardVisible) }
     override fun onResume() {
         super.onResume()
+        socialNotifications?.resume()
         skyCamera?.onResume()
         floatingNavigation?.onHostResume()
         FloatingRecordingCoordinator.onHostResume(this)
@@ -115,9 +121,12 @@ class NativeReactActivity : MainActivity() {
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        socialNotifications?.accept(intent)
+        if (trustedForeground()) content?.evaluateJavascript("window.dispatchEvent(new Event('shantu:chat-notification'))", null)
         if (intent.action == RecordingTileService.ACTION_OPEN_RECORDING) recordingSystem?.requestOpenRecording()
     }
     override fun onPause() {
+        socialNotifications?.pause()
         skyCamera?.onPause()
         overlay?.setForeground(false)
         FloatingRecordingCoordinator.onHostPause(this)
@@ -136,6 +145,8 @@ class NativeReactActivity : MainActivity() {
         floatingNavigation?.onActivityResult(requestCode)
     }
     override fun onDestroy() {
+        socialNotifications?.close(); socialNotifications = null
+        content?.removeJavascriptInterface("ShantuChatNotifications")
         skyCamera?.close(); skyCamera = null
         content?.removeJavascriptInterface(SkyCameraBridge.JS_NAME)
         floatingNavigation?.close(); floatingNavigation = null

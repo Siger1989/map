@@ -181,3 +181,69 @@
 }
 .friends-panel .team-leave { justify-self: start; }
 .friends-panel .team-leave small { overflow-wrap: anywhere; }
+
+.friends-point, .team-point, .friends-contact { gap: 4px; }
+.friends-panel .team-point { display: inline-flex; align-items: center; }
+.social-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--ui-selected, var(--ui-field));
+  color: var(--ui-ink);
+  font-size: 13px;
+  text-shadow: none;
+}
+.social-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.friends-avatar-profile .social-avatar { width: 34px; height: 34px; }
+.team-point .social-avatar { width: 20px; height: 20px; }
+.friends-chat-error, .friends-attachment { flex: none; }
+.friends-attachment { display: grid; gap: 2px; }
+.friends-attachment > button { justify-self: start; }
+
+.team-master-share { display: grid; gap: 4px; }
+.friends-panel .team-master-share button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  padding-inline: 8px;
+  color: var(--ui-ink);
+  background: var(--ui-field);
+}
+.team-switch-track {
+  display: inline-flex;
+  align-items: center;
+  width: 32px;
+  height: 18px;
+  padding: 2px;
+  box-sizing: border-box;
+  border-radius: 12px;
+  background: var(--ui-line);
+}
+.team-switch-track::before { content: ''; width: 14px; height: 14px; border-radius: 50%; background: var(--ui-ink); }
+[role='switch'][aria-checked='true'] .team-switch-track { justify-content: flex-end; background: var(--ui-accent); }
+[role='switch'][aria-checked='true'] .team-switch-track::before { background: var(--ui-on-accent); }
+.friends-attachment-tools > :first-child { margin-right: auto; }
+.friends-attachment-list {
+  display: grid;
+  min-width: 0;
+  max-height: 92px;
+  gap: 2px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  pointer-events: auto;
+  scrollbar-width: thin;
+}
+.friends-panel .friends-attachment-list button {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+  white-space: normal;
+}
+.friends-panel[data-view='chat'] .friends-attachment-list button[aria-pressed='true'] { background: var(--ui-selected); }

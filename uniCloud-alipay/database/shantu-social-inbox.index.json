@@ -1,0 +1,12 @@
+[
+  {
+    "IndexName": "by_recipient_order",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        { "Name": "recipient", "Direction": "1", "Type": "varchar" },
+        { "Name": "order", "Direction": "-1", "Type": "varchar" }
+      ],
+      "MgoIsUnique": false
+    }
+  }
+]

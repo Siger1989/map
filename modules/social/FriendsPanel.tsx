@@ -2,15 +2,21 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { callSocial, newMessageNonce } from './client';
 import { ArrowLeft, ChevronDown, ChevronUp, X } from 'lucide-react';
 import { routeEditKeyboardOcclusion } from '../tracks/useRouteEditKeyboardFocus';
+import { AvatarControl, AvatarImage, type SocialPerson } from './avatar';
+import { prepareRoute, type SavedRoute, type SharedRoute } from './routeAttachment';
 import './friends.css';
 
-type Person = { id: string; name: string };
+type Person = SocialPerson;
 type Directory = { friends: Person[]; incoming: Person[]; outgoing: Person[] };
-type Point = { name: string; lng: number; lat: number };
+type Coordinates = { lng: number; lat: number };
+type Point = Coordinates & { name: string };
+type Attachment = { marker?: Point; route?: SharedRoute };
+type PickMapPoint = (accept: (point: Coordinates) => void) => void;
+type ConversationRead = (peer: string, id: string, time: number) => void;
 type Marker = Point & { id: string };
-type Message = { id: string; from: string; text: string; time: number; marker?: Point };
+type Message = Attachment & { id: string; from: string; text: string; time: number; kind?: 'route' };
 type MessagePage = { messages: Message[]; more: boolean };
-type Pending = { text: string; marker?: Point; nonce: string; sending: boolean };
+type Pending = Attachment & { text: string; nonce: string; sending: boolean };
 const isFriendCode = (code: string) => /^[a-f0-9]{12}$/i.test(code);
 const limitText = (value: string, maximum: number) => Array.from(value).slice(0, maximum).join('');
 
@@ -34,19 +40,29 @@ const messageTime = new Intl.DateTimeFormat('zh-CN', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
 });
 
-function Chat({ self, peer, compact, markers, pending, onSend, onViewPoint }: {
+function Chat({ self, peer, compact, markers, routes, pending, onSend, onViewPoint, onViewRoute, onPickMapPoint, onConversationRead }: {
   self: string;
   peer: Person;
   pending?: Pending;
   compact: boolean;
   markers: Marker[];
-  onSend: (text: string, marker?: Point) => Promise<Message | undefined>;
+  routes: SavedRoute[];
+  onSend: (text: string, attachment?: Attachment) => Promise<Message | undefined>;
   onViewPoint?: (point: Point) => void;
+  onViewRoute?: (route: SharedRoute) => void;
+  onPickMapPoint?: PickMapPoint;
+  onConversationRead?: ConversationRead;
 }) {
   const [text, setText] = useState('');
-  const [choosingMarker, setChoosingMarker] = useState(false);
+  const [picker, setPicker] = useState<'marker' | 'route'>();
+  const [pickedPoint, setPickedPoint] = useState<Coordinates>();
+  const [routeId, setRouteId] = useState('');
+  const [attachmentError, setAttachmentError] = useState('');
   const [markerId, setMarkerId] = useState('');
   const marker = markers.find(item => item.id === markerId);
+  const route = routes.find(item => item.id === routeId);
+  const mounted = useRef(false);
+  const lastRead = useRef<{ id: string; time: number } | undefined>(undefined);
   const [messages, setMessages] = useState<Message[]>([]);
   const [more, setMore] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -56,6 +72,8 @@ function Chat({ self, peer, compact, markers, pending, onSend, onViewPoint }: {
   const atEnd = useRef(true);
   const restoreScroll = useRef<{ height: number; top: number } | null>(null);
   const refresh = useRef<(manual?: boolean) => Promise<void>>(async () => {});
+
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   useEffect(() => {
     let active = true;
@@ -122,6 +140,31 @@ function Chat({ self, peer, compact, markers, pending, onSend, onViewPoint }: {
     }
   }, [messages, compact]);
 
+  const acknowledge = useCallback(() => {
+    const scroller = list.current;
+    if (compact || document.hidden || !onConversationRead || !scroller?.getClientRects().length ||
+        scroller.closest('[hidden],[aria-hidden="true"]') || getComputedStyle(scroller).visibility !== 'visible') return;
+    const history = scroller.getBoundingClientRect();
+    const panels = scroller.querySelectorAll<HTMLElement>('[data-message-id]');
+    for (let index = panels.length - 1; index >= 0; index--) {
+      const message = messages[index];
+      if (!message || message.from === self) continue;
+      const previous = lastRead.current;
+      if (previous && (message.time < previous.time || (message.time === previous.time && message.id.localeCompare(previous.id) <= 0))) break;
+      const row = panels[index].getBoundingClientRect();
+      if (row.bottom <= history.top || row.top >= history.bottom) continue;
+      lastRead.current = message;
+      onConversationRead(peer.id, message.id, message.time);
+      break;
+    }
+  }, [compact, messages, self, peer.id, onConversationRead]);
+
+  useEffect(() => {
+    acknowledge();
+    document.addEventListener('visibilitychange', acknowledge);
+    return () => document.removeEventListener('visibilitychange', acknowledge);
+  }, [acknowledge]);
+
   async function loadOlder() {
     if (!messages.length || loadingOlder) return;
     setLoadingOlder(true);
@@ -139,9 +182,9 @@ function Chat({ self, peer, compact, markers, pending, onSend, onViewPoint }: {
     }
   }
 
-  async function publish(messageText: string, point?: Point) {
-    if ((!messageText && !point) || pending?.sending) return;
-    const message = await onSend(messageText, point);
+  async function publish(messageText: string, attachment?: Attachment) {
+    if ((!messageText && !attachment?.marker && !attachment?.route) || pending?.sending) return;
+    const message = await onSend(messageText, attachment);
     if (message) {
       atEnd.current = true;
       setMessages(current => mergeMessages(current, [message]));
@@ -153,15 +196,41 @@ function Chat({ self, peer, compact, markers, pending, onSend, onViewPoint }: {
     event.preventDefault();
     if (!loaded) return;
     if (!pending) setText('');
-    void publish(pending?.text ?? text.trim(), pending?.marker);
+    void publish(pending?.text ?? text.trim(), pending);
   }
 
   function sendMarker(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!marker || pending) return;
-    setChoosingMarker(false);
+    const point = pickedPoint ?? marker;
+    if (!point || pending) return;
+    setPicker(undefined);
+    setPickedPoint(undefined);
     setMarkerId('');
-    void publish('', { name: limitText(marker.name.trim(), 80) || '标记点', lng: marker.lng, lat: marker.lat });
+    const name = pickedPoint ? '地图选点' : limitText(marker?.name.trim() ?? '', 80) || '标记点';
+    void publish('', { marker: { name, lng: point.lng, lat: point.lat } });
+  }
+
+  function sendRoute(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!route || pending) return;
+    try {
+      const shared = prepareRoute(route);
+      setRouteId('');
+      setPicker(undefined);
+      setAttachmentError('');
+      void publish('', { route: shared });
+    } catch (error) {
+      setAttachmentError(errorText(error, '无法分享这条路线。'));
+    }
+  }
+
+  function pickMapPoint() {
+    onPickMapPoint?.(point => {
+      if (!mounted.current) return;
+      setMarkerId('');
+      setPickedPoint(point);
+      setPicker('marker');
+    });
   }
 
   function pointButton(point: Point) {
@@ -173,7 +242,7 @@ function Chat({ self, peer, compact, markers, pending, onSend, onViewPoint }: {
   if (compact) return (
     <div className="friends-compact-lines" aria-label="最近消息">
       {messages.slice(-3).map(message => <p key={message.id}>
-        <strong>{message.from === self ? '我' : peer.name}</strong> {message.marker ? `· 标记 ${message.marker.name}` : `· ${message.text}`}
+        <strong>{message.from === self ? '我' : peer.name}</strong> {message.route ? `· 路线 ${message.route.name}` : message.marker ? `· 标记 ${message.marker.name}` : `· ${message.text}`}
       </p>)}
     </div>
   );
@@ -183,6 +252,7 @@ function Chat({ self, peer, compact, markers, pending, onSend, onViewPoint }: {
       <div className="friends-messages" data-native-map-ui ref={list} aria-label="聊天记录" onScroll={event => {
         const node = event.currentTarget;
         atEnd.current = node.scrollHeight - node.clientHeight - node.scrollTop < 32;
+        acknowledge();
       }}>
         {more && <button type="button" onClick={loadOlder} disabled={loadingOlder}>
           {loadingOlder ? '正在加载…' : '加载较早消息'}
@@ -190,39 +260,64 @@ function Chat({ self, peer, compact, markers, pending, onSend, onViewPoint }: {
         {syncError && <div className="friends-row"><p role="alert">{syncError}</p><button type="button" onClick={() => void refresh.current(true)}>重试加载</button></div>}
         <div className="friends-message-log" role="log" aria-label="消息列表">
           {messages.map(message => (
-            <div className="friends-message" data-own={message.from === self} key={message.id}>
+            <div className="friends-message" data-own={message.from === self} data-message-id={message.id} key={message.id}>
               <span className="friends-message-meta">{message.from === self ? '我' : peer.name} · {messageTime.format(message.time)}</span>
               {message.text && <p>{message.text}</p>}
               {message.marker && pointButton(message.marker)}
+              {message.route && (onViewRoute ? <button type="button" className="friends-point" onClick={() => onViewRoute(message.route!)}>
+                路线 · {message.route.name}
+              </button> : <span>路线 · {message.route.name}</span>)}
             </div>
           ))}
           {!messages.length && !syncError && <p className="friends-muted" role="status">{loaded ? '还没有消息' : '正在加载消息…'}</p>}
         </div>
       </div>
-      {choosingMarker && <form className="friends-row friends-marker-picker" onSubmit={sendMarker}>
-        <select aria-label="选择标记点" value={markerId} onChange={event => setMarkerId(event.target.value)}>
-          <option value="">选择标记点</option>
-          {markers.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select>
-        <button type="submit" disabled={!marker || !!pending}>发送标记</button>
+      {attachmentError && <p className="friends-chat-error" role="alert">{attachmentError}</p>}
+      {picker === 'marker' && <form className="friends-attachment" onSubmit={sendMarker}>
+        <div className="friends-row friends-attachment-tools">
+          {onPickMapPoint && <button type="button" onClick={pickMapPoint}>在地图上选点</button>}
+          <button type="submit" disabled={!(marker || pickedPoint) || !!pending}>发送标记</button>
+        </div>
+        {pickedPoint && <p role="status">选中 {pickedPoint.lng.toFixed(5)}, {pickedPoint.lat.toFixed(5)}</p>}
+        {markers.length ? <div className="friends-attachment-list" role="group" aria-label="收藏标记" data-native-map-ui>
+          {markers.map(item => <button type="button" key={item.id} aria-pressed={!pickedPoint && markerId === item.id} onClick={() => {
+            setPickedPoint(undefined);
+            setMarkerId(item.id);
+          }}>{item.name}</button>)}
+        </div> : <p className="friends-muted">暂无收藏标记</p>}
+      </form>}
+      {picker === 'route' && <form className="friends-attachment" onSubmit={sendRoute}>
+        <div className="friends-row friends-attachment-tools">
+          <span>已保存路线与轨迹</span><button type="submit" disabled={!route || !!pending}>发送路线</button>
+        </div>
+        {routes.length ? <div className="friends-attachment-list" role="group" aria-label="已保存路线与轨迹" data-native-map-ui>
+          {routes.map(item => <button type="button" key={item.id} aria-pressed={routeId === item.id} onClick={() => setRouteId(item.id)}>{item.name}</button>)}
+        </div> : <p className="friends-muted">暂无已保存路线或轨迹</p>}
       </form>}
       <form className="friends-composer friends-row" onSubmit={send}>
-        <input aria-label="消息" placeholder="输入消息" value={pending?.marker ? `标记 · ${pending.marker.name}` : pending?.text ?? text} readOnly={!!pending} onChange={event => setText(limitText(event.target.value, 1000))} />
-        <button type="submit" className="friends-primary" data-ui-action="primary" disabled={!loaded || pending?.sending || !(pending?.marker || pending?.text || text.trim())}>
+        <input aria-label="消息" placeholder="输入消息" value={pending?.route ? `路线 · ${pending.route.name}` : pending?.marker ? `标记 · ${pending.marker.name}` : pending?.text ?? text} readOnly={!!pending} onChange={event => setText(limitText(event.target.value, 1000))} />
+        <button type="submit" className="friends-primary" data-ui-action="primary" disabled={!loaded || pending?.sending || !(pending?.route || pending?.marker || pending?.text || text.trim())}>
           {pending?.sending ? '发送中…' : pending ? '重试发送' : '发送'}
         </button>
-        <button type="button" disabled={!loaded || !!pending || !markers.length} aria-label="发送标记点" aria-expanded={choosingMarker} onClick={() => setChoosingMarker(value => !value)}>标记</button>
+        <button type="button" disabled={!loaded || !!pending} aria-label="发送标记点" aria-expanded={picker === 'marker'} onClick={() => { setAttachmentError(''); setPicker(picker === 'marker' ? undefined : 'marker'); }}>标记</button>
+        <button type="button" disabled={!loaded || !!pending} aria-label="选择路线附件" aria-expanded={picker === 'route'} onClick={() => { setAttachmentError(''); setPicker(picker === 'route' ? undefined : 'route'); }}>路线</button>
       </form>
     </>
   );
 }
 
-export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], onViewPoint, locationControl, teamPanel }: {
+export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], routes = [], onViewPoint, onViewRoute,
+  onPickMapPoint, requestedChat, onConversationRead, locationControl, teamPanel }: {
   onClose: () => void;
   onReady?: (profile: Person) => void;
   onCompactChange?: (compact: boolean) => void;
   markers?: Marker[];
+  routes?: SavedRoute[];
   onViewPoint?: (point: Point) => void;
+  onViewRoute?: (route: SharedRoute) => void;
+  onPickMapPoint?: PickMapPoint;
+  requestedChat?: { peer: string; name: string; nonce: number };
+  onConversationRead?: ConversationRead;
   locationControl?: (friend: Person) => ReactNode;
   teamPanel?: (friends: Person[]) => ReactNode;
 }) {
@@ -233,7 +328,9 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
   const [directory, setDirectory] = useState<Directory>();
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
-  const [peer, setPeer] = useState<Person>();
+  const [selectedPeer, setPeer] = useState<Person>();
+  const peer = selectedPeer && (directory?.friends.find(friend => friend.id === selectedPeer.id) ?? selectedPeer);
+  const handledChat = useRef<number | undefined>(undefined);
   const [initialError, setInitialError] = useState('');
   const [actionError, setActionError] = useState('');
   const [sendErrors, setSendErrors] = useState<Record<string, string>>({});
@@ -338,6 +435,18 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
   }, [profile, onReady]);
 
   useEffect(() => {
+    if (!profileId || !requestedChat || requestedChat.nonce === handledChat.current) return;
+    handledChat.current = requestedChat.nonce;
+    setView('friends');
+    setPeer({ id: requestedChat.peer, name: requestedChat.name });
+    if (compact) {
+      setCompact(false);
+      onCompactChange?.(false);
+    }
+    if (!directory) void loadDirectory();
+  }, [profileId, requestedChat, compact, onCompactChange, directory, loadDirectory]);
+
+  useEffect(() => {
     if (!profileId || peer) return;
     const refresh = () => {
       if (!document.hidden && !operation.current && !directoryLoading.current && !directoryUnavailable.current) void loadDirectory();
@@ -353,45 +462,48 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
     };
   }, [profileId, peer, loadDirectory]);
 
-  async function run(action: 'profile' | 'request' | 'accept' | 'decline', value: string) {
-    if (!value || operation.current) return;
+  async function run(action: 'profile' | 'avatar' | 'request' | 'accept' | 'decline', value: string) {
+    if ((!value && action !== 'avatar') || operation.current) return false;
     if (action === 'request' && !isFriendCode(value)) {
       setActionError('请输入 12 位好友码。');
-      return;
+      return false;
     }
     operation.current = true;
     setBusy(true);
     setStatus('');
     setActionError('');
     try {
-      if (action === 'profile') {
-        const result = await callSocial<Person>('profile', { name: value });
+      if (action === 'profile' || action === 'avatar') {
+        const result = await callSocial<Person>('profile', action === 'avatar' ? { avatar: value } : { name: value });
         setProfile(result);
-        setName(result.name);
-        setStatus('昵称已保存');
+        onReady?.(result);
+        if (action === 'profile') setName(result.name);
+        setStatus(action === 'avatar' ? '头像已保存' : '昵称已保存');
       } else {
         await callSocial(action, { peer: value });
         if (action === 'request') setCode('');
         setStatus({ request: '请求已提交', accept: '已接受好友请求', decline: '已拒绝好友请求' }[action]);
         await loadDirectory();
       }
+      return true;
     } catch (error) {
       setActionError(errorText(error, '操作失败，请重试。'));
+      return false;
     } finally {
       operation.current = false;
       setBusy(false);
     }
   }
 
-  async function send(peerId: string, text: string, marker?: Point) {
+  async function send(peerId: string, text: string, attachment?: Attachment) {
     const syncing = pendingByPeer.current[peerId];
     if (syncing?.sending) return;
-    const outgoing = { text, marker, nonce: syncing?.nonce ?? newMessageNonce(), sending: true };
+    const outgoing = { ...attachment, text, nonce: syncing?.nonce ?? newMessageNonce(), sending: true };
     pendingByPeer.current[peerId] = outgoing;
     setPending(current => ({ ...current, [peerId]: outgoing }));
     setSendErrors(current => ({ ...current, [peerId]: '' }));
     try {
-      const message = await callSocial<Message>('send', { peer: peerId, text, nonce: outgoing.nonce, marker });
+      const message = await callSocial<Message>('send', { peer: peerId, text, nonce: outgoing.nonce, ...(outgoing.route ? { kind: 'route', route: outgoing.route } : { marker: outgoing.marker }) });
       delete pendingByPeer.current[peerId];
       setPending(current => {
         const next = { ...current };
@@ -429,6 +541,7 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
       }}>
       <header className="friends-header">
         {peer && !compact && <button type="button" onClick={() => setPeer(undefined)} aria-label="返回好友列表"><ArrowLeft size={17} /></button>}
+        {!compact && peer && <AvatarImage person={peer} />}
         {!compact && <h2>{peer?.name || (view === 'team' ? '队伍' : '好友')}</h2>}
         {peer && <button type="button" onClick={() => changeCompact(!compact)} aria-label={compact ? '展开聊天' : '收起聊天'} aria-expanded={!compact}>
           {compact ? <><ChevronUp size={15} /> 聊天</> : <ChevronDown size={17} />}
@@ -438,8 +551,9 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
       {peer && profile ? <>
         {!compact && locationControl?.(peer)}
         {!compact && sendErrors[peer.id] && <p className="friends-chat-error" role="alert">{sendErrors[peer.id]}</p>}
-        <Chat key={peer.id} self={profile.id} peer={peer} compact={compact} markers={markers} pending={pending[peer.id]}
-          onSend={(text, marker) => send(peer.id, text, marker)} onViewPoint={onViewPoint} />
+        <Chat key={peer.id} self={profile.id} peer={peer} compact={compact} markers={markers} routes={routes} pending={pending[peer.id]}
+          onSend={(text, attachment) => send(peer.id, text, attachment)} onViewPoint={onViewPoint} onViewRoute={onViewRoute}
+          onPickMapPoint={onPickMapPoint} onConversationRead={onConversationRead} />
       </> : <>
         {profile && teamPanel && <nav className="friends-tabs" aria-label="好友与队伍">
           <button type="button" aria-pressed={view === 'friends'} onClick={() => setView('friends')}>好友</button>
@@ -450,6 +564,7 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
         {initialError && <div className="friends-row"><p role="alert">{initialError}</p><button type="button" onClick={() => void (profile ? loadDirectory() : loadProfile())}>重试</button></div>}
         {!profile && !initialError && <p className="friends-muted" role="status">正在连接好友服务…</p>}
         {profile && <>
+          <AvatarControl profile={profile} disabled={busy} onSave={avatar => run('avatar', avatar)} />
           <div className="friends-row friends-code"><span>我的好友码 <code>{profile.id}</code></span><button type="button" onClick={() => void copyCode(profile.id)}>复制</button></div>
           <form className="friends-row" onSubmit={event => { event.preventDefault(); void run('profile', name.trim()); }}>
             <input aria-label="昵称" placeholder="昵称" autoComplete="nickname" value={name} onChange={event => setName(limitText(event.target.value, 24))} />
@@ -464,6 +579,7 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
           {!!directory?.incoming.length && <>
             <h3>收到的请求</h3>
             {directory.incoming.map(person => <div key={person.id} className="friends-row">
+              <AvatarImage person={person} />
               <span className="friends-person">{person.name}<small>{person.id}</small></span>
               <button type="button" disabled={busy} aria-label={`接受 ${person.name}`} onClick={() => void run('accept', person.id)}>接受</button>
               <button type="button" disabled={busy} aria-label={`拒绝 ${person.name}`} onClick={() => void run('decline', person.id)}>拒绝</button>
@@ -475,7 +591,7 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
           </>}
           <h3>我的好友</h3>
           {directory?.friends.map(person => <button className="friends-contact" key={person.id} type="button" onClick={() => setPeer(person)}>
-            <span className="friends-person">{person.name}<small>{person.id}</small></span><span aria-hidden="true">›</span>
+            <AvatarImage person={person} /><span className="friends-person">{person.name}<small>{person.id}</small></span><span aria-hidden="true">›</span>
           </button>)}
           {directory && !directory.friends.length && <p className="friends-muted">还没有好友</p>}
           {!directory && !initialError && <p className="friends-muted" role="status">正在加载好友…</p>}

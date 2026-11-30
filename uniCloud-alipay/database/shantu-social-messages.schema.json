@@ -41,6 +41,22 @@
         "lng": { "bsonType": "number" },
         "lat": { "bsonType": "number" }
       }
+    },
+    "kind": {
+      "bsonType": "string",
+      "enum": ["route"]
+    },
+    "route": {
+      "bsonType": "object",
+      "required": ["name", "coordinates"],
+      "properties": {
+        "name": { "bsonType": "string" },
+        "coordinates": {
+          "bsonType": "array",
+          "items": { "bsonType": "array", "items": { "bsonType": "number" } }
+        },
+        "breaks": { "bsonType": "array", "items": { "bsonType": "int" } }
+      }
     }
   }
 }

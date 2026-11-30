@@ -34,7 +34,12 @@ internal object NativeMarkerPresentation {
     fun densityBucket(cssScale: Double): Int =
         if (cssScale.isFinite()) cssScale.roundToInt().coerceIn(1, 4) else 1
 
-    fun symbolSize(mode: String): Double = when (mode) { "label" -> 40.0; "icon" -> 22.0; else -> 9.0 }
+    fun symbolSize(mode: String): Double = when (mode) {
+        "team" -> 44.0
+        "label" -> 40.0
+        "icon" -> 22.0
+        else -> 9.0
+    }
 
     /** Match the previous 40 px label (24 px body + 16 px pointer), 22 px icon and 9 px dot. */
     @Suppress("UNUSED_PARAMETER")

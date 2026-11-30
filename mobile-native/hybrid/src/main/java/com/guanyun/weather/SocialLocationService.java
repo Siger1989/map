@@ -30,7 +30,7 @@ import java.util.concurrent.Executors;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONObject;
 
-/** Publishes the latest precise GPS fix while an explicitly started, expiring grant is active. */
+/** Publishes precise GPS while the server verifies this user's enabled team session. */
 public final class SocialLocationService extends Service implements LocationListener {
     static final String BRIDGE_NAME = "ShantuSocialLocation";
     private static final String CHANNEL = "shantu-friends-location";
@@ -53,12 +53,16 @@ public final class SocialLocationService extends Service implements LocationList
 
     private static final class Grant {
         final String secret;
-        final long expiresAt;
+        volatile long expiresAt;
+        final String teamId;
+        final String grantToken;
         final URI endpoint;
-        Grant(String secret, long expiresAt, URI endpoint) {
+        Grant(String secret, long expiresAt, URI endpoint, String teamId, String grantToken) {
             this.secret = secret;
             this.expiresAt = expiresAt;
             this.endpoint = endpoint;
+            this.teamId = teamId;
+            this.grantToken = grantToken;
         }
     }
 
@@ -66,17 +70,18 @@ public final class SocialLocationService extends Service implements LocationList
         private final MainActivity activity;
         Bridge(MainActivity activity) { this.activity = activity; }
 
-        @JavascriptInterface public String start(String secret, long expiresAt) {
+        @JavascriptInterface public String start(String secret, long expiresAt, String teamId, String grantToken) {
             if (!activity.trustedForeground()) return "请在山兔界面开启位置共享。";
             long now = System.currentTimeMillis();
-            if (secret == null || !secret.matches("[a-f0-9]{64}") || expiresAt <= now || expiresAt - now > MAX_GRANT_MS + 5000) {
+            if (secret == null || !secret.matches("[a-f0-9]{64}") || teamId == null || teamId.isEmpty() || teamId.length() > 128 ||
+                grantToken == null || !grantToken.matches("[a-f0-9]{32}") || expiresAt <= now || expiresAt - now > MAX_GRANT_MS + 5000) {
                 return "位置共享授权已经失效，请重试。";
             }
             URI endpoint = buildEndpoint(activity);
             if (endpoint == null) return "后台位置服务尚未配置。";
             String denial = permissionError(activity);
             if (!denial.isEmpty()) return denial;
-            Grant next = new Grant(secret, expiresAt, endpoint);
+            Grant next = new Grant(secret, expiresAt, endpoint, teamId, grantToken);
             synchronized (SocialLocationService.class) {
                 Grant previous = grant;
                 grant = next;
@@ -95,9 +100,10 @@ public final class SocialLocationService extends Service implements LocationList
             return url == null ? "" : url.toASCIIString();
         }
 
-        @JavascriptInterface public boolean active() {
+        @JavascriptInterface public boolean active(String teamId, String grantToken) {
             Grant current = grant;
-            return activity.trustedForeground() && current != null && current.expiresAt > System.currentTimeMillis() && allowed(activity);
+            return activity.trustedForeground() && current != null && current.teamId.equals(teamId) && current.grantToken.equals(grantToken) &&
+                current.expiresAt > System.currentTimeMillis() && allowed(activity);
         }
 
         @JavascriptInterface public void stop() {
@@ -109,7 +115,7 @@ public final class SocialLocationService extends Service implements LocationList
         }
     }
 
-    private static URI buildEndpoint(Context context) {
+    static URI buildEndpoint(Context context) {
         int id = context.getResources().getIdentifier("shantu_social_api_url", "string", context.getPackageName());
         if (id == 0) return null;
         try {
@@ -179,7 +185,7 @@ public final class SocialLocationService extends Service implements LocationList
         Intent app = getPackageManager().getLaunchIntentForPackage(getPackageName());
         Notification.Builder notification = new Notification.Builder(this, CHANNEL)
             .setContentTitle("山兔正在共享位置")
-            .setContentText("每 30 秒向已授权的队友更新 GPS 位置，可在队伍中停止。")
+            .setContentText("每 30 秒向本队更新 GPS 位置，可在队伍中关闭。")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
@@ -254,6 +260,7 @@ public final class SocialLocationService extends Service implements LocationList
             long now = System.currentTimeMillis();
             if (time <= 0 || time > now + 5000 || now - time > MAX_FIX_AGE_MS) return false;
             byte[] body = new JSONObject().put("action", "locations").put("secret", current.secret)
+                .put("teamPolicy", true).put("uploadOnly", true).put("teamId", current.teamId).put("grantToken", current.grantToken)
                 .put("fix", new JSONObject().put("lng", fix.getLongitude()).put("lat", fix.getLatitude()).put("time", time))
                 .toString().getBytes(StandardCharsets.UTF_8);
             connection = (HttpsURLConnection) current.endpoint.toURL().openConnection();
@@ -285,7 +292,20 @@ public final class SocialLocationService extends Service implements LocationList
                 }
                 if (status != 200) return false;
                 JSONObject data = response.optJSONObject("data");
-                if (data != null && data.optLong("expiresAt") <= System.currentTimeMillis()) handler.post(() -> stopGrant(current));
+                if (data == null) return false;
+                long renewed = data.optLong("expiresAt");
+                if (!data.optBoolean("enabled") || !current.teamId.equals(data.optString("teamId")) || renewed <= System.currentTimeMillis()) {
+                    handler.post(() -> stopGrant(current));
+                    return false;
+                }
+                handler.post(() -> {
+                    if (current != grant || current != running || renewed - current.expiresAt < 60_000) return;
+                    long remaining = Math.min(MAX_GRANT_MS, renewed - System.currentTimeMillis());
+                    if (remaining <= 0) return;
+                    current.expiresAt = System.currentTimeMillis() + remaining;
+                    untilElapsed = SystemClock.elapsedRealtime() + remaining;
+                    updateWakeLock();
+                });
                 return true;
             }
         } catch (Exception ignored) {

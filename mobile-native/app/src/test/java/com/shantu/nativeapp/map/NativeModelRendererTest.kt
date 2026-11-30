@@ -22,6 +22,30 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class NativeModelRendererTest {
+    @Test fun `teammate photos and initials use a stable bottom tip at every zoom`() {
+        val input = annotation("pin", "\"_mapZoom\":16").put("teamName", " 山兔").put("teamAvatar", "")
+        val fallback = NativeModelRenderer.render(input)
+        val pin = fallback.renderables.single() as Placemark
+        assertEquals(AltitudeMode.CLAMP_TO_GROUND, pin.altitudeMode)
+        assertEquals(0.5, pin.attributes.imageOffset.x, 0.0)
+        assertEquals(2.0 / 64.0, pin.attributes.imageOffset.y, 0.0)
+        assertEquals(44.0 / 64.0, pin.attributes.imageScale, 0.0001)
+        val initial = pin.attributes.imageSource
+        assertTrue(NativeModelRenderer.updateMarkerPresentation(fallback.renderables, 3.0, 1.0, "dot"))
+        assertSame(initial, pin.attributes.imageSource)
+        assertEquals(2.0 / 64.0, pin.attributes.imageOffset.y, 0.0)
+        val bitmap = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.MAGENTA)
+        val buffer = java.io.ByteArrayOutputStream()
+        assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, buffer))
+        bitmap.recycle()
+        val photo = "data:image/jpeg;base64," + android.util.Base64.encodeToString(buffer.toByteArray(), android.util.Base64.NO_WRAP)
+        val withPhoto = NativeModelRenderer.render(input.put("teamAvatar", photo)).renderables.single() as Placemark
+        assertNotSame(initial, withPhoto.attributes.imageSource)
+        val invalid = NativeModelRenderer.render(input.put("teamAvatar", "https://example.invalid/avatar.jpg")).renderables.single() as Placemark
+        assertSame(initial, invalid.attributes.imageSource)
+    }
+
     @Test fun `repeated terrain and selection redraws retain one icon identity while the borehole depth trace updates`() {
         var glyph: earth.worldwind.render.image.ImageSource? = null
         for(i in 0 until 100) {

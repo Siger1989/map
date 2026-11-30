@@ -18,6 +18,8 @@
     "stoppedAt": { "bsonType": "number" },
     "teamId": { "bsonType": "string" },
     "sharerToken": { "bsonType": "string" },
+    "enabled": { "bsonType": "bool" },
+    "grantToken": { "bsonType": "string" },
     "recipientTokens": { "bsonType": "object" },
     "fix": {
       "bsonType": ["object", "null"],

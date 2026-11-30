@@ -19,17 +19,18 @@ function randomHex(bytes: number): string {
 export const newMessageNonce = () => randomHex(16);
 let credential: Promise<string> | undefined;
 
-type NativeSender = { endpoint: () => string; start: (secret: string, expiresAt: number) => string; stop: () => void; active: () => boolean };
+type NativeSender = { endpoint: () => string; start: (secret: string, expiresAt: number, teamId: string, grantToken: string) => string; stop: () => void; active: (teamId?: string, grantToken?: string) => boolean };
 export function nativeSocialSender(): NativeSender | undefined {
   return (window as Window & { ShantuSocialLocation?: NativeSender }).ShantuSocialLocation;
 }
 
-export async function startNativeSharing(expiresAt: number) {
+export async function startNativeSharing(expiresAt: number, teamId: string, grantToken: string, current = () => true) {
   const sender = nativeSocialSender();
   if (!sender) return '';
   const url = endpoint();
   if (sender.endpoint() !== url) return '后台位置服务地址未对齐，当前仅在前台更新';
-  return sender.start(await deviceSecret(url), expiresAt);
+  const secret = await deviceSecret(url);
+  return current() ? sender.start(secret, expiresAt, teamId, grantToken) : '';
 }
 
 function deviceSecret(url: string): Promise<string> {
@@ -53,6 +54,31 @@ function deviceSecret(url: string): Promise<string> {
       transaction.onabort = () => { database.close(); fail(); };
     };
   }).catch(error => { credential = undefined; throw error; });
+}
+
+/** A local inbox namespace for an existing identity, without registering a device. */
+export async function localSocialIdentityKey(): Promise<string | null> {
+  try {
+    const url = endpoint();
+    const secret = await new Promise<string | undefined>((resolve, reject) => {
+      const open = indexedDB.open('shantu-social-identity', 1);
+      // The inbox must not initialize an identity before the user opens Friends.
+      open.onupgradeneeded = () => open.transaction?.abort();
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const database = open.result;
+        try {
+          const transaction = database.transaction('credentials', 'readonly');
+          const read = transaction.objectStore('credentials').get(url);
+          transaction.oncomplete = () => { database.close(); resolve(read.result); };
+          transaction.onabort = () => { database.close(); reject(transaction.error); };
+        } catch (failure) { database.close(); reject(failure); }
+      };
+    });
+    if (!secret || !/^[a-f0-9]{64}$/i.test(secret)) return null;
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)));
+    return Array.from(digest.slice(0, 8), byte => byte.toString(16).padStart(2, '0')).join('');
+  } catch { return null; }
 }
 
 export class SocialRequestError extends Error {

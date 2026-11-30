@@ -1,6 +1,7 @@
 'use strict';
 
 const { randomBytes } = require('node:crypto');
+const { publicProfile } = require('./avatar');
 const MAX_TEAM_SIZE = 32;
 
 function token() {
@@ -35,7 +36,7 @@ async function describeTeam(store, id) {
   const incoming = active.filter(invite => invite.to === id && !team).map(invite => invite.from);
   const outgoing = active.filter(invite => invite.from === id).map(invite => invite.to);
   const ids = [...new Set([...memberIds, ...incoming, ...outgoing])];
-  const profiles = new Map((await store.listProfiles(ids)).map(({ id, name }) => [id, { id, name }]));
+  const profiles = new Map((await store.listProfiles(ids)).map(row => [row.id, publicProfile(row)]));
   const lookup = list => list.map(id => profiles.get(id)).filter(Boolean);
   return { members: lookup(memberIds), incoming: lookup(incoming), outgoing: lookup(outgoing), teamId: team?.id ?? null };
 }

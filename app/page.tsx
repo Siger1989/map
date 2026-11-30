@@ -79,6 +79,10 @@ import { usesSentinel, usesTianditu, SENTINEL_MAXZOOM, SENTINEL_NAME } from '@/m
 import { tiandituBase, TIANDITU_LAYERS } from '@/modules/cartography/tianditu';
 import { ControlDock, type ControlPanel } from '@/modules/controls/ControlDock';
 import { FriendsPanel } from '@/modules/social/FriendsPanel';
+import { chatNotifications, useHomeInbox } from '@/modules/social/useHomeInbox';
+import { callSocial } from '@/modules/social/client';
+import { SOCIAL_ROUTE_ID, socialRouteChoice, socialRouteOverlay, type SocialRoute } from '@/modules/social/mapRoutes';
+import '@/modules/social/home.css';
 import { fixTime, TeamLocationControl, TeamPanel, useTeammates } from '@/modules/social/teammates';
 import { INDUSTRY_TOOLS_ENABLED, mountIndustryToolsPanel, showIndustryToolsEntry } from '@/config/features';
 import { createIndustryToolsState, IndustryTools, type IndustryToolsState } from '@/modules/industry/IndustryTools';
@@ -309,6 +313,18 @@ export default function Home() {
   const [panel, setPanelState] = useState<ControlPanel>(null);
   const [chatCompact, setChatCompact] = useState(false);
   const [friendsVisit, setFriendsVisit] = useState(0);
+  const [requestedChat, setRequestedChat] = useState<{peer: string; name: string; nonce: number}>();
+  const [socialProfile, setSocialProfile] = useState<{id: string; name: string; avatar?: string}>();
+  const [pointPicker, setPointPicker] = useState<{accept: (point: {lng: number; lat: number}) => void} | null>(null);
+  const [sharedRoute, setSharedRoute] = useState<SocialRoute | null>(null);
+  const inbox = useHomeInbox(socialProfile?.id ?? '');
+  useEffect(() => {
+    if (panel !== 'friends') setPointPicker(null);
+    if (panel !== 'friends' && !chatCompact) {
+      setSharedRoute(null);
+      setRequestedChat(undefined);
+    }
+  }, [panel, chatCompact]);
   const [sharedPoint, setSharedPoint] = useState<{name: string; lng: number; lat: number} | null>(null);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   useEffect(() => { if (panel !== 'about') setAppearanceOpen(false); }, [panel]);
@@ -656,17 +672,70 @@ export default function Home() {
     () => recordingPosition(recorder.record),
     [recorder.record],
   );
-  const team = useTeammates(panel === 'friends' || chatCompact,
-    recorder.record.phase === 'recording' && recordingFix && recordingFix.timestamp > (position.fix?.timestamp ?? 0)
-      ? recordingFix : position.fix,
+  const teamGps = recorder.record.phase === 'recording' && recordingFix && recordingFix.timestamp > (position.fix?.timestamp ?? 0)
+    ? recordingFix : position.fix;
+  const team = useTeammates(panel === 'friends' || chatCompact, teamGps,
     () => { if (!position.watching && recorder.record.phase !== 'recording') position.locate(); });
+  const onSocialReady = useCallback((profile: {id: string; name: string; avatar?: string}) => {
+    setSocialProfile(profile);
+    team.onReady(profile);
+  }, [team.onReady]);
+  useEffect(() => {
+    if (!inbox.identityKey || socialProfile || panel === 'friends') return;
+    let active = true;
+    let loading = false;
+    function recover() {
+      if (loading || document.hidden) return;
+      loading = true;
+      void callSocial<{id: string; name: string; avatar?: string}>('profile')
+        .then(profile => { if (active) onSocialReady(profile); }).catch(() => {}).finally(() => { loading = false; });
+    }
+    recover();
+    window.addEventListener('online', recover);
+    document.addEventListener('visibilitychange', recover);
+    return () => { active = false; window.removeEventListener('online', recover); document.removeEventListener('visibilitychange', recover); };
+  }, [inbox.identityKey, socialProfile, panel, onSocialReady]);
+  useEffect(() => {
+    if (panel === 'friends' && socialProfile) chatNotifications()?.requestPermission();
+  }, [panel, socialProfile?.id]);
+  useEffect(() => {
+    function openNotification() {
+      if (document.hidden) return;
+      const pending = chatNotifications()?.takeOpen();
+      if (!pending) return;
+      try {
+        const contact = JSON.parse(pending);
+        if (!/^[A-F0-9]{12}$/.test(contact.peer) || typeof contact.name !== 'string' || !panelTransitionGate.current('friends')) return;
+        setChatCompact(false);
+        setPointPicker(null);
+        setRequestedChat({ peer: contact.peer, name: contact.name, nonce: Date.now() });
+        setPanelState('friends');
+      } catch { /* An interrupted host launch can leave no pending conversation. */ }
+    }
+    openNotification();
+    const events = ['shantu:chat-notification', 'shantu:native-map-resume', 'focus'];
+    for (const event of events) window.addEventListener(event, openNotification);
+    document.addEventListener('visibilitychange', openNotification);
+    return () => {
+      for (const event of events) window.removeEventListener(event, openNotification);
+      document.removeEventListener('visibilitychange', openNotification);
+    };
+  }, []);
   const shareableMarkers = useMemo(() => annotations.items.map(item => ({
     id: item.id, name: item.name, lng: item.coordinates[0], lat: item.coordinates[1],
   })), [annotations.items]);
-  const teamPins = useMemo(() => team.snapshot.locations.map(point => ({
-    ...newAnnotation('pin', [point.lng, point.lat], null, 'teammate-' + point.id),
-    name: point.name + ' · ' + fixTime(point.time), color: '#55caba',
-  })), [team.snapshot.locations]);
+  const teamPins = useMemo(() => {
+    const points = [...team.snapshot.locations];
+    if (socialProfile && teamGps && team.hasFix && team.snapshot.teamId && team.snapshot.enabled && team.snapshot.grantToken) {
+      points.push({ ...socialProfile, lng: teamGps.coordinates[0], lat: teamGps.coordinates[1],
+        time: teamGps.timestamp, expiresAt: team.snapshot.expiresAt });
+    }
+    return points.map(point => ({
+      ...newAnnotation('pin', [point.lng, point.lat], null, 'teammate-' + point.id),
+      teamAvatar: point.avatar ?? '', teamName: point.name,
+      name: point.name + ' · ' + fixTime(point.time), color: '#55caba',
+    }));
+  }, [team.snapshot, teamGps, team.hasFix, socialProfile]);
   const sharedPin = useMemo(() => sharedPoint ? [{
     ...newAnnotation('pin', [sharedPoint.lng, sharedPoint.lat], null, 'social-received-point'),
     name: sharedPoint.name,
@@ -1761,6 +1830,8 @@ export default function Home() {
     ...favorites.items.map(item => ({ id: `favorite:${item.id}`, name: item.name, segments: [item.route.coordinates] })),
   ].filter(route => route.segments.some(segment => segment.length >= 2)).map(route => ({ ...route, segments: route.segments.filter(segment => segment.length >= 2) })), [navigation.route, tracks.draft, tracks.draftName, tracks.saved, favorites.items]);
   const favoriteCacheRoutes = useMemo(() => cacheRoutes.filter(route => route.id !== 'planned' && route.id !== 'draft'), [cacheRoutes]);
+  const socialRoutes = useMemo(() => (panel === 'friends' || chatCompact) ? cacheRoutes.map(socialRouteChoice) : [], [cacheRoutes, panel, chatCompact]);
+  const mapTracks = useMemo(() => socialRouteOverlay(routeDisplay.tracks, sharedRoute), [routeDisplay.tracks, sharedRoute]);
   const previewCacheTrip = (trip: import('@/modules/outdoor/offline').TripPackage) => {
     const preview = cachePackagePreview(trip);
     if (preview.plannedBounds) {
@@ -2119,8 +2190,10 @@ export default function Home() {
         data-picking-route={navigation.picking !== null}
         data-route-rail={Boolean(navigation.route)}
         data-placing-annotation={Boolean(annotations.picking)}
+        data-social-picking={!!pointPicker}
         onKeyDown={(event) => {
           if (event.key !== 'Escape' || event.defaultPrevented) return;
+          if (pointPicker) { event.preventDefault(); setPointPicker(null); return; }
           if (terrainPrint.open) {
             event.preventDefault();
             if (terrainPrint.shape) terrainPrint.cancelPicking();
@@ -2378,7 +2451,7 @@ export default function Home() {
           routeOverlay={plannedEdit.current && editor.session ? { ...routeDisplay.route, route: null } : routeDisplay.route}
           guidanceOverlay={guidanceOverlay}
           navigationCues={navigationCues}
-          trackOverlay={routeDisplay.tracks}
+          trackOverlay={mapTracks}
           areaOverlay={areaOverlay}
           onModelTerrainStatus={setModelTerrainStatus}
           onAreaSelect={(id) => {
@@ -2405,7 +2478,8 @@ export default function Home() {
             else drawing.current?.input(event);
           }}
           collectionPreviewActive={panel === 'favorites' && !boxSelecting && collectionSelectedKeys.length === 0}
-          photos={photoOverlay}
+          photos={pointPicker ? [] : photoOverlay}
+          queryOnPick={!pointPicker}
           onPhotoSelect={(ids) => {
             if (survey.active && survey.picking) {
               const photo = linkedPhotos.find((p) => p.id === ids[0]);
@@ -2455,12 +2529,13 @@ export default function Home() {
             !!survey.picking
           }
           pickingActive={Boolean(
-            annotations.picking ||
+            pointPicker || annotations.picking ||
             navigation.picking !== null ||
             measurement.active ||
             survey.picking || survey.dragging || survey.markerTarget,
           )}
           onTrackSelect={(id) => {
+            if (id === SOCIAL_ROUTE_ID) return;
             if (focusLock.locked || !switchFromSection()) return;
             if (id.startsWith('favorite:')) {
               if (!editor.session) openFavoriteRoute(id);
@@ -2476,7 +2551,7 @@ export default function Home() {
               setPanel('route');
             });
           }}
-          onTrackLineSelect={point => { if (editor.session && panel !== null) return; if (!focusLock.locked && switchFromSection()) selectLinePoint(point); }}
+          onTrackLineSelect={point => { if (point.trackId === SOCIAL_ROUTE_ID || (editor.session && panel !== null)) return; if (!focusLock.locked && switchFromSection()) selectLinePoint(point); }}
           onTrackNodeSelect={(node) => {
             if (editor.session && panel !== null) return;
             if (!switchFromSection()) return;
@@ -2641,6 +2716,11 @@ export default function Home() {
             setQuickAdd(value);
           }}
           onMapPick={(coordinates) => {
+            if (pointPicker) {
+              setPointPicker(null);
+              pointPicker.accept({ lng: coordinates[0], lat: coordinates[1] });
+              return;
+            }
             if (terrainPrint.shape || survey.pick(coordinates)) return;
             if (measurement.active) {
               if (measurement.adding)
@@ -3554,8 +3634,29 @@ export default function Home() {
                 }
               })
           )}
+        {pointPicker && <div className="social-map-prompt" data-native-map-ui role="group" aria-label="聊天地图选点">
+          <span>点地图选择标记位置</span><button type="button" onClick={() => setPointPicker(null)}>取消</button>
+        </div>}
+        {sharedRoute && !pointPicker && !focusLock.locked && (panel === 'friends' || chatCompact) &&
+          <div className="social-map-prompt" data-native-map-ui><span>路线 · {sharedRoute.name}</span>
+            <button type="button" onClick={() => setSharedRoute(null)}>收起路线</button></div>}
+        {panel === null && !focusLock.locked && !comparison && !terrainPrint.open && !pointPicker && inbox.unread.length > 0 &&
+          <button type="button" className="social-inbox-alert" data-native-map-ui onClick={() => {
+            const contact = inbox.unread[0];
+            if (!panelTransitionGate.current('friends')) return;
+            setChatCompact(false);
+            setRequestedChat({ peer: contact.peer, name: contact.name, nonce: Date.now() });
+            setPanelPrepared('friends');
+          }}><span>新消息 · {inbox.unread[0].name}</span>{inbox.unread.length > 1 && <small>{inbox.unread.length} 位好友</small>}</button>}
         {(panel === 'friends' || chatCompact) && <FriendsPanel key={friendsVisit}
-          onReady={team.onReady} markers={shareableMarkers}
+          onReady={onSocialReady} markers={shareableMarkers} routes={socialRoutes}
+          requestedChat={requestedChat} onConversationRead={inbox.markRead}
+          onPickMapPoint={accept => { userBrowse(); setPointPicker({ accept }); }}
+          onViewRoute={route => {
+            setSharedRoute(route);
+            userBrowse();
+            map.current?.fitCollection(route.coordinates, { top: 100, right: 64, bottom: 240, left: 28 });
+          }}
           onCompactChange={compact => { setChatCompact(compact); setPanel(compact ? null : 'friends'); }}
           onClose={() => { setChatCompact(false); setSharedPoint(null); setPanel('tools'); }}
           onViewPoint={point => {
@@ -3740,6 +3841,7 @@ export default function Home() {
             }
             if (next === 'friends' && chatCompact) {
               setChatCompact(false);
+              setRequestedChat(undefined);
               setFriendsVisit(visit => visit + 1);
             }
             setPanelPrepared(next);

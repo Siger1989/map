@@ -6,6 +6,9 @@ const { createStore } = require('../uniCloud-alipay/cloudfunctions/shantu-team-s
 
 const { localDatabase } = require('./support/social-memory-db.cjs');
 
+const TINY_JPEG = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCfABob/9k=';
+const AVATAR = `data:image/jpeg;base64,${TINY_JPEG}`;
+
 function fixture() {
   const db = localDatabase();
   const main = createHandler(createStore(db));
@@ -121,6 +124,127 @@ test('map marker can be the entire message and retries keep its original coordin
   assert.deepEqual((await bob.post('messages', { peer: alice.id })).data.messages[0], message);
   assert.equal((await alice.post('send', { ...send, marker: { ...marker, lat: 31.5 } })).ok, false);
   assert.equal((await alice.post('send', { ...send, marker: { ...marker, lat: 91 } })).ok, false);
+});
+
+test('a bounded JPEG is visible to authorized peers and a legacy rename preserves it', async () => {
+  const { user, connect } = fixture();
+  const alice = await user('甲');
+  const bob = await user('乙');
+  const stranger = await user('丙');
+  assert.equal((await alice.post('profile', { avatar: AVATAR })).data.avatar, AVATAR);
+  assert.equal((await alice.post('profile', { name: '甲改名' })).data.avatar, AVATAR);
+  assert.equal((await alice.post('profile', { avatar: 'data:image/svg+xml;base64,PHN2Zz4=' })).ok, false);
+  assert.equal((await alice.post('profile', { avatar: AVATAR.slice(0, -4) })).ok, false);
+  const large = Buffer.from(TINY_JPEG, 'base64');
+  large.writeUInt16BE(129, large.indexOf(Buffer.from([0xff, 0xc0])) + 7);
+  assert.equal((await alice.post('profile', { avatar: `data:image/jpeg;base64,${large.toString('base64')}` })).ok, false);
+  assert.equal((await alice.post('profile', { avatar: `data:image/jpeg;base64,${'A'.repeat(16388)}` })).ok, false);
+  assert.deepEqual((await stranger.post('friends')).data.friends, []);
+
+  await connect(alice, bob);
+  assert.deepEqual((await bob.post('friends')).data.friends, [{ id: alice.id, name: '甲改名', avatar: AVATAR }]);
+  await alice.post('teamInvite', { peer: bob.id });
+  const joined = (await bob.post('teamJoin', { peer: alice.id })).data;
+  assert.equal(joined.members.find(row => row.id === alice.id).avatar, AVATAR);
+  const fix = { lng: 103.2, lat: 31.4, time: Date.now() };
+  await alice.post('locations', { teamId: joined.teamId, shareWith: [bob.id], fix });
+  assert.equal((await bob.post('locations')).data.locations[0].avatar, AVATAR);
+  assert.deepEqual((await stranger.post('locations')).data.locations, []);
+  assert.deepEqual((await alice.post('profile', { avatar: '' })).data, { id: alice.id, name: '甲改名' });
+});
+
+test('inbox returns latest inbound metadata only and a retry cannot move it backwards', async context => {
+  let now = Date.now();
+  context.mock.method(Date, 'now', () => now);
+  const { user, connect } = fixture();
+  const alice = await user('甲');
+  const bob = await user('乙');
+  const carol = await user('丙');
+  await connect(alice, bob);
+  await connect(carol, bob);
+  await alice.post('profile', { avatar: AVATAR });
+  const first = { peer: bob.id, text: '最早这条', nonce: 'inbox-old' };
+  const original = (await alice.post('send', first)).data;
+  now += 10;
+  const latest = (await alice.post('send', { peer: bob.id, text: '最新这条', nonce: 'inbox-new' })).data;
+  now += 10;
+  const secondPeer = (await carol.post('send', { peer: bob.id, text: '另一位', nonce: 'inbox-alt' })).data;
+  assert.deepEqual((await alice.post('send', first)).data, original);
+  assert.deepEqual((await alice.post('inbox')).data.items, []);
+  await alice.post('profile', { name: '甲改名' });
+  assert.deepEqual((await bob.post('inbox')).data.items, [
+    { peer: carol.id, name: '丙', id: secondPeer.id, time: secondPeer.time },
+    { peer: alice.id, name: '甲改名', id: latest.id, time: latest.time },
+  ]);
+});
+
+test('notification token is bound to one account and cannot access chats or GPS', async () => {
+  const { db, post, user, connect } = fixture();
+  const alice = await user('甲');
+  const bob = await user('乙');
+  await connect(alice, bob);
+  const message = (await alice.post('send', { peer: bob.id, text: '收件', nonce: 'notify-1' })).data;
+  const enrollment = (await bob.post('inbox', { notificationAccess: true })).data;
+  assert.match(enrollment.notificationToken, /^[0-9a-f]{64}$/);
+  assert.equal((await bob.post('inbox', { notificationAccess: true })).data.notificationToken, enrollment.notificationToken);
+  const request = { user: bob.id, notificationToken: enrollment.notificationToken };
+  const received = (await post(undefined, 'notificationInbox', request)).data;
+  assert.deepEqual(received, { items: [{ peer: alice.id, name: '甲', id: message.id, time: message.time }] });
+  assert.equal((await post(undefined, 'notificationInbox', { ...request, user: alice.id })).ok, false);
+  assert.equal((await post(undefined, 'notificationInbox', { ...request, notificationToken: 'f'.repeat(64) })).ok, false);
+  assert.equal((await post(enrollment.notificationToken, 'messages', { peer: alice.id })).ok, false);
+  assert.equal((await post(enrollment.notificationToken, 'locations', { teamPolicy: true })).ok, false);
+  assert.equal((await bob.post('profile')).data.notificationDigest, undefined);
+  const stored = db.tables.get('shantu-social-profiles').get(bob.id);
+  assert.match(stored.notificationDigest, /^[0-9a-f]{64}$/);
+  assert.notEqual(stored.notificationDigest, enrollment.notificationToken);
+});
+
+test('a failed message commit leaves neither history nor inbox metadata', async context => {
+  const { db, user, connect } = fixture();
+  const alice = await user('甲');
+  const bob = await user('乙');
+  await connect(alice, bob);
+  const startTransaction = db.startTransaction;
+  const forced = context.mock.method(db, 'startTransaction', async () => ({
+    ...await startTransaction(),
+    async commit() { throw new Error('transaction commit failed'); },
+  }));
+  const send = { peer: bob.id, text: '提交失败', nonce: 'inbox-fail' };
+  assert.equal((await alice.post('send', send)).ok, false);
+  assert.deepEqual((await bob.post('inbox')).data.items, []);
+  assert.deepEqual((await bob.post('messages', { peer: alice.id })).data.messages, []);
+  forced.mock.restore();
+  const sent = (await alice.post('send', send)).data;
+  assert.equal((await bob.post('inbox')).data.items[0].id, sent.id);
+});
+
+test('route messages preserve bounded segments and use the same friendship and idempotency checks', async () => {
+  const { user, connect } = fixture();
+  const alice = await user('甲');
+  const bob = await user('乙');
+  const stranger = await user('丙');
+  await connect(alice, bob);
+  const route = {
+    name: '山路',
+    coordinates: Array.from({ length: 512 }, (_, index) => [103.757229123 + index / 10000000, 31.688641256]),
+    breaks: [256],
+  };
+  const send = { peer: bob.id, nonce: 'route-001', kind: 'route', route };
+  assert.equal((await stranger.post('send', send)).ok, false);
+  assert.equal((await alice.post('send', { ...send, route: { ...route, breaks: [256, 256] } })).ok, false);
+  assert.equal((await alice.post('send', { ...send, route: { ...route, coordinates: [[181, 0], [180, 0]] } })).ok, false);
+  assert.equal((await alice.post('send', { ...send, route: { ...route, coordinates: [...route.coordinates, [0, 0]] } })).ok, false);
+  const message = (await alice.post('send', send)).data;
+  assert.equal(message.kind, 'route');
+  assert.equal(message.text, '');
+  assert.deepEqual(message.route, route);
+  assert.deepEqual((await alice.post('send', send)).data, message);
+  assert.equal((await alice.post('send', { ...send, route: { ...route, breaks: [50] } })).ok, false);
+  assert.deepEqual((await bob.post('messages', { peer: alice.id })).data.messages, [message]);
+  assert.deepEqual((await bob.post('inbox')).data.items, [
+    { peer: alice.id, name: '甲', id: message.id, time: message.time },
+  ]);
 });
 
 test('shared GPS respects consent, expiry, stale fixes and revocation', async context => {
@@ -285,4 +409,103 @@ test('location grants fail closed for legacy rows and cannot revive after either
   assert.equal((await alice.post('locations', { stop: true })).ok, true);
   assert.deepEqual(db.tables.get('shantu-social-locations').get(alice.id), legacy);
   assert.equal(db.tables.get('shantu-social-team-locations').get(alice.id).fix, null);
+});
+
+test('modern sharing defaults on without exposing legacy fixes and includes later teammates', async () => {
+  const { user, connect } = fixture();
+  const alice = await user('甲');
+  const bob = await user('乙');
+  const carol = await user('丙');
+  const outside = await user('丁');
+  const stranger = await user('戊');
+  await connect(alice, bob);
+  await connect(bob, carol);
+  await connect(alice, outside);
+  await alice.post('teamInvite', { peer: bob.id });
+  const { teamId } = (await bob.post('teamJoin', { peer: alice.id })).data;
+  await bob.post('teamInvite', { peer: carol.id });
+  const originalFix = { lng: 103.1, lat: 31.3, time: Date.now() };
+  assert.ok((await alice.post('locations', { shareWith: [bob.id], teamId, fix: originalFix })).ok);
+  assert.equal((await bob.post('locations')).data.locations[0].lng, originalFix.lng);
+  const modern = (await alice.post('locations', { teamPolicy: true })).data;
+  assert.equal(modern.enabled, true);
+  assert.match(modern.grantToken, /^[0-9a-f]{32}$/);
+  assert.deepEqual((await bob.post('locations')).data.locations, []);
+  const fix = { lng: 103.2, lat: 31.4, time: Date.now() };
+  const pushed = (await alice.post('locations', {
+    teamPolicy: true, teamId, grantToken: modern.grantToken, fix, uploadOnly: true,
+  })).data;
+  assert.deepEqual(Object.keys(pushed).sort(), ['enabled', 'expiresAt', 'grantToken', 'teamId']);
+  assert.equal((await bob.post('locations')).data.locations[0].lng, fix.lng);
+  await carol.post('teamJoin', { peer: bob.id });
+  assert.equal((await carol.post('locations')).data.locations[0].lng, fix.lng);
+  assert.deepEqual((await outside.post('locations', { teamPolicy: true })).data.locations, []);
+  assert.deepEqual((await stranger.post('locations')).data.locations, []);
+});
+
+test('explicit close persists across teams and invalidates legacy and modern write capabilities', async () => {
+  const { user, connect } = fixture();
+  const alice = await user('甲');
+  const bob = await user('乙');
+  const carol = await user('丙');
+  await connect(alice, bob);
+  await connect(alice, carol);
+  await alice.post('teamInvite', { peer: bob.id });
+  const { teamId } = (await bob.post('teamJoin', { peer: alice.id })).data;
+  const modern = (await alice.post('locations', { teamPolicy: true })).data;
+  const fix = { lng: 103.2, lat: 31.4, time: Date.now() };
+  const upload = { teamPolicy: true, teamId, grantToken: modern.grantToken, fix };
+  assert.ok((await alice.post('locations', upload)).ok);
+  const disabled = (await alice.post('locations', { teamPolicy: true, teamId, enabled: false })).data;
+  assert.equal(disabled.enabled, false);
+  assert.equal(disabled.grantToken, null);
+  assert.deepEqual((await bob.post('locations')).data.locations, []);
+  assert.equal((await alice.post('locations', upload)).code, 'LOCATION_GRANT_INACTIVE');
+  assert.equal((await alice.post('locations', { shareWith: [bob.id], teamId, fix })).code, 'LOCATION_GRANT_INACTIVE');
+  assert.equal((await alice.post('locations', { fix })).code, 'LOCATION_GRANT_INACTIVE');
+  assert.equal((await alice.post('locations', { stop: true })).code, 'LOCATION_GRANT_INACTIVE');
+  await alice.post('teamLeave');
+  assert.equal((await alice.post('locations', { teamPolicy: true })).data.enabled, false);
+  await carol.post('teamInvite', { peer: alice.id });
+  const newTeam = (await alice.post('teamJoin', { peer: carol.id })).data;
+  assert.notEqual(newTeam.teamId, teamId);
+  assert.equal((await alice.post('locations', { teamPolicy: true })).data.enabled, false);
+  assert.equal((await alice.post('locations', { teamPolicy: true, teamId, enabled: true })).ok, false);
+  const reenabled = (await alice.post('locations', {
+    teamPolicy: true, teamId: newTeam.teamId, enabled: true,
+  })).data;
+  assert.equal(reenabled.enabled, true);
+  assert.notEqual(reenabled.grantToken, modern.grantToken);
+  assert.equal((await alice.post('locations', { ...upload, teamId: newTeam.teamId })).code, 'LOCATION_GRANT_INACTIVE');
+  assert.deepEqual((await carol.post('locations')).data.locations, []);
+});
+
+test('modern upload lease renews beyond four hours and a rejoin requires a new token', async context => {
+  let now = Date.now();
+  context.mock.method(Date, 'now', () => now);
+  const { user, connect } = fixture();
+  const alice = await user('甲');
+  const bob = await user('乙');
+  await connect(alice, bob);
+  await alice.post('teamInvite', { peer: bob.id });
+  const { teamId } = (await bob.post('teamJoin', { peer: alice.id })).data;
+  const status = (await alice.post('locations', { teamPolicy: true })).data;
+  const fix = { lng: 103.2, lat: 31.4, time: now };
+  const upload = { teamPolicy: true, teamId, grantToken: status.grantToken, uploadOnly: true };
+  assert.ok((await alice.post('locations', { ...upload, fix })).ok);
+  now += 4 * 60 * 60 * 1000 + 1;
+  assert.deepEqual((await bob.post('locations')).data.locations, []);
+  const refreshed = (await alice.post('locations', { ...upload, fix: { ...fix, time: now } })).data;
+  assert.equal(refreshed.grantToken, status.grantToken);
+  assert.equal(refreshed.expiresAt, now + 4 * 60 * 60 * 1000);
+  assert.equal((await bob.post('locations')).data.locations[0].time, now);
+  await alice.post('teamLeave');
+  assert.deepEqual((await bob.post('locations')).data.locations, []);
+  await bob.post('teamInvite', { peer: alice.id });
+  assert.equal((await alice.post('teamJoin', { peer: bob.id })).data.teamId, teamId);
+  assert.equal((await alice.post('locations', { ...upload, fix: { ...fix, time: now } })).code, 'LOCATION_GRANT_INACTIVE');
+  const rejoined = (await alice.post('locations', { teamPolicy: true })).data;
+  assert.equal(rejoined.enabled, true);
+  assert.notEqual(rejoined.grantToken, status.grantToken);
+  assert.deepEqual((await bob.post('locations')).data.locations, []);
 });
