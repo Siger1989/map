@@ -1,3 +1,4 @@
+import { journeyRouteHorizonM } from './journeyRouteStrips.ts';
 import { getJourneyPlaybackFrame, type JourneyPlaybackModel } from './journeyPlayback.ts';
 import { JOURNEY_CAMERA_LAG_M, JOURNEY_CAMERA_NORTH_DEG, journeyDestination, journeyFramingDistance } from './journeyCamera.ts';
 import { mercator, type Tile } from './satelliteTerrainGeometry.ts';
@@ -112,7 +113,7 @@ export function journeyGroundFootprint(route: Parameters<typeof routeImageryFocu
   const detail=uniqueTiles([footprint([...corners(foreground),frame.coordinates],detailZoom,marginM),
     routeImageryFocus(route).map(([x,y])=>tileAt(x,y,detailZoom))]);
   const middle=footprint(corners(640),Math.max(9,15-latitudeOffset),marginM);
-  const horizon=footprint(corners(3200),Math.max(9,12-latitudeOffset),marginM);
+  const horizon=footprint(corners(journeyRouteHorizonM),Math.max(9,12-latitudeOffset),marginM);
   return {detail,middle,horizon};
 }
 
