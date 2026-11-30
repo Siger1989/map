@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createJourneyPlayback, getJourneyPlaybackFrame, journeyCameraSettings } from '../modules/sky/journeyPlayback.ts';
+import { metresBetween } from '../modules/navigation/types.ts';
 import { shortestTurn } from '../modules/sky/skyPoseMotion.ts';
 
 const origin = [103, 30];
@@ -209,4 +210,47 @@ test('guide across the dateline is identical on seeking and at different playbac
       assert.equal(actual.timeMs, frame.timeMs);
     }
   }
+});
+
+
+test('the replay camera rotates continuously through adjoining GPS segments at every playback speed', () => {
+  const segment = (...points) => points.map(([east, north]) => point(east, north));
+  const model = createJourneyPlayback({ name: 'right-angle corner, then a reversal', segments: [
+    segment([0, 0], [500, 0]),
+    segment([500, 0], [500, 400]),
+    segment([500, 403], [500, 103]),
+  ] });
+  for (const seconds of [15, 30, 60, 90]) {
+    const settings = journeyCameraSettings(model, seconds, 90, 'follow');
+    const step = model.totalDistanceM / (24 * seconds);
+    const at = station => getJourneyPlaybackFrame(model, station, settings);
+    let previous = at(0);
+    for (let frame = 1; frame <= 24 * seconds; frame++) {
+      const current = at(step * frame);
+      assert.ok(Math.abs(shortestTurn(previous.cameraHeadingDeg, current.cameraHeadingDeg)) <= 2.00001,
+        'yaw advances by at most 2 degrees per 24 fps video frame');
+      previous = current;
+    }
+    for (const { endDistanceM } of model.segments.slice(0, -1)) {
+      const before = at(endDistanceM - .01), after = at(endDistanceM + .01);
+      assert.notEqual(before.segmentIndex, after.segmentIndex);
+      const actorStep = metresBetween(before.coordinates, after.coordinates);
+      assert.ok(metresBetween(before.cameraCoordinates, after.cameraCoordinates) < actorStep + .5,
+        'the camera boom stays on a continuous arc when the actor crosses the seam');
+      assert.ok(Math.abs(shortestTurn(before.cameraHeadingDeg, after.cameraHeadingDeg)) < .1);
+      assert.equal(at(endDistanceM - .01).cameraHeadingDeg, before.cameraHeadingDeg);
+    }
+    assert.ok(Math.abs(shortestTurn(180, previous.cameraHeadingDeg)) < 1);
+  }
+});
+
+test('a seam crossing north takes the short arc while the source arrow changes immediately', () => {
+  const model = createJourneyPlayback({ name: 'two northbound segments', segments: [
+    [point(35, -200), point(0, 0)], [point(0, 0), point(35, 200)],
+  ] });
+  const settings = journeyCameraSettings(model, 15, 90, 'follow');
+  const seam = model.segments[0].endDistanceM;
+  const frames = [-.1, 0, .1].map(d => getJourneyPlaybackFrame(model, seam + d, settings));
+  assert.ok(frames.every(f => Math.abs(shortestTurn(0, f.cameraHeadingDeg)) < 2));
+  assert.ok(Math.abs(shortestTurn(frames[0].arrowHeadingDeg, frames[2].arrowHeadingDeg)) > 18);
 });

@@ -3,6 +3,7 @@ import type { ManualTrack } from "../tracks/drawing.ts";
 import { interpolateJourneyCoordinates, journeyBearing, journeyDestination, JOURNEY_CAMERA_NORTH_DEG, JOURNEY_CAMERA_HEIGHT_M, JOURNEY_CAMERA_LAG_M, limitCameraOffset, normalizeJourneyCameraDistance } from "./journeyCamera.ts";
 import { createJourneyGimbal, JOURNEY_GIMBAL_RADIUS_SECONDS } from "./journeyGimbal.ts";
 import { indexJourneyTurns, journeyCameraHeading, type JourneyTurn } from "./journeyHeadingProfile.ts";
+import { journeyPlaybackYaw } from './journeyDirectionGuide.ts';
 import { sampleJourneyFollow, type JourneyCameraSample, type JourneyViewMode } from "./journeyCameraMode.ts";
 export type { JourneyViewMode } from './journeyCameraMode.ts';
 
@@ -64,6 +65,8 @@ export interface JourneyPlaybackFrame {
 }
 
 interface JourneyCameraMotion {
+  followHeadingAt?: (distanceM: number) => number;
+  followEdgeWeight?: (segment: JourneyPlaybackSegment, distanceM: number) => number;
   metresPerSecond: number;
   sample(segment: JourneyPlaybackSegment, distanceM: number): JourneyCameraSample;
 }
@@ -231,6 +234,15 @@ export function journeyCameraSettings(
     viewMode,
     turnRadiusM,
     cameraMotion: {
+      followHeadingAt: viewMode === 'follow' ? journeyPlaybackYaw(model, playbackSeconds) : undefined,
+      // A segment-local position filter has different endpoint offsets on either side
+      // of a turn. Bring the target back to the actor at internal segment boundaries.
+      followEdgeWeight: viewMode === 'follow' ? (segment, station) => {
+        const fromStart = segment === model.segments[0] ? Infinity : station - segment.startDistanceM;
+        const toEnd = segment === model.segments.at(-1) ? Infinity : segment.endDistanceM - station;
+        const t = Math.min(1, Math.max(0, Math.min(fromStart, toEnd)) / Math.min(36, metresPerSecond * radiusSeconds));
+        return t * t * (3 - 2 * t);
+      } : undefined,
       metresPerSecond,
       sample(segment, distanceM) {
         let pair = filters.get(segment);
@@ -309,15 +321,16 @@ export function getJourneySegmentFrame(
   const cameraMotion = cameraLagM > 0 && headingDeg !== null ? settings.cameraMotion : undefined;
   const motionSample = cameraMotion?.sample(segment, distanceM);
   const stationInSegment = distanceM - segment.startDistanceM;
+  const edgeWeight = cameraMotion?.followEdgeWeight?.(segment, distanceM) ?? 1;
   let target: SkyJourneyCoordinate = frame.coordinates;
   if (motionSample) {
     const offset = metresBetween([...frame.coordinates], [...motionSample.coordinates]);
     const maximumOffset = cameraLagM * (viewMode === 'north' ? .04 : .23);
-    const bounded = limitCameraOffset(offset, maximumOffset, .85);
+    const bounded = edgeWeight * limitCameraOffset(offset, maximumOffset, .85);
     target = offset > bounded
       ? interpolateJourneyCoordinates(frame.coordinates, motionSample.coordinates, bounded / offset) : motionSample.coordinates;
   }
-  const follow = viewMode === 'follow' ? sampleJourneyFollow(segment, distanceM, target) : undefined;
+  const follow = viewMode === 'follow' ? sampleJourneyFollow(segment, distanceM, target, cameraMotion?.followHeadingAt?.(distanceM), edgeWeight) : undefined;
   const cameraHeadingDeg = follow?.headingDeg ?? JOURNEY_CAMERA_NORTH_DEG;
   const cameraTarget = follow?.coordinates ?? target;
   const cameraCoordinates = headingDeg === null ? frame.coordinates

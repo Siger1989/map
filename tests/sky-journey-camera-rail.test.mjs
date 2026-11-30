@@ -36,6 +36,169 @@ test('terrain camera crosses the change between steep-valley boom solutions cont
   assert.ok(step(follow)<2);
 });
 
+test('follow pitch stays continuous across a segment seam without borrowing the other segment ground', () => {
+  const origin = [103, 30];
+  const cosine = Math.cos(origin[1] * Math.PI / 180);
+  const coordinate = (east, north) => [
+    origin[0] + east / (111320 * cosine), origin[1] + north / 111320,
+  ];
+  const point = (east, north) => ({ coordinates: coordinate(east, north), elevationM: 500 });
+  const incoming = [];
+  for (let east = -120; east <= 0; east += 4) incoming.push(point(east, 0));
+  const outgoing = [point(0, 0)];
+  for (let i = 1; i <= 25; i++) outgoing.push(point(i * 4, Math.sin(i / 4) * 12));
+  for (let i = 1; i <= 20; i++) outgoing.push(point(100 + Math.sin(i / 4) * 18, i * 4 + 100));
+  for (let i = 1; i <= 30; i++) outgoing.push(point(100 - i * 4, 180 + Math.sin(i / 3) * 12));
+  const model = createJourneyPlayback({ name: 'split trail on rugged terrain', segments: [incoming, outgoing] });
+  const settings = journeyCameraSettings(model, model.totalDistanceM / 5, 90, 'follow');
+  const seam = model.segments[0].endDistanceM;
+  const terrain = {
+    heightAt(longitude, latitude) {
+      const east = (longitude - origin[0]) * 111320 * cosine;
+      const north = (latitude - origin[1]) * 111320;
+      return 500 + 16 * Math.sin(east / 8) + 12 * Math.cos(north / 7) + 7 * Math.sin((east + north) / 5);
+    },
+    horizonAt(bearing, position) {
+      const east = (position[0] - origin[0]) * 111320 * cosine;
+      const north = (position[1] - origin[1]) * 111320;
+      return 12 * Math.sin((east + north + bearing) / 19);
+    },
+  };
+  const sample = (rail, distanceM) => {
+    const frame = getJourneyPlaybackFrame(model, distanceM, settings);
+    const camera = rail.resolve(model, frame, optics, terrain, 0);
+    return { frame, camera };
+  };
+  const before = sample(createJourneyCameraRail(), seam - .25);
+  const after = sample(createJourneyCameraRail(), seam + .25);
+  const rawBefore = resolveJourneyCamera(before.frame, optics, terrain);
+  const rawAfter = resolveJourneyCamera(after.frame, optics, terrain);
+  const rawStep = Math.abs(rawAfter.pose.altitude - rawBefore.pose.altitude);
+  const filteredStep = Math.abs(after.camera.pose.altitude - before.camera.pose.altitude);
+  assert.ok(rawStep > 2, `fixture has a meaningful unfiltered seam pitch step (${rawStep.toFixed(3)}°)`);
+  assert.ok(filteredStep < .05, `cross-segment pitch sample removes the seam step (${filteredStep.toFixed(3)}°)`);
+  assert.equal(after.frame.segmentIndex, 1);
+  assert.equal(after.camera.subjectAltitude, terrain.heightAt(...after.frame.coordinates) + 1,
+    'subject elevation uses the actual outgoing segment ground');
+  assert.ok(after.camera.altitude >= terrain.heightAt(...after.camera.position) + 29 - 1e-8,
+    'camera eye clearance still uses the actual outgoing segment terrain');
+  assert.ok(Math.abs(metresBetween(after.frame.cameraTarget, after.camera.position) -
+    metresBetween(before.frame.cameraTarget, before.camera.position)) < 2,
+  'pitch continuity does not change the camera boom distance');
+
+  const stations = [seam + 20, seam + .25, seam + 8, seam - .25, seam + 35, seam + 8];
+  const direct = stations.map(distanceM => sample(createJourneyCameraRail(), distanceM).camera);
+  const rail = createJourneyCameraRail();
+  for (let i = 0; i < stations.length; i++) {
+    const result = sample(rail, stations[i]).camera;
+    assert.ok(Math.abs(result.pose.altitude - direct[i].pose.altitude) < 1e-9,
+      'scrubbing order reproduces the same pitch at each station');
+  }
+});
+
+test('short 3–10m segments carry seam pitch forward and remain deterministic while scrubbing', () => {
+  const origin = [103, 30];
+  const cosine = Math.cos(origin[1] * Math.PI / 180);
+  const coordinate = (east, north) => [
+    origin[0] + east / (111320 * cosine), origin[1] + north / 111320,
+  ];
+  const points = [];
+  for (let east = -80; east <= 200; east += 4) {
+    const north = 9 * Math.sin(east / 19) + 4 * Math.sin(east / 7);
+    points.push({ coordinates: coordinate(east, north), elevationM: 500 });
+  }
+  const segments = points.slice(1).map((point, index) => [points[index], point]);
+  const model = createJourneyPlayback({ name: 'many short segments', segments });
+  const settings = journeyCameraSettings(model, model.totalDistanceM / 5, 90, 'follow');
+  const terrain = {
+    heightAt(longitude, latitude) {
+      const east = (longitude - origin[0]) * 111320 * cosine;
+      const north = (latitude - origin[1]) * 111320;
+      return 500 + 25 * Math.sin(east / 12) + 13 * Math.cos(north / 5);
+    },
+    horizonAt: () => 0,
+  };
+  const sample = (rail, distanceM) => {
+    const frame = getJourneyPlaybackFrame(model, distanceM, settings);
+    return { frame, camera: rail.resolve(model, frame, optics, terrain, 0) };
+  };
+  const rail = createJourneyCameraRail();
+  const samples = [];
+  let maxSeamStep = 0;
+  for (let i = 1; i < model.segments.length; i++) {
+    const seam = model.segments[i].startDistanceM;
+    const before = sample(rail, seam - .1);
+    const after = sample(rail, seam + .1);
+    maxSeamStep = Math.max(maxSeamStep, Math.abs(after.camera.pose.altitude - before.camera.pose.altitude));
+    assert.ok(after.camera.altitude >= terrain.heightAt(...after.camera.position) + 29 - 1e-8);
+    if (i % 11 === 0) samples.push(seam + .1);
+  }
+  assert.ok(maxSeamStep < .12, `short segment seams stay continuous (${maxSeamStep.toFixed(3)}° max)`);
+  const expected = new Map(samples.map(distanceM => [distanceM, sample(createJourneyCameraRail(), distanceM).camera.pose.altitude]));
+  for (const distanceM of [...samples].reverse()) {
+    const actual = sample(rail, distanceM).camera.pose.altitude;
+    assert.ok(Math.abs(actual - expected.get(distanceM)) < 1e-9,
+      `scrubbing to ${distanceM.toFixed(2)}m reproduces its pitch`);
+  }
+});
+
+test('cross-seam pitch carry does not cancel a loop freeze or use the previous segment ground', () => {
+  const origin = [103, 30];
+  const cosine = Math.cos(origin[1] * Math.PI / 180);
+  const coordinate = (east, north) => [
+    origin[0] + east / (111320 * cosine), origin[1] + north / 111320,
+  ];
+  const point = (east, north) => ({ coordinates: coordinate(east, north), elevationM: 500 });
+  const approach = [];
+  for (let east = -100; east <= 0; east += 5) approach.push(point(east, -20));
+  const loop = [];
+  for (let index = 0; index <= 128; index++) {
+    const angle = -Math.PI / 2 + index / 64 * Math.PI * 2;
+    loop.push(point(Math.cos(angle) * 20, Math.sin(angle) * 20));
+  }
+  const model = createJourneyPlayback({ name: 'seam into a held loop', segments: [approach, loop] });
+  const settings = journeyCameraSettings(model, model.totalDistanceM / 5, 90, 'follow');
+  const seam = model.segments[0].endDistanceM;
+  const terrain = {
+    heightAt(longitude, latitude) {
+      const east = (longitude - origin[0]) * 111320 * cosine;
+      const north = (latitude - origin[1]) * 111320;
+      return 500 + 17 * Math.sin(east / 8) + 11 * Math.cos(north / 7);
+    },
+    horizonAt: () => 0,
+  };
+  const rail = createJourneyCameraRail();
+  const sample = distanceM => {
+    const frame = getJourneyPlaybackFrame(model, distanceM, settings);
+    return { frame, camera: rail.resolve(model, frame, optics, terrain, 0) };
+  };
+  const before = sample(seam - .25);
+  const after = sample(seam + .25);
+  const seamPitchStep = Math.abs(after.camera.pose.altitude - before.camera.pose.altitude);
+  assert.ok(seamPitchStep < .3,
+    `the loop entry continues smoothly from the approach pitch (${seamPitchStep.toFixed(3)}°)`);
+  let prior = after;
+  let holdOnsetStep = Number.POSITIVE_INFINITY;
+  let holdStarted = false;
+  for (let distanceM = seam + .5; distanceM <= seam + 80; distanceM += .25) {
+    const current = sample(distanceM);
+    if ((current.frame.cameraHoldWeight ?? 0) > 0) {
+      holdOnsetStep = Math.abs(current.camera.pose.altitude - prior.camera.pose.altitude);
+      holdStarted = true;
+      break;
+    }
+    prior = current;
+  }
+  assert.ok(holdStarted && holdOnsetStep < .1,
+    `the active loop fade does not cancel seam smoothing (${holdOnsetStep.toFixed(3)}°)`);
+  const held = [seam + 80, seam + 120, seam + 180].map(sample);
+  assert.ok(held.every(item => (item.frame.cameraHoldWeight ?? 0) > .99));
+  assert.ok(held.every(item => Math.abs(item.camera.pose.altitude - held[0].camera.pose.altitude) < 1e-6),
+    'after the seam transition, the held loop pitch remains fixed');
+  assert.ok(held.every(item => item.camera.altitude >= terrain.heightAt(...item.camera.position) + 29 - 1e-8),
+    'the loop eye retains actual local ground clearance');
+});
+
 test('texture refinements cannot move a stopped camera and previously unavailable heights can recover', () => {
   const rail=createJourneyCameraRail();
   const frame=getJourneyPlaybackFrame(route,110,{ turnRadiusM:30, viewMode:"follow" });

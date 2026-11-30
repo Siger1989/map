@@ -1,7 +1,8 @@
 import { metresBetween } from '../navigation/types.ts';
 import { interpolateJourneyCoordinates, journeyBearing } from './journeyCamera.ts';
 import { indexJourneyTurns, journeyCameraHeading } from './journeyHeadingProfile.ts';
-import type { JourneyPlaybackSegment } from './journeyPlayback.ts';
+import type { JourneyPlaybackModel, JourneyPlaybackSegment } from './journeyPlayback.ts';
+import { shortestTurn } from './skyPoseMotion.ts';
 import { earthPosition, type Vec3 } from './satelliteTerrainGeometry.ts';
 
 const corridorM = 120;
@@ -137,4 +138,49 @@ export function journeyDirectionGuide(segment: JourneyPlaybackSegment) {
     guides.set(segment, guide);
   }
   return guide;
+}
+
+const maxYawDegreesPerSecond = 48;
+
+/** Build one continuous yaw track across the entire replay, including the instant
+ * when the actor switches GPS segments. The angular limit is in playback time.
+ * Direct seeks and video frames read the same curve without relying on the previous draw. */
+export function journeyPlaybackYaw(model: JourneyPlaybackModel, seconds: number) {
+  const intervals = Math.max(256, Math.min(4096, Math.ceil(model.totalDistanceM / 2)));
+  const stationStep = model.totalDistanceM / intervals;
+  const maxStep = seconds * maxYawDegreesPerSecond / intervals;
+  const upper = new Float64Array(intervals + 1);
+  const lower = new Float64Array(intervals + 1);
+  let segmentIndex = 0;
+  let angle = 0;
+  for (let i = 0; i <= intervals; i++) {
+    const station = i * stationStep;
+    while (segmentIndex + 1 < model.segments.length && station > model.segments[segmentIndex].endDistanceM)
+      segmentIndex++;
+    const heading = journeyDirectionGuide(model.segments[segmentIndex])(station);
+    angle = i === 0 ? heading : angle + shortestTurn(angle, heading);
+    upper[i] = lower[i] = angle;
+  }
+  // The upper and lower envelopes anticipate and finish each turn symmetrically.
+  // Their midpoint follows unchanged bearings and limits both directions of rotation.
+  for (let i = 1; i <= intervals; i++) {
+    upper[i] = Math.max(upper[i], upper[i - 1] - maxStep);
+    lower[i] = Math.min(lower[i], lower[i - 1] + maxStep);
+  }
+  for (let i = intervals - 1; i >= 0; i--) {
+    upper[i] = Math.max(upper[i], upper[i + 1] - maxStep);
+    lower[i] = Math.min(lower[i], lower[i + 1] + maxStep);
+  }
+  const knot = (i: number) => {
+    const index = Math.max(0, Math.min(intervals, i));
+    return (upper[index] + lower[index]) * .5;
+  };
+  return (distanceM: number) => {
+    const station = Math.max(0, Math.min(intervals, distanceM / stationStep));
+    const i = Math.floor(station), t = station - i, u = 1 - t;
+    // The cubic B-spline preserves the slope bound and continuous angular velocity at every knot.
+    const heading = (u**3 * knot(i - 1) + (4 - 6*t*t + 3*t**3) * knot(i)
+      + (4 - 6*u*u + 3*u**3) * knot(i + 1) + t**3 * knot(i + 2)) / 6;
+    return (heading % 360 + 360) % 360;
+  };
 }

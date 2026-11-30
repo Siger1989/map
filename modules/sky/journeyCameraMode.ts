@@ -160,8 +160,8 @@ function summarizeHeldRegion(segment: JourneyPlaybackSegment, start: number, end
 }
 
 /** Stabilizes only the camera target and yaw; the playback actor remains on the source route. */
-export function sampleJourneyFollow(segment: JourneyPlaybackSegment, distanceM: number, target: SkyJourneyCoordinate): JourneyCameraSample {
-  const headingDeg = journeyDirectionGuide(segment)(distanceM);
+export function sampleJourneyFollow(segment: JourneyPlaybackSegment, distanceM: number, target: SkyJourneyCoordinate,
+  headingDeg = journeyDirectionGuide(segment)(distanceM), edgeWeight = 1): JourneyCameraSample {
   for (const loop of loopsFor(segment)) {
     const transition = Math.min(LOOP_TRANSITION_M, (loop.endM - loop.startM) * 0.2);
     const enterStart = loop.startM - transition;
@@ -170,7 +170,7 @@ export function sampleJourneyFollow(segment: JourneyPlaybackSegment, distanceM: 
     if (distanceM > leaveEnd) continue;
     const enterWeight = distanceM < loop.startM ? smoothstep((distanceM - enterStart) / transition) : 1;
     const exitWeight = distanceM > loop.endM ? 1 - smoothstep((distanceM - loop.endM) / transition) : 1;
-    const weight = Math.min(enterWeight, exitWeight);
+    const weight = edgeWeight * Math.min(enterWeight, exitWeight);
     if (weight <= 0) continue;
     return {
       coordinates: interpolateJourneyCoordinates(target, loop.coordinates, weight),
