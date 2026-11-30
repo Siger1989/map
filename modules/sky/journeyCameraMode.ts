@@ -1,5 +1,6 @@
 import { metresBetween } from '../navigation/types.ts';
 import { interpolateJourneyCoordinates, journeyBearing } from './journeyCamera.ts';
+import { journeyDirectionGuide } from './journeyDirectionGuide.ts';
 import { shortestTurn } from './skyPoseMotion.ts';
 import type { JourneyPlaybackSegment, SkyJourneyCoordinate } from './journeyPlayback.ts';
 
@@ -17,7 +18,6 @@ interface LoopAnchor {
   startM: number;
   endM: number;
   coordinates: SkyJourneyCoordinate;
-  headingDeg: number;
   holdStationM: number;
   radiusM: number;
 }
@@ -31,10 +31,6 @@ const MAX_LOOP_RADIUS_M = 45;
 const LOOP_CENTER_TOLERANCE_M = 16;
 const DEG = 180 / Math.PI;
 const loopProfiles = new WeakMap<JourneyPlaybackSegment, readonly LoopAnchor[]>();
-
-function interpolateHeading(from: number, to: number, weight: number) {
-  return (from + shortestTurn(from, to) * weight + 360) % 360;
-}
 
 function detectLoops(segment: JourneyPlaybackSegment): readonly LoopAnchor[] {
   const points = segment.points;
@@ -106,26 +102,11 @@ function detectLoops(segment: JourneyPlaybackSegment): readonly LoopAnchor[] {
       // make one more full turn before the recording ends.
       heldEnd = repeat;
     }
-    const inboundStartM = Math.max(segment.startDistanceM, anchor.distanceM - 24);
-    const inboundSpanM = anchor.distanceM - inboundStartM;
-    const outboundStartM = points[heldEnd].distanceM;
-    const outboundEndM = Math.min(segment.endDistanceM, outboundStartM + 24);
-    const outboundSpanM = outboundEndM - outboundStartM;
-    const outboundStart = points[heldEnd].coordinates;
-    const outboundEnd = coordinatesAt(segment, outboundEndM);
-    const outboundNetM = metresBetween([...outboundStart], [...outboundEnd]);
-    const hasMeaningfulExit = outboundSpanM >= 6 && outboundNetM >= outboundSpanM * .35;
-    const entryHeading = inboundSpanM >= 6
-      ? journeyBearing(coordinatesAt(segment, inboundStartM), anchor.coordinates)
-      : hasMeaningfulExit
-        ? journeyBearing(outboundStart, outboundEnd)
-        : headings[start];
     const heldRegion = summarizeHeldRegion(segment, start, heldEnd, anchor.coordinates);
     loops.push({
       startM: anchor.distanceM,
       endM: points[heldEnd].distanceM,
       coordinates: heldRegion.center,
-      headingDeg: entryHeading,
       holdStationM: heldRegion.holdStationM,
       radiusM: heldRegion.radiusM,
     });
@@ -147,21 +128,6 @@ function loopsFor(segment: JourneyPlaybackSegment) {
 function smoothstep(value: number) {
   const t = Math.max(0, Math.min(1, value));
   return t * t * (3 - 2 * t);
-}
-
-function coordinatesAt(segment: JourneyPlaybackSegment, stationM: number): SkyJourneyCoordinate {
-  const points = segment.points;
-  let low = 0, high = points.length - 1;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if (points[middle].distanceM < stationM) low = middle + 1;
-    else high = middle;
-  }
-  const right = low;
-  if (right <= 0) return points[0].coordinates;
-  const from = points[right - 1], to = points[right];
-  const span = to.distanceM - from.distanceM;
-  return span > 0 ? interpolateJourneyCoordinates(from.coordinates, to.coordinates, (stationM - from.distanceM) / span) : to.coordinates;
 }
 
 function summarizeHeldRegion(segment: JourneyPlaybackSegment, start: number, end: number, anchor: SkyJourneyCoordinate) {
@@ -193,27 +159,9 @@ function summarizeHeldRegion(segment: JourneyPlaybackSegment, start: number, end
   return { center, holdStationM, radiusM: Math.min(MAX_LOOP_RADIUS_M, radiusM) };
 }
 
-function followChordHeading(segment: JourneyPlaybackSegment, stationM: number, baseHeading: number, windowM: number) {
-  const beforeM = Math.max(segment.startDistanceM, stationM - windowM);
-  const afterM = Math.min(segment.endDistanceM, stationM + windowM);
-  const span = afterM - beforeM;
-  if (span < 1) return baseHeading;
-  const before = coordinatesAt(segment, beforeM), after = coordinatesAt(segment, afterM);
-  const chordLength = metresBetween([...before], [...after]);
-  if (chordLength < 1) return baseHeading;
-  const quality = chordLength / span;
-  const weight = smoothstep((quality - 0.16) / 0.62);
-  if (weight <= 0) return baseHeading;
-  return interpolateHeading(baseHeading, journeyBearing(before, after), weight);
-}
-
 /** Stabilizes only the camera target and yaw; the playback actor remains on the source route. */
-export function createJourneyFollowSampler(segment: JourneyPlaybackSegment, headingWindowM = 24) {
-  return (distanceM: number, base: JourneyCameraSample): JourneyCameraSample => sampleJourneyFollow(segment, distanceM, base, headingWindowM);
-}
-
-export function sampleJourneyFollow(segment: JourneyPlaybackSegment, distanceM: number, base: JourneyCameraSample, headingWindowM = 24): JourneyCameraSample {
-  const followBase = { ...base, headingDeg: followChordHeading(segment, distanceM, base.headingDeg, headingWindowM) };
+export function sampleJourneyFollow(segment: JourneyPlaybackSegment, distanceM: number, target: SkyJourneyCoordinate): JourneyCameraSample {
+  const headingDeg = journeyDirectionGuide(segment)(distanceM);
   for (const loop of loopsFor(segment)) {
     const transition = Math.min(LOOP_TRANSITION_M, (loop.endM - loop.startM) * 0.2);
     const enterStart = loop.startM - transition;
@@ -225,12 +173,12 @@ export function sampleJourneyFollow(segment: JourneyPlaybackSegment, distanceM: 
     const weight = Math.min(enterWeight, exitWeight);
     if (weight <= 0) continue;
     return {
-      coordinates: interpolateJourneyCoordinates(followBase.coordinates, loop.coordinates, weight),
-      headingDeg: interpolateHeading(followBase.headingDeg, loop.headingDeg, weight),
+      coordinates: interpolateJourneyCoordinates(target, loop.coordinates, weight),
+      headingDeg,
       cameraHoldStationM: loop.holdStationM,
       cameraHoldWeight: weight,
       cameraHoldRadiusM: loop.radiusM,
     };
   }
-  return followBase;
+  return { coordinates: target, headingDeg };
 }

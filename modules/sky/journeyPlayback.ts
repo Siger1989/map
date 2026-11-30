@@ -3,7 +3,7 @@ import type { ManualTrack } from "../tracks/drawing.ts";
 import { interpolateJourneyCoordinates, journeyBearing, journeyDestination, JOURNEY_CAMERA_NORTH_DEG, JOURNEY_CAMERA_HEIGHT_M, JOURNEY_CAMERA_LAG_M, limitCameraOffset, normalizeJourneyCameraDistance } from "./journeyCamera.ts";
 import { createJourneyGimbal, JOURNEY_GIMBAL_RADIUS_SECONDS } from "./journeyGimbal.ts";
 import { indexJourneyTurns, journeyCameraHeading, type JourneyTurn } from "./journeyHeadingProfile.ts";
-import { createJourneyFollowSampler, sampleJourneyFollow, type JourneyCameraSample, type JourneyViewMode } from "./journeyCameraMode.ts";
+import { sampleJourneyFollow, type JourneyCameraSample, type JourneyViewMode } from "./journeyCameraMode.ts";
 export type { JourneyViewMode } from './journeyCameraMode.ts';
 
 export type SkyJourneyCoordinate = readonly [longitude: number, latitude: number];
@@ -225,7 +225,6 @@ export function journeyCameraSettings(
   const filters = new Map<JourneyPlaybackSegment, {
     wide: ReturnType<typeof createJourneyGimbal>;
     close: ReturnType<typeof createJourneyGimbal>;
-    follow: ReturnType<typeof createJourneyFollowSampler>;
   }>();
   return {
     ...framing,
@@ -248,23 +247,22 @@ export function journeyCameraSettings(
           };
           const wide = createJourneyGimbal(0, duration, sample, radiusSeconds);
           const close = followRadiusSeconds < radiusSeconds ? createJourneyGimbal(0, duration, sample, followRadiusSeconds) : wide;
-          pair = { wide, close, follow: createJourneyFollowSampler(segment, Math.min(48, Math.max(12, turnRadiusM * .6))) };
+          pair = { wide, close };
           if (filters.size >= 8) filters.delete(filters.keys().next().value!);
           filters.set(segment, pair);
         }
         const time = (distanceM - segment.startDistanceM) / metresPerSecond;
         const wide = pair.wide(time);
-        if (pair.wide === pair.close) return viewMode === 'follow' ? pair.follow(distanceM, wide) : wide;
+        if (pair.wide === pair.close) return wide;
         // Use the shorter window to stay with the road at a tight bend. Both targets
         // are filtered so keeping the arrow in view doesn't reintroduce GPS jitter.
         const close = pair.close(time).coordinates;
         const separation = metresBetween(close, wide.coordinates);
         const offset = limitCameraOffset(separation, cameraLagM * .09);
-        const base = {
+        return {
           coordinates: separation > offset ? interpolateJourneyCoordinates(close, wide.coordinates, offset / separation) : wide.coordinates,
           headingDeg: wide.headingDeg,
         };
-        return viewMode === 'follow' ? pair.follow(distanceM, base) : base;
       },
     },
   };
@@ -310,33 +308,27 @@ export function getJourneySegmentFrame(
   const viewMode = settings.viewMode ?? 'north';
   const cameraMotion = cameraLagM > 0 && headingDeg !== null ? settings.cameraMotion : undefined;
   const motionSample = cameraMotion?.sample(segment, distanceM);
-  const gimbal = viewMode === 'follow'
-    ? motionSample ?? sampleJourneyFollow(segment, distanceM, { coordinates: frame.coordinates, headingDeg: headingDeg ?? JOURNEY_CAMERA_NORTH_DEG })
-    : motionSample;
   const stationInSegment = distanceM - segment.startDistanceM;
-  const cameraHeadingDeg = viewMode === 'north' ? JOURNEY_CAMERA_NORTH_DEG : gimbal?.headingDeg ?? headingDeg ?? JOURNEY_CAMERA_NORTH_DEG;
-  let cameraTarget: SkyJourneyCoordinate = frame.coordinates;
-  if (gimbal) {
-    if (viewMode === 'follow' && (gimbal.cameraHoldWeight ?? 0) > 0) {
-      cameraTarget = gimbal.coordinates;
-    } else {
-      // Keep the subject near screen center even when smoothing shortcuts a tight bend.
-    const offset = metresBetween([...frame.coordinates], [...gimbal.coordinates]);
-      const maximumOffset = cameraLagM * (viewMode === 'north' ? .04 : .23);
-      const bounded = limitCameraOffset(offset, maximumOffset, .85);
-      cameraTarget = offset > bounded
-        ? interpolateJourneyCoordinates(frame.coordinates, gimbal.coordinates, bounded / offset) : gimbal.coordinates;
-    }
+  let target: SkyJourneyCoordinate = frame.coordinates;
+  if (motionSample) {
+    const offset = metresBetween([...frame.coordinates], [...motionSample.coordinates]);
+    const maximumOffset = cameraLagM * (viewMode === 'north' ? .04 : .23);
+    const bounded = limitCameraOffset(offset, maximumOffset, .85);
+    target = offset > bounded
+      ? interpolateJourneyCoordinates(frame.coordinates, motionSample.coordinates, bounded / offset) : motionSample.coordinates;
   }
+  const follow = viewMode === 'follow' ? sampleJourneyFollow(segment, distanceM, target) : undefined;
+  const cameraHeadingDeg = follow?.headingDeg ?? JOURNEY_CAMERA_NORTH_DEG;
+  const cameraTarget = follow?.coordinates ?? target;
   const cameraCoordinates = headingDeg === null ? frame.coordinates
     : journeyDestination(cameraTarget, cameraHeadingDeg + 180, cameraLagM);
   const arrowHeadingDeg = headingDeg !== null && cameraMotion ? journeyCameraHeading(
     segment.turns, stationInSegment, headingDeg, Math.min(35, cameraMotion.metresPerSecond * .14),
   ) : headingDeg;
 
-  const cameraHoldStationM = viewMode === 'follow' ? gimbal?.cameraHoldStationM : undefined;
-  const cameraHoldWeight = viewMode === 'follow' ? gimbal?.cameraHoldWeight : undefined;
-  const cameraHoldRadiusM = viewMode === 'follow' ? gimbal?.cameraHoldRadiusM : undefined;
+  const cameraHoldStationM = follow?.cameraHoldStationM;
+  const cameraHoldWeight = follow?.cameraHoldWeight;
+  const cameraHoldRadiusM = follow?.cameraHoldRadiusM;
   const holdElevationM = cameraHoldStationM === undefined ? null : sampleSegment(segment, cameraHoldStationM).elevationM;
   const cameraGroundElevationM = cameraHoldWeight === undefined
     ? frame.elevationM

@@ -38,35 +38,41 @@ export function createJourneyCameraRail() {
     const spacing = motion ? Math.max(12, Math.min(150, motion.metresPerSecond * .22))
       : Math.max(16, Math.min(52, frame.cameraTurnRadiusM * .55));
     const intervals = Math.max(1, Math.ceil(length / spacing));
-    const holdStation = frame.cameraHoldStationM ?? frame.distanceM;
-    const cameraStation = frame.distanceM + (holdStation - frame.distanceM) * (frame.cameraHoldWeight ?? 1);
-    const offset = (cameraStation - segment.startDistanceM) / length * intervals;
-    const index = Math.floor(offset);
-    const t = offset - index, s = 1 - t;
-    // The four positive cubic B-spline weights share position, velocity and
-    // acceleration at each knot, including when the terrain solver changes boom.
-    const weights = [s*s*s / 6, (4 - 6*t*t + 3*t*t*t) / 6,
-      (4 - 6*s*s + 3*s*s*s) / 6, t*t*t / 6];
     let height = 0, pitch = 0, distance = 0, weight = 0;
-    for (let i = 0; i < 4; i++) {
-      if (!weights[i]) continue;
-      const knot = Math.max(0, Math.min(intervals, index + i - 1));
-      let entry = controls.get(knot);
-      if (!entry || (!entry.value.groundKnown && entry.revision !== revision)) {
-        const sample = getJourneySegmentFrame(segment, frame.segmentIndex, segment.startDistanceM + length * knot / intervals,
-          { viewMode:frame.viewMode, cameraHeightM:frame.cameraHeightM, cameraLagM:frame.cameraLagM, turnRadiusM:frame.cameraTurnRadiusM, cameraMotion:motion });
-        const solved = resolveJourneyCamera(sample, optics, terrain);
-        entry = { value: solved, boom: motion ? metresBetween([...sample.cameraTarget], solved.position) : solved.distance, revision };
-        if (controls.size >= 192 && !controls.has(knot)) controls.delete(controls.keys().next().value!);
-        controls.set(knot, entry);
+    const accumulate = (cameraStation: number, blend: number) => {
+      const offset = (cameraStation - segment.startDistanceM) / length * intervals;
+      const index = Math.floor(offset);
+      const t = offset - index, s = 1 - t;
+      // The four positive cubic B-spline weights share position, velocity and
+      // acceleration at each knot, including when the terrain solver changes boom.
+      const weights = [s*s*s / 6, (4 - 6*t*t + 3*t*t*t) / 6,
+        (4 - 6*s*s + 3*s*s*s) / 6, t*t*t / 6];
+      for (let i = 0; i < 4; i++) {
+        const influence = weights[i] * blend;
+        if (!influence) continue;
+        const knot = Math.max(0, Math.min(intervals, index + i - 1));
+        let entry = controls.get(knot);
+        if (!entry || (!entry.value.groundKnown && entry.revision !== revision)) {
+          const sample = getJourneySegmentFrame(segment, frame.segmentIndex, segment.startDistanceM + length * knot / intervals,
+            { viewMode:frame.viewMode, cameraHeightM:frame.cameraHeightM, cameraLagM:frame.cameraLagM, turnRadiusM:frame.cameraTurnRadiusM, cameraMotion:motion });
+          const solved = resolveJourneyCamera(sample, optics, terrain);
+          entry = { value: solved, boom: motion ? metresBetween([...sample.cameraTarget], solved.position) : solved.distance, revision };
+          if (controls.size >= 192 && !controls.has(knot)) controls.delete(controls.keys().next().value!);
+          controls.set(knot, entry);
+        }
+        const control = entry.value;
+        if (!control.groundKnown || control.altitude === null) continue;
+        height += influence * control.altitude;
+        pitch += influence * control.pose.altitude;
+        distance += influence * entry.boom;
+        weight += influence;
       }
-      const control = entry.value;
-      if (!control.groundKnown || control.altitude === null) continue;
-      height += weights[i] * control.altitude;
-      pitch += weights[i] * control.pose.altitude;
-      distance += weights[i] * entry.boom;
-      weight += weights[i];
-    }
+    };
+    // Blend the two solved poses. Interpolating their station numbers can sweep
+    // through kilometres of earlier laps in a few frames as the hold releases.
+    const held = frame.cameraHoldWeight ?? 0;
+    if (held < 1) accumulate(frame.distanceM, 1 - held);
+    if (held > 0 && frame.cameraHoldStationM !== undefined) accumulate(frame.cameraHoldStationM, held);
     if (!weight) return resolveJourneyCamera(frame, optics, terrain);
     distance /= weight;
     if (frame.cameraHoldRadiusM) distance = Math.max(distance, journeyFramingDistance(frame, optics.horizontalFov));
