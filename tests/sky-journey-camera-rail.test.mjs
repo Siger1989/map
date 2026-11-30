@@ -23,7 +23,7 @@ test('terrain camera crosses the change between steep-valley boom solutions cont
   const rail = createJourneyCameraRail();
   const old = [], follow = [];
   for(let d=0; d<=320; d+=.5) {
-    const frame=frameAt(d);
+    const frame=getJourneyPlaybackFrame(route,d,{ turnRadiusM:30, viewMode:"follow" });
     const original=resolveJourneyCamera(frame,optics,valley);
     const stable=rail.resolve(route,frame,optics,valley,0);
     old.push(original.distance);
@@ -38,7 +38,7 @@ test('terrain camera crosses the change between steep-valley boom solutions cont
 
 test('texture refinements cannot move a stopped camera and previously unavailable heights can recover', () => {
   const rail=createJourneyCameraRail();
-  const frame=frameAt(110);
+  const frame=getJourneyPlaybackFrame(route,110,{ turnRadiusM:30, viewMode:"follow" });
   const flat={heightAt:()=>800,horizonAt:()=>0};
   const ridge={heightAt:()=>800,horizonAt:()=>13};
   const empty=rail.resolve(route,frame,optics,{heightAt:()=>null},0);

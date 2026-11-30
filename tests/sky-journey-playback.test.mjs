@@ -155,7 +155,7 @@ const cameraRoute = createJourneyPlayback({ name: "terrain", segments: [
 ] });
 
 test("third person uses DEM height and leaves about 29 percent sky after HUD exclusion", () => {
-  const frame = getJourneyPlaybackFrame(cameraRoute, 150);
+  const frame = getJourneyPlaybackFrame(cameraRoute, 150, { viewMode: "follow" });
   const resolved = resolveJourneyCamera(frame, optics, { heightAt: () => 700 });
   assert.equal(resolved.groundKnown, true);
   assert.equal(resolved.altitude, 743);
@@ -166,7 +166,7 @@ test("third person uses DEM height and leaves about 29 percent sky after HUD exc
 });
 
 test("terrain between the eye and route raises the eye within a budget and reports remaining occlusion", () => {
-  const frame = getJourneyPlaybackFrame(cameraRoute, 150);
+  const frame = getJourneyPlaybackFrame(cameraRoute, 150, { viewMode: "follow" });
   const ridge = (frame.coordinates[1] + frame.cameraCoordinates[1]) / 2;
   const withHeight = elevation => ({
     heightAt: (_, latitude) => Math.abs(latitude - ridge) < .000075 ? elevation : 700,
@@ -180,7 +180,7 @@ test("terrain between the eye and route raises the eye within a budget and repor
 });
 
 test("known high skyline tilts the camera while keeping subject framing within bounds", () => {
-  const frame = getJourneyPlaybackFrame(cameraRoute, 150);
+  const frame = getJourneyPlaybackFrame(cameraRoute, 150, { viewMode: "follow" });
   const flat = resolveJourneyCamera(frame, optics, { heightAt: () => 700, horizonAt: () => 0 });
   const mountain = resolveJourneyCamera(frame, optics, { heightAt: () => 700, horizonAt: () => 10 });
   assert.ok(mountain.pose.altitude > flat.pose.altitude + 6);
@@ -188,7 +188,7 @@ test("known high skyline tilts the camera while keeping subject framing within b
 });
 
 test("an uphill skyline adjusts boom or height and still keeps the subject clear of the HUD", () => {
-  const frame = getJourneyPlaybackFrame(cameraRoute, 150);
+  const frame = getJourneyPlaybackFrame(cameraRoute, 150, { viewMode: "follow" });
   const terrain = {
     heightAt: (_, lat) => 700 - (lat - frame.coordinates[1]) * 111320 * .15,
     horizonAt: () => 14,
@@ -205,7 +205,7 @@ test("an uphill skyline adjusts boom or height and still keeps the subject clear
 });
 
 test("untextured DEM may anchor the eye but never supplies a visible ridge when mesh sampling is supplied", () => {
-  const frame = getJourneyPlaybackFrame(cameraRoute, 150);
+  const frame = getJourneyPlaybackFrame(cameraRoute, 150, { viewMode: "follow" });
   const terrainHeight = (lng, lat) => metresBetween(frame.cameraCoordinates, [lng, lat]) > 300 ? 890 : 700;
   const allDem = resolveJourneyCamera(frame, optics, { heightAt: terrainHeight });
   const visibleMesh = resolveJourneyCamera(frame, optics, { heightAt: terrainHeight, skylineHeightAt: () => 700 });

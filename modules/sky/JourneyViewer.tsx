@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { getObserverTimeZone } from './astronomy';
-import { createJourneyPlayback, getJourneyPlaybackFrame, journeyCameraSettings, type SkyJourney } from './journeyPlayback';
+import { createJourneyPlayback, getJourneyPlaybackFrame, journeyCameraSettings, type JourneyViewMode, type SkyJourney } from './journeyPlayback';
 import {
   JOURNEY_CAMERA_DISTANCE_MAX_M, JOURNEY_CAMERA_DISTANCE_MIN_M, JOURNEY_CAMERA_DISTANCE_STEP_M,
   JOURNEY_CAMERA_LAG_M, normalizeJourneyCameraDistance,
@@ -89,6 +89,7 @@ export function JourneyViewer({journey,sourceChoices,onClose}:{
   const [phase,setPhase]=useState<Phase>('paused');
   const [layers,setLayers]=useJourneySkyLayers();
   const [progress,setProgress]=useState(0);
+  const [viewMode,setViewMode]=useState<JourneyViewMode>('north');
   const [imagery,setImagery]=useState<ImageryStatus>('loading');
   const [buffer,setBuffer]=useState<JourneyTerrainBuffer | null>(null);
   const currentBuffer=useRef<JourneyTerrainBuffer | null>(null);
@@ -140,7 +141,7 @@ export function JourneyViewer({journey,sourceChoices,onClose}:{
   lastProgress.current=progress;
   const capture=phase==='arming' || phase==='recording' || phase==='saving';
   const distance=progress*model.totalDistanceM;
-  const cameraSettings=useMemo(()=>journeyCameraSettings(model,seconds,appliedCameraDistance),[model,seconds,appliedCameraDistance]);
+  const cameraSettings=useMemo(()=>journeyCameraSettings(model,seconds,appliedCameraDistance,viewMode),[model,seconds,appliedCameraDistance,viewMode]);
   const frame=useMemo(()=>getJourneyPlaybackFrame(model,distance,cameraSettings),[model,distance,cameraSettings]);
   const [stage,setStage]=useState<HTMLDivElement|null>(null);
   const [size,setSize]=useState({width:390,height:480});
@@ -284,7 +285,7 @@ export function JourneyViewer({journey,sourceChoices,onClose}:{
     setPhase(phase==='playing'||phase==='preparing'?'preparing':'paused');
     setSourceId(id);
   };
-  return <section className="journey-viewer" role="dialog" aria-modal="true" aria-label="第三人称行程模拟" onPointerDown={e=>{
+  return <section className="journey-viewer" role="dialog" aria-modal="true" aria-label="行程模拟" data-view-mode={viewMode} onPointerDown={e=>{
     if(distanceOpen && !distanceControls.current?.contains(e.target as Node))closeDistance();
   }} onKeyDown={e=>{
     if(e.key!=='Escape')return;
@@ -293,7 +294,7 @@ export function JourneyViewer({journey,sourceChoices,onClose}:{
     else closeViewer();
   }}>
     <header>
-      <div className="journey-title-row"><div><strong>第三人称行程模拟</strong><small>{journey.name}</small></div>
+      <div className="journey-title-row"><div><strong>行程模拟</strong><small>{journey.name}</small></div>
         <div className="journey-header-actions"><JourneySkyLayers layers={layers} onChange={setLayers} disabled={capture}/>
           <button autoFocus className="journey-exit" type="button" onClick={closeViewer}>退出</button></div>
       </div>
@@ -315,7 +316,7 @@ export function JourneyViewer({journey,sourceChoices,onClose}:{
       data-frame-degraded={buffer?.frameDegraded} data-camera-motion={frame?.cameraMotion ? 'gimbal' : undefined}
       data-camera-distance={appliedCameraDistance} data-distance-open={distanceOpen && !capture}
       data-terrain-preview={buffer?.frameTerrainOnly} data-frame-imagery={buffer?.frameHasImagery}>
-      {frame && <JourneyStage model={model} frame={frame} time={at} zone={zone} name={journey.name} progress={progress}
+      {frame && <JourneyStage model={model} frame={frame} time={at} zone={zone} name={journey.name} progress={progress} viewMode={viewMode}
         {...size} layers={layers} journeySource={source} retryKey={retryKey} onBuffer={onBuffer} onPresent={onPresent} captureFrames={capture}
         onCanvas={setCanvas} onFrame={composeRecordingFrame} onImagery={setImagery}/>}
       {status && <span className="journey-imagery" role="status">{status}{(missing||(source&&(degraded||missingAhead))) && <button type="button" onClick={retry}>重试加载</button>}</span>}
@@ -340,6 +341,10 @@ export function JourneyViewer({journey,sourceChoices,onClose}:{
           <button type="button" disabled={!nextDay || capture} aria-pressed={nextDaySelected} onClick={toggleArrivalDay}>次日到达</button>
         </div>
       </div>}
+      <div className="journey-view-mode" role="group" aria-label="行程视角">
+        <button type="button" aria-pressed={viewMode==='follow'} disabled={capture} onClick={()=>setViewMode('follow')}>第一人称</button>
+        <button type="button" aria-pressed={viewMode==='north'} disabled={capture} onClick={()=>setViewMode('north')}>指北</button>
+      </div>
       <div className="journey-timeline">
       <input aria-label="行程进度" type="range" min={0} max={10000} value={Math.round(progress*10000)} disabled={capture} onChange={e=>select(Number(e.target.value)/10000)}/>
       {midnight && <div className="journey-day-boundary">

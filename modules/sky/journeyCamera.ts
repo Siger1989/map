@@ -6,6 +6,7 @@ const radiusM = 6_371_008.8;
 const degrees = 180 / Math.PI;
 // The composed frame masks approximately 5.5% at the top, 9.2% at the bottom.
 const targetSky = .055 + (.908 - .055) * .29;
+const northSubjectBand = [0.50, 0.56] as const;
 const subjectBand = [0.58, 0.81] as const;
 // A stabilized view can let the arrow move within the terrain, above the lower HUD.
 const gimbalSubjectBand = [0.45, 0.865] as const;
@@ -40,6 +41,29 @@ export function normalizeJourneyCameraDistance(distanceM: number) {
   if (!Number.isFinite(distanceM)) return JOURNEY_CAMERA_LAG_M;
   const step = JOURNEY_CAMERA_DISTANCE_STEP_M;
   return clamp(Math.round(distanceM / step) * step, JOURNEY_CAMERA_DISTANCE_MIN_M, JOURNEY_CAMERA_DISTANCE_MAX_M);
+}
+
+export function interpolateJourneyCoordinates(from: SkyJourneyCoordinate, to: SkyJourneyCoordinate, ratio: number): [number, number] {
+  if (ratio <= 0) return [...from];
+  if (ratio >= 1) return [...to];
+  const unit = (coordinate: SkyJourneyCoordinate) => {
+    const [longitude, latitude] = coordinate.map(value => value / degrees);
+    return [Math.cos(latitude) * Math.cos(longitude), Math.cos(latitude) * Math.sin(longitude), Math.sin(latitude)];
+  };
+  const first = unit(from);
+  const second = unit(to);
+  const separation = Math.acos(Math.min(1, Math.max(-1, first.reduce((sum, value, i) => sum + value * second[i], 0))));
+  const sine = Math.sin(separation);
+  if (sine < 0.000001) {
+    // At very short separations a normalized longitude interpolation avoids precision loss.
+    // Exactly antipodal points have no unique shorter geodesic, so choose one consistently.
+    const delta = (to[0] - from[0] + 540) % 360 - 180;
+    return [((from[0] + ratio * delta + 540) % 360) - 180, from[1] + ratio * (to[1] - from[1])];
+  }
+  const a = Math.sin((1 - ratio) * separation) / sine;
+  const b = Math.sin(ratio * separation) / sine;
+  const [x, y, z] = first.map((value, index) => a * value + b * second[index]);
+  return [Math.atan2(y, x) * degrees, Math.atan2(z, Math.hypot(x, y)) * degrees];
 }
 
 export function journeyBearing(from: SkyJourneyCoordinate, to: SkyJourneyCoordinate) {
@@ -80,14 +104,14 @@ export function limitCameraOffset(value: number, limit: number, linearFraction =
   return Math.sign(value) * (linear + tail * Math.tanh((magnitude - linear) / tail));
 }
 
-export function keepJourneySubjectInFrame(pitch: number, eye: number, subject: number, distance: number, verticalFov: number, cushioned = false) {
+export function keepJourneySubjectInFrame(pitch: number, eye: number, subject: number, distance: number, verticalFov: number, cushioned = false, northUp = false) {
   if (distance <= .1) return pitch;
   const tangent = Math.tan(clamp(verticalFov, 10, 150) / degrees / 2);
   const elevation = altitudeAngle(subject - eye, distance);
-  const band = cushioned ? gimbalSubjectBand : subjectBand;
+  const band = northUp ? northSubjectBand : cushioned ? gimbalSubjectBand : subjectBand;
   const low = elevation - viewAngle(band[0], tangent);
   const high = elevation - viewAngle(band[1], tangent);
-  if (!cushioned) return clamp(pitch, low, high);
+  if (!cushioned || northUp) return clamp(pitch, low, high);
   const center = (low + high) / 2;
   return center + limitCameraOffset(pitch - center, (high - low) / 2, .8);
 }
@@ -148,6 +172,16 @@ function skyPitch(sections: readonly number[], tangent: number) {
   return (low + high) / 2;
 }
 
+export function journeyFramingDistance(frame: JourneyPlaybackFrame, horizontalFov: number) {
+  // Keep the full loop within the portrait field of view without chasing the arrow around it.
+  const loopRadius = frame.cameraHoldRadiusM ?? 0;
+  if (!loopRadius) return frame.cameraLagM;
+  const halfFov = clamp(horizontalFov, 10, 150) / degrees / 2;
+  const fitDistance = loopRadius / (0.86 * Math.sin(halfFov));
+  const extraDistance = Math.max(0, fitDistance - frame.cameraLagM) * (frame.cameraHoldWeight ?? 0);
+  return frame.cameraLagM + extraDistance;
+}
+
 export function resolveJourneyCamera(
   frame: JourneyPlaybackFrame,
   optics: DeviceSkyOptics,
@@ -158,62 +192,70 @@ export function resolveJourneyCamera(
     : usable(frame.elevationM) ? frame.elevationM + 1 : null;
   const height = frame.cameraHeightM ?? JOURNEY_CAMERA_HEIGHT_M;
   const fallback = frame.cameraElevationM ?? (subjectAltitude !== null ? subjectAltitude - 1 + height : null);
+  // In follow mode a loop can hold this target while the arrow keeps walking.
+  const northUp = frame.viewMode !== 'follow';
+  const framingPoint = northUp ? frame.coordinates : frame.cameraTarget;
+  const framingGround = northUp ? subjectGround : heightAt(terrain, framingPoint);
+  const framingAltitude = framingGround !== null ? framingGround + 1
+    : northUp ? subjectAltitude : fallback === null ? null : fallback - height + 1;
+  const azimuth = frame.cameraHeadingDeg ?? JOURNEY_CAMERA_NORTH_DEG;
   const tangent = Math.tan(clamp(optics.verticalFov, 10, 150) / degrees / 2);
+
+  const boom = journeyFramingDistance(frame, optics.horizontalFov);
+  const nominalPosition = boom > frame.cameraLagM ? journeyDestination(frame.cameraTarget, azimuth + 180, boom) : frame.cameraCoordinates;
 
   function evaluate(position: [number, number], eyeHeight: number) {
     const ground = heightAt(terrain, position);
-    if (ground === null && position !== frame.cameraCoordinates) return null;
+    if (ground === null && position !== nominalPosition) return null;
     let altitude = ground !== null ? ground + eyeHeight : fallback;
-    if (altitude !== null && subjectAltitude !== null) {
-      altitude = Math.max(altitude, subjectAltitude + Math.min(eyeHeight, eyeHeight < height ? 20 : 35));
+    if (altitude !== null && framingAltitude !== null) {
+      altitude = Math.max(altitude, framingAltitude + Math.min(eyeHeight, eyeHeight < height ? 20 : 35));
     }
-    const distance = metresBetween(position, frame.coordinates);
-    const azimuth = JOURNEY_CAMERA_NORTH_DEG;
+    const distance = metresBetween(position, [...framingPoint]);
     let subjectOccluded = false;
-    if (terrain && ground !== null && subjectGround !== null && subjectAltitude !== null && altitude !== null && distance > 1) {
+    if (terrain && ground !== null && framingGround !== null && framingAltitude !== null && altitude !== null && distance > 1) {
       let minimumVisible = altitude;
-      const subjectBearing = journeyBearing(position, frame.coordinates);
+      const subjectBearing = journeyBearing(position, framingPoint);
       for (const fraction of [.10, .20, .30, .40, .50, .60, .70, .80, .90, .95]) {
         const obstacle = heightAt(terrain, journeyDestination(position, subjectBearing, distance * fraction));
         if (obstacle === null) continue;
-        minimumVisible = Math.max(minimumVisible, (obstacle + 0.7 - fraction * subjectAltitude) / (1 - fraction));
+        minimumVisible = Math.max(minimumVisible, (obstacle + 0.7 - fraction * framingAltitude) / (1 - fraction));
       }
       altitude = Math.min(minimumVisible, altitude + maxTerrainLiftM);
       subjectOccluded = altitude + .01 < minimumVisible;
     }
 
-    const groundKnown = ground !== null && subjectGround !== null;
+    const groundKnown = ground !== null && framingGround !== null;
     const skyline = terrain && altitude !== null ? estimateSkyline(terrain, position, altitude, azimuth, optics.horizontalFov) : [];
     const sections = skyline.length ? skyline : [0];
     const desiredPitch = skyPitch(sections, tangent);
     let pitch = desiredPitch;
-    if (altitude !== null && subjectAltitude !== null)
-      pitch = keepJourneySubjectInFrame(pitch, altitude, subjectAltitude, distance, optics.verticalFov, Boolean(frame.cameraMotion));
+    if (altitude !== null && framingAltitude !== null)
+      pitch = keepJourneySubjectInFrame(pitch, altitude, framingAltitude, distance, optics.verticalFov, Boolean(frame.cameraMotion), northUp);
     pitch = clamp(pitch, -78, 45);
     return { position, altitude, subjectAltitude, groundKnown, subjectOccluded, distance, desiredPitch,
       skyFraction: visibleSky(sections, pitch, tangent), pose: { azimuth, altitude: pitch, roll: 0 } satisfies DeviceSkyPose };
   }
 
-  const base = evaluate(frame.cameraCoordinates, height)!;
+  const base = evaluate(nominalPosition, height)!;
   let best = base;
   if (base.groundKnown && base.distance > 1 && frame.headingDeg !== null &&
-      (base.subjectOccluded || base.skyFraction < targetSky - .012)) {
-    const travel = JOURNEY_CAMERA_NORTH_DEG + 180;
+      (base.subjectOccluded || (!northUp && base.skyFraction < targetSky - .012))) {
+    const travel = azimuth + 180;
     const reducedEye = Math.min(height, JOURNEY_MIN_EYE_HEIGHT_M);
-    const boom = frame.cameraLagM;
     const setback = boom + clamp((targetSky - base.skyFraction) * 400, 13, 67);
     const score = (candidate: typeof base) =>
-      Math.abs(targetSky - candidate.skyFraction) + (candidate.subjectOccluded ? 1 : 0) +
+      (northUp ? 0 : Math.abs(targetSky - candidate.skyFraction)) + (candidate.subjectOccluded ? 1 : 0) +
       Math.abs(candidate.distance - base.distance) * .0006;
     const improvedAt = (distance: number, eye: number) => {
-      const point = distance === boom ? frame.cameraCoordinates : journeyDestination(frame.cameraTarget, travel, distance);
+      const point = distance === boom ? nominalPosition : journeyDestination(frame.cameraTarget, travel, distance);
       const candidate = evaluate(point, eye);
       if (candidate && score(candidate) < score(best)) best = candidate;
     };
     improvedAt(boom, reducedEye);
-    if (best.subjectOccluded || best.skyFraction < targetSky - .02) {
+    if (best.subjectOccluded || (!northUp && best.skyFraction < targetSky - .02)) {
       improvedAt(setback, (height + reducedEye) / 2);
-      if (best.subjectOccluded || best.skyFraction < targetSky - .022) improvedAt(setback, reducedEye);
+      if (best.subjectOccluded || (!northUp && best.skyFraction < targetSky - .022)) improvedAt(setback, reducedEye);
     }
   }
   return best;

@@ -1,6 +1,6 @@
 import type { DeviceSkyOptics, DeviceSkyPose } from './deviceSkyCamera.ts';
 import { metresBetween } from '../navigation/types.ts';
-import { JOURNEY_MIN_EYE_HEIGHT_M, JOURNEY_CAMERA_NORTH_DEG, journeyDestination, keepJourneySubjectInFrame, resolveJourneyCamera, type JourneyCameraTerrain } from './journeyCamera.ts';
+import { JOURNEY_MIN_EYE_HEIGHT_M, JOURNEY_CAMERA_NORTH_DEG, journeyDestination, journeyFramingDistance, keepJourneySubjectInFrame, resolveJourneyCamera, type JourneyCameraTerrain } from './journeyCamera.ts';
 import { getJourneySegmentFrame, type JourneyPlaybackFrame, type JourneyPlaybackModel } from './journeyPlayback.ts';
 
 interface FollowView {
@@ -26,7 +26,7 @@ export function createJourneyCameraRail() {
     terrain: JourneyCameraTerrain, revision: number): FollowView {
     const segment = route.segments[frame.segmentIndex];
     if (!segment || frame.headingDeg === null || frame.cameraLagM === 0) return resolveJourneyCamera(frame, optics, terrain);
-    const key = [frame.segmentIndex, frame.cameraLagM, frame.cameraHeightM, frame.cameraTurnRadiusM,
+    const key = [frame.viewMode, frame.segmentIndex, frame.cameraLagM, frame.cameraHeightM, frame.cameraTurnRadiusM,
       optics.horizontalFov, optics.verticalFov].join('/');
     if (model !== route || motion !== frame.cameraMotion || key !== settingsKey) {
       controls.clear();
@@ -38,7 +38,9 @@ export function createJourneyCameraRail() {
     const spacing = motion ? Math.max(12, Math.min(150, motion.metresPerSecond * .22))
       : Math.max(16, Math.min(52, frame.cameraTurnRadiusM * .55));
     const intervals = Math.max(1, Math.ceil(length / spacing));
-    const offset = (frame.distanceM - segment.startDistanceM) / length * intervals;
+    const holdStation = frame.cameraHoldStationM ?? frame.distanceM;
+    const cameraStation = frame.distanceM + (holdStation - frame.distanceM) * (frame.cameraHoldWeight ?? 1);
+    const offset = (cameraStation - segment.startDistanceM) / length * intervals;
     const index = Math.floor(offset);
     const t = offset - index, s = 1 - t;
     // The four positive cubic B-spline weights share position, velocity and
@@ -52,7 +54,7 @@ export function createJourneyCameraRail() {
       let entry = controls.get(knot);
       if (!entry || (!entry.value.groundKnown && entry.revision !== revision)) {
         const sample = getJourneySegmentFrame(segment, frame.segmentIndex, segment.startDistanceM + length * knot / intervals,
-          { cameraHeightM:frame.cameraHeightM, cameraLagM:frame.cameraLagM, turnRadiusM:frame.cameraTurnRadiusM, cameraMotion:motion });
+          { viewMode:frame.viewMode, cameraHeightM:frame.cameraHeightM, cameraLagM:frame.cameraLagM, turnRadiusM:frame.cameraTurnRadiusM, cameraMotion:motion });
         const solved = resolveJourneyCamera(sample, optics, terrain);
         entry = { value: solved, boom: motion ? metresBetween([...sample.cameraTarget], solved.position) : solved.distance, revision };
         if (controls.size >= 192 && !controls.has(knot)) controls.delete(controls.keys().next().value!);
@@ -67,7 +69,9 @@ export function createJourneyCameraRail() {
     }
     if (!weight) return resolveJourneyCamera(frame, optics, terrain);
     distance /= weight;
-    const position = journeyDestination(frame.cameraTarget, JOURNEY_CAMERA_NORTH_DEG + 180, distance);
+    if (frame.cameraHoldRadiusM) distance = Math.max(distance, journeyFramingDistance(frame, optics.horizontalFov));
+    const azimuth = frame.cameraHeadingDeg ?? JOURNEY_CAMERA_NORTH_DEG;
+    const position = journeyDestination(frame.cameraTarget, azimuth + 180, distance);
     const ground = terrain.heightAt(...position);
     const sampledSubject = terrain.heightAt(...frame.coordinates);
     const subject = sampledSubject !== null && Number.isFinite(sampledSubject) ? sampledSubject : frame.elevationM;
@@ -79,10 +83,10 @@ export function createJourneyCameraRail() {
     const overlap = motion ? Math.max(0, 4 - Math.abs(floor - preferredAltitude)) : 0;
     const altitude = Math.max(preferredAltitude, floor) + overlap * overlap / 16;
     pitch /= weight;
-    if (subjectAltitude !== null)
+    if (frame.viewMode !== 'follow' && subjectAltitude !== null)
       pitch = keepJourneySubjectInFrame(pitch, altitude, subjectAltitude, motion ? metresBetween(position, frame.coordinates) : distance,
-        optics.verticalFov, Boolean(motion));
-    return { position, altitude, subjectAltitude, pose: { azimuth: JOURNEY_CAMERA_NORTH_DEG, altitude: pitch, roll: 0 } };
+        optics.verticalFov, Boolean(motion), true);
+    return { position, altitude, subjectAltitude, pose: { azimuth, altitude: pitch, roll: 0 } };
   }
   return { resolve };
 }

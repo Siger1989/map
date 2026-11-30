@@ -216,6 +216,7 @@ export function createSatelliteTerrain(canvas: HTMLCanvasElement, notify: () => 
   let focusTiles: Tile[] = [], nearTiles:Tile[]=[];
   let gpuRequired=new Set<string>();
   let planFov=0;
+  let planMode: JourneyTerrainRoute['frame']['viewMode'];
   let planMotion: JourneyTerrainRoute['frame']['cameraMotion'];
   let planTurn=0,planLag=0;
   let focusFrame:JourneyTerrainRoute['frame'] | null=null;
@@ -569,7 +570,7 @@ export function createSatelliteTerrain(canvas: HTMLCanvasElement, notify: () => 
     const fov=Math.ceil(optics.horizontalFov/2)*2;
     const needsWindow = route && (!windowPlan || routeModel !== route.model ||
       planFov!==fov || planTurn!==route.frame.cameraTurnRadiusM || planLag!==route.frame.cameraLagM ||
-      planMotion!==route.frame.cameraMotion ||
+      planMode!==route.frame.viewMode || planMotion!==route.frame.cameraMotion ||
       !windowCovers(windowPlan,route.frame.distanceM,route.model.totalDistanceM));
     if(route && (route.frame!==focusFrame || focusFov!==fov)){
       focusFrame=route.frame;focusFov=fov;
@@ -582,8 +583,8 @@ export function createSatelliteTerrain(canvas: HTMLCanvasElement, notify: () => 
     const cell = eyeCell(longitude, latitude, route ? 16 : 14) + (route ? '|'+progressCell+'|'+focusKey : '');
     if (cell === area && !needsWindow) return;
     if (needsWindow && route) {
-      planFov=fov;planTurn=route.frame.cameraTurnRadiusM;planLag=route.frame.cameraLagM;planMotion=route.frame.cameraMotion;
-      windowPlan = planJourneyWindow(route.model, route.frame.distanceM,fov,{turnRadiusM:planTurn,cameraLagM:planLag,cameraMotion:planMotion});
+      planMode=route.frame.viewMode;planFov=fov;planTurn=route.frame.cameraTurnRadiusM;planLag=route.frame.cameraLagM;planMotion=route.frame.cameraMotion;
+      windowPlan = planJourneyWindow(route.model, route.frame.distanceM,fov,{viewMode:planMode,turnRadiusM:planTurn,cameraLagM:planLag,cameraMotion:planMotion});
       fallbacks.clear();
       routeModel = route.model;
       readinessTiles=windowPlan.startup;
@@ -599,7 +600,7 @@ export function createSatelliteTerrain(canvas: HTMLCanvasElement, notify: () => 
       // enclosing view's imagery until a closer source is available.
       const visible=uniqueTiles([focusTiles,roots,originals]);
       if(needsWindow || aheadCell!==progressCell){
-        aheadCell=progressCell;upcoming=journeyGpuLookahead(route.model,route.frame.distanceM,fov,{turnRadiusM:planTurn,cameraLagM:planLag,cameraMotion:planMotion});
+        aheadCell=progressCell;upcoming=journeyGpuLookahead(route.model,route.frame.distanceM,fov,{viewMode:planMode,turnRadiusM:planTurn,cameraLagM:planLag,cameraMotion:planMotion});
       }
       const early: Tile[][] = [];
       for (const checkpoint of windowPlan.checkpoints) {

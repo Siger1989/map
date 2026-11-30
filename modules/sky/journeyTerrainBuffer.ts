@@ -1,5 +1,5 @@
 import { getJourneyPlaybackFrame, type JourneyPlaybackModel } from './journeyPlayback.ts';
-import { JOURNEY_CAMERA_LAG_M, JOURNEY_CAMERA_NORTH_DEG, journeyDestination } from './journeyCamera.ts';
+import { JOURNEY_CAMERA_LAG_M, JOURNEY_CAMERA_NORTH_DEG, journeyDestination, journeyFramingDistance } from './journeyCamera.ts';
 import { mercator, type Tile } from './satelliteTerrainGeometry.ts';
 import { routeImageryFocus } from './journeyRouteOverlay.ts';
 
@@ -96,8 +96,10 @@ function footprint(points: readonly (readonly [number,number])[], z:number, marg
 }
 
 export function journeyGroundFootprint(route: Parameters<typeof routeImageryFocus>[0], horizontalFov:number, marginM=0) {
-  const {frame}=route, eye=frame.cameraCoordinates;
-  const bearing=JOURNEY_CAMERA_NORTH_DEG;
+  const {frame}=route;
+  const bearing=frame.cameraHeadingDeg ?? JOURNEY_CAMERA_NORTH_DEG;
+  const boom=journeyFramingDistance(frame,horizontalFov);
+  const eye=boom>frame.cameraLagM ? journeyDestination(frame.cameraTarget,bearing+180,boom) : frame.cameraCoordinates;
   const half=Math.min(72,Math.max(8,horizontalFov/2));
   const corners=(ahead:number) => {
     const spread=ahead/Math.cos(half*Math.PI/180);
@@ -106,7 +108,7 @@ export function journeyGroundFootprint(route: Parameters<typeof routeImageryFocu
   // Preserve the foreground's physical pixel size at high latitudes.
   const latitudeOffset=Math.max(0,Math.floor(Math.log2(.85/Math.cos(eye[1]*Math.PI/180))));
   const detailZoom=17-latitudeOffset;
-  const foreground = 200 + Math.max(0, frame.cameraLagM - JOURNEY_CAMERA_LAG_M);
+  const foreground = 200 + Math.max(0, boom - JOURNEY_CAMERA_LAG_M);
   const detail=uniqueTiles([footprint([...corners(foreground),frame.coordinates],detailZoom,marginM),
     routeImageryFocus(route).map(([x,y])=>tileAt(x,y,detailZoom))]);
   const middle=footprint(corners(640),Math.max(9,15-latitudeOffset),marginM);

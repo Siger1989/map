@@ -5,16 +5,17 @@ import { localMinute } from './journeyClock';
 import { SatelliteTerrainCanvas } from './SatelliteTerrainCanvas';
 import type { DeviceSkyPose } from './deviceSkyCamera';
 import { resolveJourneyCamera } from './journeyCamera';
-import type { JourneyPlaybackFrame, JourneyPlaybackModel } from './journeyPlayback';
+import type { JourneyPlaybackFrame, JourneyPlaybackModel, JourneyViewMode } from './journeyPlayback';
 import type { JourneyTerrainBuffer } from './satelliteTerrainRenderer';
 import { createJourneyStars } from './journeyStars';
 import type { JourneySkyLayerSettings } from './JourneySkyLayers';
 import { plainText, type MapSource } from '../mapSources/types';
+import { clearNorthCompass, drawNorthCompass } from './journeyCompass';
 
 export type ImageryStatus='loading'|'ready'|'partial'|'unavailable'|'error';
 interface Props {
   model: JourneyPlaybackModel; frame: JourneyPlaybackFrame; time:number; zone:string;
-  name:string; progress:number; width:number; height:number;
+  name:string; progress:number; width:number; height:number; viewMode:JourneyViewMode;
   captureFrames:boolean; retryKey:number;
   layers:JourneySkyLayerSettings; journeySource:MapSource|null;
   onBuffer(buffer:JourneyTerrainBuffer):void; onPresent(fraction:number):void;
@@ -22,7 +23,7 @@ interface Props {
 }
 
 /** The visible stages and the movie use the same camera, DEM imagery and clock. */
-export function JourneyStage({model,frame,time,zone,name,progress,width,height,layers,journeySource,captureFrames,retryKey,onBuffer,onPresent,onCanvas,onImagery,onFrame}:Props) {
+export function JourneyStage({model,frame,time,zone,name,progress,width,height,viewMode,layers,journeySource,captureFrames,retryKey,onBuffer,onPresent,onCanvas,onImagery,onFrame}:Props) {
   const [base,setBase]=useState<HTMLCanvasElement|null>(null);
   const [terrain,setTerrain]=useState<HTMLCanvasElement|null>(null);
   const [stars,setStars]=useState<HTMLCanvasElement|null>(null);
@@ -94,8 +95,8 @@ export function JourneyStage({model,frame,time,zone,name,progress,width,height,l
   const attribution=plainText(journeySource?.attribution);
   const imageryCredit=journeySource ? (!attribution || attribution.startsWith('用户提供的') ? journeySource.name : attribution) : '';
   const shot = useMemo(() => ({stamp, name, progress, distance:frame.distanceM, total:model.totalDistanceM,
-    width, height, frame, fallbackPose:fallback.pose, optics, sky, time, layers,captureFrames,imageryCredit}),
-    [stamp, name, progress, frame, model, width, height, fallback, optics, sky,time,layers,captureFrames,imageryCredit]);
+    width, height, frame, fallbackPose:fallback.pose, optics, sky, time, layers,viewMode,captureFrames,imageryCredit}),
+    [stamp, name, progress, frame, model, width, height, fallback, optics, sky,time,layers,viewMode,captureFrames,imageryCredit]);
   const current = useRef(shot);
   current.current = shot;
   useLayoutEffect(()=>{
@@ -151,6 +152,7 @@ export function JourneyStage({model,frame,time,zone,name,progress,width,height,l
         ctx!.clearRect(0,0,w,Math.ceil(36*h/p.height));
         const bottom=Math.floor((p.height-66)*h/p.height);
         ctx!.clearRect(0,bottom,w,h-bottom);
+        clearNorthCompass(ctx!,p.width,p.height,w/p.width,h/p.height);
       }
       fullComposite=p.captureFrames;
       if(p.captureFrames){
@@ -170,6 +172,7 @@ export function JourneyStage({model,frame,time,zone,name,progress,width,height,l
         hud.fillStyle='rgba(14,26,34,.78)';hud.fillRect(8,8,sunWidth+moonWidth+gap+16,27);
         hud.fillStyle='#ffcd70';hud.fillText(sun,16,26);hud.fillStyle='#d6e6ff';hud.fillText(moon,16+sunWidth+gap,26);
       }
+      if(p.viewMode==='north')drawNorthCompass(hud,p.width,p.height);
       hud.fillStyle='rgba(14,26,34,.8)';hud.fillRect(0,p.height-66,p.width,66);
       hud.fillStyle='#f8faf4';hud.font='bold 15px sans-serif';
       hud.fillText(p.stamp,14,p.height-41);
@@ -196,7 +199,7 @@ export function JourneyStage({model,frame,time,zone,name,progress,width,height,l
     <canvas className="journey-stars" hidden={!layers.constellations&&!layers.milkyWay} aria-label="行程星空图层" ref={setStars}/>
     <div className="journey-satellite-source"><SatelliteTerrainCanvas observer={observer} pose={fallback.pose} optics={optics} width={width} height={height}
       journeyRoute={route} journeySource={journeySource} liveJourneyFrame={!captureFrames} retryKey={retryKey} onBuffer={rememberBuffer} onCameraResolved={rememberCamera} onStatus={rememberStatus} onRender={terrainDrawn} canvasRef={setTerrain}/></div>
-    <canvas className="journey-composite" ref={setOutput} aria-label="第三人称行程与录像画面"/>
+    <canvas className="journey-composite" ref={setOutput} aria-label="行程画面与录像"/>
     {error && <div className="journey-error" role="alert">{error}</div>}
   </div>;
 }
