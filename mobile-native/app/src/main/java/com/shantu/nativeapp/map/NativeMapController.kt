@@ -950,7 +950,14 @@ class NativeMapController internal constructor(
             val dLon = east / (6_371_008.8 * kotlin.math.cos(Math.toRadians(lat)).coerceAtLeast(0.01)) * 180.0 / Math.PI
             Position((lat + dLat).coerceIn(-89.9, 89.9).degrees, (lon + dLon).degrees, 0.0)
         }
-        val ringAttrs = ShapeAttributes().apply { isDrawInterior = false; isDrawOutline = true; outlineColor = Color(0.78f, 0.83f, 0.81f, 0.55f); outlineWidth = 1.5f; isDepthTest = true }
+        val approximate = fix.provider == "network"
+        val ringAttrs = ShapeAttributes().apply {
+            isDrawInterior = false
+            isDrawOutline = true
+            outlineColor = if (approximate) Color(0.54f, 0.85f, 1.0f, 0.86f) else Color(0.78f, 0.83f, 0.81f, 0.55f)
+            outlineWidth = if (approximate) 2.0f else 1.5f
+            isDepthTest = true
+        }
         val ringPath = Path(ring, ringAttrs).apply { altitudeMode = AltitudeMode.CLAMP_TO_GROUND }
         val heading = presentation.headingDegrees
         val puck = Placemark(Position(lat.degrees, lon.degrees, 0.0), PlacemarkAttributes().apply {
@@ -968,7 +975,7 @@ class NativeMapController internal constructor(
             if (heading != null) { imageRotation = heading.degrees; imageRotationReference = OrientationMode.RELATIVE_TO_GLOBE }
         }
         val drawables = mutableListOf<Renderable>().apply {
-            if (!outdoorContoursEnabled) add(ringPath)
+            if (!outdoorContoursEnabled || approximate) add(ringPath)
             add(puck)
         }
         positionRenderables = drawables

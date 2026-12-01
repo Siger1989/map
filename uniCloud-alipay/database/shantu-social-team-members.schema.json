@@ -18,6 +18,8 @@
     "teamId": {
       "bsonType": "string"
     },
+    "chatAfter": { "bsonType": "number" },
+    "chatJoinedAt": { "bsonType": "number" },
     "token": {
       "bsonType": "string"
     }

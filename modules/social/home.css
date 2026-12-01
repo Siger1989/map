@@ -21,3 +21,73 @@
 .social-inbox-alert { min-height: 40px; font-weight: 600; }
 .social-inbox-alert::before { content: ''; width: 8px; height: 8px; flex: none; background: var(--ui-accent, #d2e96d); border-radius: 50%; }
 .home-map[data-social-picking='true'] :is(.friends-panel, .control-dock) { display: none; }
+.social-home-entry {
+  position: absolute;
+  z-index: 32;
+  top: calc(var(--home-top, 0px) + var(--home-header-height, 48px) + 8px);
+  left: max(8px, var(--home-left, 0px));
+  display: flex;
+  gap: 4px;
+}
+.home-map .social-home-entry button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 48px;
+  min-height: 44px;
+  padding: 4px 8px;
+  border-radius: var(--ui-radius-control, 4px);
+  font-size: 13px;
+}
+.social-home-entry small { margin-inline-start: 2px; font-size: 11px; color: var(--ui-on-accent); background: var(--ui-accent); border-radius: 4px; padding: 0 4px; }
+.home-map .social-inbox-alert { top: calc(var(--home-top, 0px) + var(--home-header-height, 48px) + 56px); }
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor']:has(.social-home-entry) .position-status.glass[role='status'] {
+  top: calc(var(--home-top, 0px) + var(--home-header-height, 48px) + 56px);
+}
+.home-map:has(.social-home-entry):has(.position-status) .social-inbox-alert {
+  top: calc(var(--home-top, 0px) + var(--home-header-height, 48px) + 100px);
+}
+.social-map-indicators { position: absolute; inset: 0; z-index: 18; pointer-events: none; overflow: hidden; }
+.home-map .social-edge-avatar, .social-last-position {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  color: #fff;
+}
+.home-map .social-edge-avatar {
+  pointer-events: auto;
+  border: 0;
+  background: transparent;
+  width: 44px;
+  height: 44px;
+  padding: 3px;
+  display: grid;
+  place-items: center;
+}
+.social-edge-avatar .social-avatar, .social-team-person .social-avatar {
+  border: 2px solid var(--team-color, #55caba);
+  box-sizing: border-box;
+}
+.social-edge-avatar .social-avatar { width: 32px; height: 32px; background: #263027; color: #fff; }
+.social-edge-arrow {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-items: center;
+  justify-items: end;
+  color: var(--team-color, #55caba);
+  text-shadow: 0 1px 2px #000;
+  font-size: 14px;
+}
+.social-edge-avatar small, .social-last-position {
+  padding: 1px 4px;
+  font-size: 10px;
+  background: #263027;
+  white-space: nowrap;
+  border-radius: 4px;
+}
+.social-edge-avatar small { position: absolute; top: 39px; }
+.social-team-person { padding: 0 !important; }
+.home-map .social-marker-preview { display: flex; flex-wrap: wrap; }
+.social-marker-preview > span { flex: 1; min-width: 0; }
+.social-marker-preview > small { flex-basis: 100%; font-size: 11px; }

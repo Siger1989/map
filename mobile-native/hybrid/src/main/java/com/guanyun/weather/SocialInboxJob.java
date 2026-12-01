@@ -11,6 +11,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javax.net.ssl.HttpsURLConnection;
@@ -61,15 +62,36 @@ public final class SocialInboxJob extends JobService {
                     out.write(chunk, 0, n);
                 }
                 JSONObject response = new JSONObject(out.toString("UTF-8"));
-                if (!response.optBoolean("ok") || SocialNotifications.foreground || !token.equals(p.getString("token", ""))) return;
-                JSONArray items = response.getJSONObject("data").getJSONArray("items");
-                for (int i = items.length() - 1; i >= 0; i--) {
-                    JSONObject item = items.getJSONObject(i);
-                    SocialNotifications.update(c, item.getString("peer"), item.getString("name"),
-                        item.getString("id"), item.getLong("time"), false);
-                }
+                if (!response.optBoolean("ok") || SocialNotifications.foreground ||
+                    !user.equals(p.getString("user", "")) || !token.equals(p.getString("token", ""))) return;
+                deliver(c, response.getJSONObject("data"));
             }
         } catch (Exception ignored) { /* The next scheduled check retries transient failures. */ }
         finally { if (connection != null) connection.disconnect(); }
+    }
+
+    static void deliver(Context context, JSONObject data) {
+        JSONArray items = data.optJSONArray("items");
+        if (items != null) for (int i = items.length() - 1; i >= 0; i--) {
+            deliverItem(context, SocialNotifications.PRIVATE, "peer", items.optJSONObject(i));
+        }
+        deliverItem(context, SocialNotifications.TEAM, "teamId", data.optJSONObject("team"));
+        JSONArray invites = data.optJSONArray("teamInvites");
+        if (invites == null) return;
+        HashSet<String> pending = new HashSet<>();
+        for (int i = 0; i < invites.length(); i++) {
+            JSONObject item = invites.optJSONObject(i);
+            if (item == null) continue;
+            String inviter = item.optString("peer");
+            if (SocialNotifications.targetKey(SocialNotifications.INVITE, inviter) == null) continue;
+            pending.add(inviter);
+            deliverItem(context, SocialNotifications.INVITE, "peer", item);
+        }
+        SocialNotifications.cancelInactiveInvites(context, pending);
+    }
+
+    private static void deliverItem(Context context, String scope, String targetKey, JSONObject item) {
+        if (item != null) SocialNotifications.update(context, scope, item.optString(targetKey),
+            item.optString("name"), item.optString("id"), item.optLong("time"), false);
     }
 }

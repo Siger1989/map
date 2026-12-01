@@ -1,5 +1,7 @@
 'use strict';
 
+const { activeMembership, memberToken, roomCutoff, verifiedChatMembership } = require('./team');
+
 const PROFILES = 'shantu-social-profiles';
 const RELATIONS = 'shantu-social-relations';
 const MESSAGES = 'shantu-social-messages';
@@ -8,6 +10,7 @@ const LOCATIONS = 'shantu-social-team-locations';
 const TEAMS = 'shantu-social-teams';
 const MEMBERS = 'shantu-social-team-members';
 const INVITES = 'shantu-social-team-invites';
+const TEAM_MESSAGES = 'shantu-social-team-messages';
 const LIST_LIMIT = 100;
 
 function toRow(item) {
@@ -38,6 +41,30 @@ function retryableWrite(error) {
   const code = String(error?.code ?? error?.errCode ?? '');
   return code === '11000' || code === '112' ||
     /duplicate key|write.?conflict|transienttransaction/i.test(String(error?.message ?? ''));
+}
+
+async function retryWrite(work) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await work();
+    } catch (error) {
+      if (attempt === 2 || !retryableWrite(error)) throw error;
+    }
+  }
+}
+
+function readTeam(db, id) {
+  return activeMembership(
+    memberId => getRow(db, MEMBERS, memberId),
+    teamId => getRow(db, TEAMS, teamId),
+    id,
+  );
+}
+
+async function canDirect(db, id, peer, pair) {
+  const relation = await getRow(db, RELATIONS, pair);
+  if (relation?.status === 'accepted') return true;
+  return !!memberToken((await readTeam(db, id))?.team, peer);
 }
 
 async function transact(db, work) {
@@ -112,6 +139,8 @@ function createStore(db) {
       return rows.sort((a, b) => b.changedAt - a.changedAt);
     },
     getRelation: id => getRow(db, RELATIONS, id),
+    listRelationsByIds: ids => listByIds(RELATIONS, ids),
+    canDirect: (id, peer, pair) => canDirect(db, id, peer, pair),
     changeRelation: (id, change) => changeRow(db, RELATIONS, id, change, row => ({
       ...row,
       changedAt: timestamp(row.changedAt),
@@ -124,28 +153,52 @@ function createStore(db) {
         .orderBy('order', 'desc').limit(limit).get();
       return data.map(toRow);
     },
-    async addMessage(row, recipient) {
-      for (let attempt = 0; ; attempt++) {
-        try {
-          return await transact(db, async tx => {
-            const saved = await getRow(tx, MESSAGES, row.id);
-            const message = saved ?? { ...row, order: messageOrder(row) };
-            if (!saved) await saveRow(tx, MESSAGES, null, message);
-            const inboxId = `${recipient}-${message.from}`;
-            const current = await getRow(tx, INBOX, inboxId);
-            const order = message.order ?? messageOrder(message);
-            if (!current || current.order < order) {
-              await saveRow(tx, INBOX, current, {
-                id: inboxId, recipient, from: message.from, messageId: message.id, time: message.time, order,
-              });
-            }
-            return message;
-          });
-        } catch (error) {
-          if (attempt === 2 || !retryableWrite(error)) throw error;
-        }
+    addMessage: (row, recipient) => retryWrite(() => transact(db, async tx => {
+      if (!await canDirect(tx, row.from, recipient, row.pair)) return null;
+      const saved = await getRow(tx, MESSAGES, row.id);
+      const message = saved ?? { ...row, order: messageOrder(row) };
+      if (!saved) await saveRow(tx, MESSAGES, null, message);
+      const inboxId = `${recipient}-${message.from}`;
+      const current = await getRow(tx, INBOX, inboxId);
+      const order = message.order ?? messageOrder(message);
+      if (!current || current.order < order) {
+        await saveRow(tx, INBOX, current, {
+          id: inboxId, recipient, from: message.from, messageId: message.id, time: message.time, order,
+        });
       }
+      return message;
+    })),
+    getTeamMessage: id => getRow(db, TEAM_MESSAGES, id),
+    async listTeamMessages(teamId, after, before, joinedAt, limit) {
+      const order = before ? command.lt(timestamp(before)) : command.gt(timestamp(after));
+      const { data } = await db.collection(TEAM_MESSAGES).where({ teamId, order })
+        .orderBy('order', 'desc').limit(limit).get();
+      return data.map(toRow).filter(row => row.sequence > after && row.time >= joinedAt);
     },
+    ensureRoomScope: (id, teamId, memberToken) => retryWrite(() => transact(db, async tx => {
+      const active = await readTeam(tx, id);
+      if (active?.team.id !== teamId || active.member.token !== memberToken) return null;
+      if (verifiedChatMembership(active.member)) return active;
+      const member = { id, teamId, token: memberToken, chatAfter: roomCutoff(active.team), chatJoinedAt: Date.now() };
+      await saveRow(tx, MEMBERS, active.member, member);
+      return { team: active.team, member };
+    })),
+    addTeamMessage: row => retryWrite(() => transact(db, async tx => {
+      const active = await readTeam(tx, row.from);
+      if (active?.team.id !== row.teamId || active.member.token !== row.memberToken ||
+        !verifiedChatMembership(active.member)) return null;
+      const { member, team } = active;
+      const saved = await getRow(tx, TEAM_MESSAGES, row.id);
+      if (saved) return saved.sequence > member.chatAfter && saved.time >= member.chatJoinedAt ? saved : null;
+      const { memberToken: _memberToken, ...fields } = row;
+      const sequence = roomCutoff(team) + 1;
+      const message = { ...fields, sequence, order: timestamp(sequence) };
+      await saveRow(tx, TEAM_MESSAGES, null, message);
+      const latest = { id: message.id, from: message.from, name: message.fromName, sequence, time: message.time };
+      const chatLatest = [latest, ...(team.chatLatest ?? []).filter(item => item.from !== latest.from)].slice(0, 2);
+      await tx.collection(TEAMS).doc(team.id).update({ chatSequence: sequence, chatLatest });
+      return message;
+    })),
     async listInbox(recipient) {
       const { data } = await db.collection(INBOX).where({ recipient })
         .orderBy('order', 'desc').limit(LIST_LIMIT * 2).get();
@@ -164,14 +217,16 @@ function createStore(db) {
       fix: previous && row.fix ? command.set(row.fix) : row.fix,
       expiresAt: timestamp(row.expiresAt),
       stoppedAt: row.stoppedAt,
-      ...(typeof row.enabled === 'boolean' ? { enabled: row.enabled, grantToken: row.grantToken } : {}),
+      ...(typeof row.enabled === 'boolean' ? {
+        enabled: row.enabled, grantToken: row.grantToken, consentVersion: row.consentVersion, closedEpoch: row.closedEpoch,
+      } : {}),
     })),
     listLocations: ids => listByIds(LOCATIONS, ids),
     getTeamMember: id => getRow(db, MEMBERS, id),
     getTeam: id => getRow(db, TEAMS, id),
     listTeams: ids => listByIds(TEAMS, ids),
-    async listTeamInvites(id) {
-      const results = await Promise.all(['from', 'to'].map(field =>
+    async listTeamInvites(id, incomingOnly = false) {
+      const results = await Promise.all((incomingOnly ? ['to'] : ['from', 'to']).map(field =>
         db.collection(INVITES).where({ [field]: id, pending: 'yes' })
           .orderBy('createdAt', 'desc').limit(LIST_LIMIT).get()));
       return results.flatMap(({ data }) => data.map(toRow));

@@ -19,6 +19,8 @@
     "teamId": { "bsonType": "string" },
     "sharerToken": { "bsonType": "string" },
     "enabled": { "bsonType": "bool" },
+    "consentVersion": { "bsonType": "number" },
+    "closedEpoch": { "bsonType": "string" },
     "grantToken": { "bsonType": "string" },
     "recipientTokens": { "bsonType": "object" },
     "fix": {

@@ -18,7 +18,11 @@ export class PositionLayer {
         type: 'fill',
         source: 'current-position',
         filter: ['==', ['geometry-type'], 'Polygon'],
-        paint: { 'fill-color': POSITION_NEUTRAL, 'fill-opacity': 0.14 },
+        paint: {
+          'fill-color': ['case', ['==', ['get', 'approximate'], true], '#41b9ff', POSITION_NEUTRAL],
+          'fill-opacity': ['case', ['==', ['get', 'approximate'], true], 0.2, 0.14],
+          'fill-outline-color': ['case', ['==', ['get', 'approximate'], true], '#89d8ff', 'rgba(0, 0, 0, 0)'],
+        },
       });
       m.addLayer({
         id: 'position-navigation-glow',
@@ -56,7 +60,7 @@ export class PositionLayer {
         filter: ['all', ['==', ['geometry-type'], 'Point'], ['!', ['has', 'heading']]],
         paint: {
           'circle-radius': ['case', ['==', ['get', 'navigating'], true], 9, 6],
-          'circle-color': ['case', ['==', ['get', 'navigating'], true], '#48c9ff', POSITION_NEUTRAL],
+          'circle-color': ['case', ['any', ['==', ['get', 'navigating'], true], ['==', ['get', 'approximate'], true]], '#48c9ff', POSITION_NEUTRAL],
           'circle-stroke-color': '#ffffff',
           'circle-stroke-width': 2,
         },
@@ -87,6 +91,7 @@ export class PositionLayer {
     const data: FeatureCollection = { type: 'FeatureCollection', features: [] };
     if (fix) {
       const [lng, lat] = fix.coordinates,
+        approximate = fix.source === 'network' && fix.provider !== 'ip',
         radius = Math.min(50000, fix.accuracy),
         ring = Array.from({ length: 49 }, (_, i) => {
           const angle = (i / 48) * Math.PI * 2;
@@ -101,12 +106,12 @@ export class PositionLayer {
       data.features.push(
         {
           type: 'Feature',
-          properties: {},
+          properties: { approximate },
           geometry: { type: 'Polygon', coordinates: [ring] },
         },
         {
           type: 'Feature',
-          properties: { navigating: navigating && fix.provider !== 'ip', closeView: navigating && closeView && fix.provider !== 'ip', ...(fix.provider === 'ip' ? { provider: 'ip' } : {}), ...(heading !== null && Number.isFinite(heading) ? { heading: ((heading % 360) + 360) % 360 } : {}) },
+          properties: { approximate, navigating: navigating && !approximate && fix.provider !== 'ip', closeView: navigating && closeView && !approximate && fix.provider !== 'ip', ...(fix.provider === 'ip' ? { provider: 'ip' } : {}), ...(!approximate && heading !== null && Number.isFinite(heading) ? { heading: ((heading % 360) + 360) % 360 } : {}) },
           geometry: { type: 'Point', coordinates: fix.coordinates },
         },
       );

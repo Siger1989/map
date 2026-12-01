@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { canStartNativeStartupLocation, type NativePositionBridge } from '../position/nativePosition';
 import type { PositionFix } from '../position/types';
 import { AvatarImage, type SocialPerson } from './avatar';
 import { callSocial, nativeSocialSender, SocialRequestError, startNativeSharing } from './client';
+import { TEAM_FIX_FRESH_MS } from './teamMapLayout';
 
 type Person = SocialPerson;
 type Membership = { teamId: string | null; members: Person[]; incoming: Person[]; outgoing: Person[] };
 type TeamFix = Person & { lng: number; lat: number; time: number; expiresAt: number };
-type Snapshot = { teamId: string | null; locations: TeamFix[]; enabled: boolean; grantToken: string | null; expiresAt: number };
+type Snapshot = { teamId: string | null; locations: TeamFix[]; enabled: boolean; grantToken: string | null; expiresAt: number; consentNonce?: string; myFixTime?: number | null };
 type TeamAction = 'teamInvite' | 'teamJoin' | 'teamDecline' | 'teamLeave';
-const empty: Snapshot = { teamId: null, locations: [], enabled: true, grantToken: null, expiresAt: 0 };
+const empty: Snapshot = { teamId: null, locations: [], enabled: false, grantToken: null, expiresAt: 0 };
 const interval = 30_000;
 
 function changePendingPreference(id: string, value?: boolean) {
@@ -23,7 +24,7 @@ function changePendingPreference(id: string, value?: boolean) {
 function pendingPreference(id: string) {
   try {
     const value = localStorage.getItem(`shantu-location-switch-pending:${id}`);
-    return value === 'on' ? true : value === 'off' ? false : undefined;
+    return value === 'off' ? false : undefined;
   } catch { return undefined; }
 }
 
@@ -34,10 +35,10 @@ export function fixTime(time: number) {
 }
 
 function shareableFix(value: PositionFix | null) {
-  if (!value || value.provider === 'ip' || value.source === 'network' ||
+  if (!value || value.provider === 'ip' || value.source !== 'gps' ||
       !Number.isFinite(value.accuracy) || value.accuracy < 0 || value.accuracy > 80 ||
       value.timestamp > Date.now() + 5000 || Date.now() - value.timestamp > 90_000) return undefined;
-  return { lng: value.coordinates[0], lat: value.coordinates[1], time: value.timestamp };
+  return { lng: value.coordinates[0], lat: value.coordinates[1], time: value.timestamp, accuracy: value.accuracy };
 }
 
 function nativePositionBridge() {
@@ -64,7 +65,7 @@ export function useTeammates(open: boolean, position: PositionFix | null, locate
   const [self, setSelf] = useState('');
   const [membership, setMembership] = useState<Membership>();
   const [watchMembership, setWatchMembership] = useState(false);
-  const [enabled, setEnabled] = useState(true);
+  const [enabled, setEnabled] = useState(false);
   const [snapshot, setSnapshot] = useState<Snapshot>(empty);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -80,6 +81,7 @@ export function useTeammates(open: boolean, position: PositionFix | null, locate
   const awaitingPreference = useRef<boolean | undefined>(undefined);
   const identity = useRef('');
   const refreshAfterPoll = useRef(false);
+  const currentPoll = useRef<() => Promise<void>>(async () => {});
   const polling = useRef(false);
   const changing = useRef(false);
   const generation = useRef(0);
@@ -158,15 +160,23 @@ export function useTeammates(open: boolean, position: PositionFix | null, locate
     }
   }, [self, saveLocations]);
 
-  const onReady = useCallback((profile: Person) => {
-    if (identity.current === profile.id) return;
-    identity.current = profile.id;
-    const pending = pendingPreference(profile.id);
+  const onReady = useCallback((profile?: Person) => {
+    const id = profile?.id ?? '';
+    if (identity.current === id) return;
+    identity.current = id;
+    generation.current++;
+    stopNative();
+    verified.current = undefined;
+    lastTeamId.current = null;
+    setMembership(undefined);
+    setWatchMembership(false);
+    setNativeNotice('');
+    saveLocations(empty);
+    const pending = id ? pendingPreference(id) : undefined;
     awaitingPreference.current = pending;
-    setEnabled(pending ?? true);
-    if (pending === false) stopNative();
-    setSelf(profile.id);
-  }, []);
+    setEnabled(false);
+    setSelf(id);
+  }, [saveLocations]);
   const active = open || watchMembership || membership === undefined;
   useEffect(() => {
     const expiries = snapshot.locations.map(point => point.expiresAt);
@@ -205,12 +215,15 @@ export function useTeammates(open: boolean, position: PositionFix | null, locate
         const token = latest.current.grantToken;
         const bridge = nativePositionBridge();
         const permitted = !bridge || canStartNativeStartupLocation(bridge);
-        const myFix = permitted && pending === undefined && roster.teamId && token && !nativeSocialSender()?.active(roster.teamId, token)
+        // Native active only proves the service started. A real foreground GPS fix can
+        // still reach the server when the native uploader is waiting for its first fix.
+        const myFix = permitted && pending === undefined && roster.teamId && token
           ? shareableFix(fix.current) : undefined;
+        const newer = myFix && myFix.time > Math.max(revokedAt.current, latest.current.myFixTime ?? 0);
         let locations: Snapshot;
         try {
           locations = await callSocial<Snapshot>('locations', pending !== undefined ? { ...base, enabled: pending }
-            : myFix && myFix.time > revokedAt.current ? { ...base, grantToken: token, fix: myFix } : base);
+            : newer ? { ...base, grantToken: token, source: 'gps', fix: myFix } : base);
         } catch (failure) {
           if (!current()) return;
           if (!(failure instanceof SocialRequestError) || failure.code !== 'LOCATION_GRANT_INACTIVE') throw failure;
@@ -241,10 +254,11 @@ export function useTeammates(open: boolean, position: PositionFix | null, locate
       polling.current = false;
       if (refreshAfterPoll.current) {
         refreshAfterPoll.current = false;
-        if (alive.current) void refresh();
+        if (alive.current) void currentPoll.current();
       }
     }
   }, [self, saveLocations, saveMembership, acceptLocations]);
+  currentPoll.current = poll;
 
   useEffect(() => {
     if (!self || !active) return;
@@ -281,10 +295,12 @@ export function useTeammates(open: boolean, position: PositionFix | null, locate
 
   async function changeTeam(action: TeamAction, peer?: string) {
     if (!self || !beginChange()) return false;
+    const revision = generation.current;
     const reset = action === 'teamJoin' || action === 'teamLeave';
     if (reset) {
       revokedAt.current = Date.now();
       stopNative();
+      setEnabled(false);
       setNativeNotice('');
       verified.current = undefined;
       saveLocations(empty);
@@ -292,24 +308,25 @@ export function useTeammates(open: boolean, position: PositionFix | null, locate
     }
     try {
       const next = await callSocial<Membership>(action, peer ? { peer } : {});
-      if (!alive.current) return false;
+      if (!alive.current || revision !== generation.current) return false;
       saveMembership(next);
       return true;
     } catch (failure) {
-      if (alive.current) setError(failure instanceof Error ? failure.message : '队伍操作失败，请重试。');
+      if (alive.current && revision === generation.current) setError(failure instanceof Error ? failure.message : '队伍操作失败，请重试。');
       return false;
     } finally { endChange(); }
   }
 
   async function changeSharing(value: boolean) {
     const roster = verified.current;
-    if (!roster?.teamId || !beginChange()) return;
+    const consentNonce = latest.current.consentNonce;
+    if (!roster?.teamId || (value && !consentNonce) || !beginChange()) return;
     const revision = generation.current;
     const current = () => alive.current && revision === generation.current;
-    awaitingPreference.current = value;
-    changePendingPreference(self, value);
-    setEnabled(value);
     if (!value) {
+      awaitingPreference.current = false;
+      changePendingPreference(self, false);
+      setEnabled(false);
       revokedAt.current = Date.now();
       stopNative();
       saveLocations({ ...latest.current, enabled: false, grantToken: null, expiresAt: 0 });
@@ -317,7 +334,9 @@ export function useTeammates(open: boolean, position: PositionFix | null, locate
     }
     try {
       if (value && !shareableFix(fix.current)) requestFix.current();
-      const next = await callSocial<Snapshot>('locations', { teamPolicy: true, teamId: roster.teamId, enabled: value });
+      const next = await callSocial<Snapshot>('locations', {
+        teamPolicy: true, teamId: roster.teamId, enabled: value, ...(value ? { consentVersion: 1, consentNonce } : {}),
+      });
       if (!current()) return;
       if (next.enabled === value) {
         awaitingPreference.current = undefined;
@@ -329,6 +348,11 @@ export function useTeammates(open: boolean, position: PositionFix | null, locate
         : '本机已停止上传，联网后会同步关闭设置。');
     } finally { endChange(); }
   }
+
+  useEffect(() => {
+    if (!enabled || !snapshot.grantToken || snapshot.myFixTime || !shareableFix(position)) return;
+    void poll();
+  }, [enabled, snapshot.grantToken, snapshot.myFixTime, position?.timestamp, poll]);
 
   return { self, membership, snapshot, enabled, error, nativeNotice, busy, changeSharing, changeTeam, onReady,
     refresh: poll, hasFix: !!shareableFix(position) };
@@ -349,7 +373,10 @@ export function TeamLocationControl({ peer, team, onView, showError }: {
   </div>;
 }
 
-export function TeamPanel({ friends, team, onView }: { friends: Person[]; team: Team; onView: ViewTeamPoint }) {
+export function TeamPanel({ friends, team, onView, onChat, colors, onTeamChat }: {
+  friends: Person[]; team: Team; onView: ViewTeamPoint; onChat: (person: Person) => void;
+  colors: ReadonlyMap<string, string>; onTeamChat: (teamId: string) => void;
+}) {
   const [invite, setInvite] = useState('');
   const [confirmLeave, setConfirmLeave] = useState(false);
   const status = team.membership;
@@ -366,16 +393,26 @@ export function TeamPanel({ friends, team, onView }: { friends: Person[]; team: 
     {status && <>
       {status.teamId ? <>
         <div className="team-master-share">
-          <button type="button" role="switch" aria-label="共享我的位置" aria-checked={team.enabled} disabled={team.busy}
+          <button type="button" role="switch" aria-label="共享我的位置" aria-checked={team.enabled} disabled={team.busy || (!team.enabled && !team.snapshot.consentNonce)}
+            aria-describedby="team-sharing-audience"
             onClick={() => void team.changeSharing(!team.enabled)}>
             <span>共享我的位置</span><span aria-hidden="true" className="team-switch-track" />
           </button>
+          <small id="team-sharing-audience">开启后，本队成员（含后来加入者）可看到你的头像、GPS 位置和时间。后台也可每 30 秒更新，关闭或退队后停止。</small>
           {team.enabled && !team.hasFix && <small>等待设备 GPS 定位</small>}
+          {team.enabled && team.hasFix && !team.snapshot.myFixTime && <small>已获得 GPS，等待服务器确认</small>}
+          {team.enabled && team.snapshot.myFixTime && <small>服务器收到 {fixTime(team.snapshot.myFixTime)}
+            {Date.now() - team.snapshot.myFixTime > TEAM_FIX_FRESH_MS ? ' · 最后位置' : ''}</small>}
           {team.enabled && team.nativeNotice && <small>{team.nativeNotice}</small>}
         </div>
-        <h3>队伍成员 · {members.length} 人</h3>
+        <div className="friends-row"><h3>队伍成员 · {members.length} 人</h3>
+          <button type="button" onClick={() => onTeamChat(status.teamId!)}>队伍聊天</button>
+        </div>
         {members.map(person => <div className="team-member" key={person.id}>
-          <div className="friends-row"><AvatarImage person={person} /><span className="friends-person">{person.name}{person.id === team.self ? '（我）' : ''}<small>{person.id}</small></span></div>
+          <div className="friends-row social-team-person" style={{ '--team-color': colors.get(person.id) } as CSSProperties}>
+            {person.id === team.self ? <AvatarImage person={person} /> : <button type="button" className="social-team-person"
+              aria-label={`私聊 ${person.name}`} onClick={() => onChat(person)}><AvatarImage person={person} /></button>}
+            <span className="friends-person">{person.name}{person.id === team.self ? '（我）' : ''}<small>{person.id}</small></span></div>
           <TeamLocationControl peer={person} team={team} onView={onView} />
         </div>)}
         {confirmLeave ? <div className="friends-row team-leave">

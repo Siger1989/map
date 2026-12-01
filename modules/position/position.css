@@ -89,3 +89,16 @@ html[data-ui-theme] .observatory.home-map .position-status.glass[role='status'] 
 .route-favorites .track-open small {
   display: block;
 }
+.network-accuracy-outline {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 3;
+}
+.network-accuracy-outline path {
+  fill: rgba(64, 183, 255, .12);
+  stroke: #89d8ff;
+  stroke-width: 1.5px;
+}

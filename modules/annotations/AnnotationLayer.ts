@@ -237,12 +237,14 @@ export class AnnotationLayer implements CustomLayerInterface {
         this.onSelect(item.id);
       };
       if (isTeammate) {
-        element.setAttribute('role', 'img');
-        element.setAttribute('aria-label', `队友位置 ${item.name}`);
+        element.setAttribute('aria-label', item.id === 'social-self-position' ? item.name : `队友位置 ${item.name}`);
         element.title = item.name;
-        element.removeAttribute('tabindex');
-        element.onclick = null;
-        element.onkeydown = null;
+        if (item.id === 'social-self-position') {
+          element.setAttribute('role', 'img');
+          element.removeAttribute('tabindex');
+          element.onclick = null;
+          element.onkeydown = null;
+        }
       }
       const opacityWhenCovered = item.kind !== 'pin' && item.placement === 'underground' ? 1 : 0;
       if (existing) {

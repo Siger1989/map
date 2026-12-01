@@ -1,0 +1,12 @@
+[
+  {
+    "IndexName": "by_team_order",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        { "Name": "teamId", "Direction": "1", "Type": "varchar" },
+        { "Name": "order", "Direction": "-1", "Type": "varchar" }
+      ],
+      "MgoIsUnique": false
+    }
+  }
+]

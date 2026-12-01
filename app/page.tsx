@@ -80,7 +80,10 @@ import { tiandituBase, TIANDITU_LAYERS } from '@/modules/cartography/tianditu';
 import { ControlDock, type ControlPanel } from '@/modules/controls/ControlDock';
 import { FriendsPanel } from '@/modules/social/FriendsPanel';
 import { chatNotifications, useHomeInbox } from '@/modules/social/useHomeInbox';
-import { callSocial } from '@/modules/social/client';
+import { readSocialProfile, SOCIAL_IDENTITY_CHANGED } from '@/modules/social/client';
+import { TeamMapIndicators } from '@/modules/social/TeamMapIndicators';
+import { NetworkAccuracyOverlay } from '@/modules/position/NetworkAccuracyOverlay';
+import { teamColors, TEAM_FIX_FRESH_MS } from '@/modules/social/teamMapLayout';
 import { SOCIAL_ROUTE_ID, socialRouteChoice, socialRouteOverlay, type SocialRoute } from '@/modules/social/mapRoutes';
 import '@/modules/social/home.css';
 import { fixTime, TeamLocationControl, TeamPanel, useTeammates } from '@/modules/social/teammates';
@@ -313,25 +316,43 @@ export default function Home() {
   const [panel, setPanelState] = useState<ControlPanel>(null);
   const [chatCompact, setChatCompact] = useState(false);
   const [friendsVisit, setFriendsVisit] = useState(0);
-  const [requestedChat, setRequestedChat] = useState<{peer: string; name: string; nonce: number}>();
+  const [requestedChat, setRequestedChat] = useState<{peer: string; name: string; nonce: number; scope?: 'private' | 'team'; teamId?: string}>();
+  const [requestedView, setRequestedView] = useState<{view: 'friends' | 'team'; nonce: number}>();
   const [socialProfile, setSocialProfile] = useState<{id: string; name: string; avatar?: string}>();
   const [pointPicker, setPointPicker] = useState<{accept: (point: {lng: number; lat: number}) => void} | null>(null);
   const [sharedRoute, setSharedRoute] = useState<SocialRoute | null>(null);
-  const inbox = useHomeInbox(socialProfile?.id ?? '');
   useEffect(() => {
     if (panel !== 'friends') setPointPicker(null);
     if (panel !== 'friends' && !chatCompact) {
       setSharedRoute(null);
       setRequestedChat(undefined);
+      setRequestedView(undefined);
     }
   }, [panel, chatCompact]);
   const [sharedPoint, setSharedPoint] = useState<{name: string; lng: number; lat: number} | null>(null);
+  const [sharedPointStatus, setSharedPointStatus] = useState('');
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   useEffect(() => { if (panel !== 'about') setAppearanceOpen(false); }, [panel]);
   const [geologyDetailsOpen, setGeologyDetailsOpen] = useState(false);
   const panelRef = useRef<ControlPanel>(panel);
   panelRef.current = panel;
   const panelTransitionGate = useRef<(next: ControlPanel) => boolean>(() => true);
+  const socialRequest = useRef(0);
+  const openSocialChat = useCallback((contact: {peer: string; name: string; scope?: 'private' | 'team'; teamId?: string}) => {
+    if (panelRef.current !== 'friends' && !panelTransitionGate.current('friends')) return;
+    setChatCompact(false);
+    setPointPicker(null);
+    setRequestedView(undefined);
+    setRequestedChat({ ...contact, nonce: ++socialRequest.current });
+    setPanelState('friends');
+  }, []);
+  const openSocialView = useCallback((view: 'friends' | 'team') => {
+    if (panelRef.current !== 'friends' && !panelTransitionGate.current('friends')) return;
+    setChatCompact(false);
+    setRequestedChat(undefined);
+    setRequestedView({ view, nonce: ++socialRequest.current });
+    setPanelState('friends');
+  }, []);
   const setPanelPrepared = (next: ControlPanel) => setPanelState(next);
   const setPanel = useCallback((next: ControlPanel) => {
     if (
@@ -672,13 +693,24 @@ export default function Home() {
     () => recordingPosition(recorder.record),
     [recorder.record],
   );
-  const teamGps = recorder.record.phase === 'recording' && recordingFix && recordingFix.timestamp > (position.fix?.timestamp ?? 0)
-    ? recordingFix : position.fix;
+  const teamGps = position.fix;
   const team = useTeammates(panel === 'friends' || chatCompact, teamGps,
     () => { if (!position.watching && recorder.record.phase !== 'recording') position.locate(); });
+  const inbox = useHomeInbox(socialProfile?.id ?? '', team.membership?.teamId, team.membership?.members);
   const onSocialReady = useCallback((profile: {id: string; name: string; avatar?: string}) => {
     setSocialProfile(profile);
     team.onReady(profile);
+  }, [team.onReady]);
+  useEffect(() => {
+    const reset = () => {
+      setSocialProfile(undefined);
+      setSharedPoint(null);
+      setSharedRoute(null);
+      setRequestedChat(undefined);
+      team.onReady();
+    };
+    window.addEventListener(SOCIAL_IDENTITY_CHANGED, reset);
+    return () => window.removeEventListener(SOCIAL_IDENTITY_CHANGED, reset);
   }, [team.onReady]);
   useEffect(() => {
     if (!inbox.identityKey || socialProfile || panel === 'friends') return;
@@ -687,8 +719,8 @@ export default function Home() {
     function recover() {
       if (loading || document.hidden) return;
       loading = true;
-      void callSocial<{id: string; name: string; avatar?: string}>('profile')
-        .then(profile => { if (active) onSocialReady(profile); }).catch(() => {}).finally(() => { loading = false; });
+      void readSocialProfile()
+        .then(profile => { if (active && profile) onSocialReady(profile); }).catch(() => {}).finally(() => { loading = false; });
     }
     recover();
     window.addEventListener('online', recover);
@@ -705,11 +737,13 @@ export default function Home() {
       if (!pending) return;
       try {
         const contact = JSON.parse(pending);
-        if (!/^[A-F0-9]{12}$/.test(contact.peer) || typeof contact.name !== 'string' || !panelTransitionGate.current('friends')) return;
-        setChatCompact(false);
-        setPointPicker(null);
-        setRequestedChat({ peer: contact.peer, name: contact.name, nonce: Date.now() });
-        setPanelState('friends');
+        if (contact.scope === 'invite' || contact.scope === 'teamInvite' || contact.type === 'teamInvite') {
+          openSocialView('team');
+          return;
+        }
+        if (typeof contact.peer !== 'string' || !contact.peer || typeof contact.name !== 'string') return;
+        if (contact.scope !== 'team' && !/^[A-F0-9]{12}$/.test(contact.peer)) return;
+        openSocialChat({ peer: contact.peer, name: contact.name, scope: contact.scope === 'team' ? 'team' : 'private' });
       } catch { /* An interrupted host launch can leave no pending conversation. */ }
     }
     openNotification();
@@ -720,22 +754,33 @@ export default function Home() {
       for (const event of events) window.removeEventListener(event, openNotification);
       document.removeEventListener('visibilitychange', openNotification);
     };
-  }, []);
+  }, [openSocialChat, openSocialView]);
   const shareableMarkers = useMemo(() => annotations.items.map(item => ({
     id: item.id, name: item.name, lng: item.coordinates[0], lat: item.coordinates[1],
   })), [annotations.items]);
+  const teammateColors = useMemo(() => teamColors(team.membership?.members.map(member => member.id) ?? []), [team.membership]);
+  const chatWithTeammate = useCallback((person: {id: string; name: string}) => {
+    if (person.id !== team.self) openSocialChat({ peer: person.id, name: person.name, teamId: team.membership?.teamId ?? undefined });
+  }, [team.self, team.membership?.teamId, openSocialChat]);
   const teamPins = useMemo(() => {
-    const points = [...team.snapshot.locations];
-    if (socialProfile && teamGps && team.hasFix && team.snapshot.teamId && team.snapshot.enabled && team.snapshot.grantToken) {
-      points.push({ ...socialProfile, lng: teamGps.coordinates[0], lat: teamGps.coordinates[1],
-        time: teamGps.timestamp, expiresAt: team.snapshot.expiresAt });
-    }
-    return points.map(point => ({
+    const pins = team.snapshot.locations.map(point => ({
       ...newAnnotation('pin', [point.lng, point.lat], null, 'teammate-' + point.id),
       teamAvatar: point.avatar ?? '', teamName: point.name,
-      name: point.name + ' · ' + fixTime(point.time), color: '#55caba',
+      name: point.name + ' · ' + (Date.now() - point.time > TEAM_FIX_FRESH_MS ? '最后位置 ' : '') + fixTime(point.time),
+      color: teammateColors.get(point.id) ?? '#55caba',
     }));
-  }, [team.snapshot, teamGps, team.hasFix, socialProfile]);
+    // The local avatar is independent of both team membership and GPS sharing.
+    if (socialProfile && canFollow(teamGps) && teamGps.provider !== 'ip') {
+      const approximate = teamGps.source === 'network';
+      pins.push({
+        ...newAnnotation('pin', teamGps.coordinates, null, 'social-self-position'),
+        teamAvatar: socialProfile.avatar ?? '', teamName: socialProfile.name,
+        name: approximate ? '我的大致位置 · 仅本机' : '我的位置',
+        color: teammateColors.get(socialProfile.id) ?? (approximate ? '#68cfff' : '#55caba'),
+      });
+    }
+    return pins;
+  }, [team.snapshot.locations, teamGps, socialProfile, teammateColors]);
   const sharedPin = useMemo(() => sharedPoint ? [{
     ...newAnnotation('pin', [sharedPoint.lng, sharedPoint.lat], null, 'social-received-point'),
     name: sharedPoint.name,
@@ -748,9 +793,9 @@ export default function Home() {
       ? recordingFix
       : position.fix;
   const displayedFix = guidance.active
-    ? (guidance.session?.last ?? null)
+    ? (guidance.session?.last ?? position.fix)
     : recorder.record.phase === 'recording'
-      ? recordingFix
+      ? (recordingFix ?? position.fix)
       : recorder.record.phase !== 'idle' &&
           recordingFix &&
           (!position.fix || recordingFix.timestamp >= position.fix.timestamp)
@@ -2194,6 +2239,7 @@ export default function Home() {
         onKeyDown={(event) => {
           if (event.key !== 'Escape' || event.defaultPrevented) return;
           if (pointPicker) { event.preventDefault(); setPointPicker(null); return; }
+          if (sharedPoint) { event.preventDefault(); setSharedPoint(null); return; }
           if (terrainPrint.open) {
             event.preventDefault();
             if (terrainPrint.shape) terrainPrint.cancelPicking();
@@ -2643,6 +2689,12 @@ export default function Home() {
             }
           }}
           onAnnotationSelect={(id) => {
+            if (id.startsWith('teammate-')) {
+              const person = team.membership?.members.find(member => id === 'teammate-' + member.id);
+              if (person && !pointPicker && !focusLock.locked && !comparison && !measurement.active && !survey.active) chatWithTeammate(person);
+              return;
+            }
+            if (id === 'social-received-point' || id === 'social-self-position') return;
             if (!annotations.items.some(item => item.id === id && item.visible)) return;
             if (survey.active && survey.picking) {
               const item = annotations.items.find(
@@ -3379,7 +3431,7 @@ export default function Home() {
           </>
           )}
         {guidance.session && !panel && !measurement.active && !sectionEditing && <NavigationTelemetry session={guidance.session} fix={displayedFix} elevation display={routeDisplay} />}
-        {!guidance.active && (position.directionError || (position.direction === 'motion' && motionHeading.status) || (position.showStatus && displayedFix?.provider === 'ip') ||
+        {!guidance.active && (position.directionError || (position.direction === 'motion' && motionHeading.status) || (position.showStatus && displayedFix?.source === 'network') ||
           (!guidance.active &&
             (position.locationError || position.locating))) &&
           !panel && !measurement.active && !selectedAnnotation && !tracks.drawing && !branchEditing && (
@@ -3387,7 +3439,9 @@ export default function Home() {
               <span>
                 {position.locationError ||
                   position.directionError ||
-                  (position.locating ? '正在获取当前位置…' : displayedFix?.provider === 'ip' ? `${position.fallbackReason || '定位不可用'} · IP估计，可能偏离${position.direction === 'motion' ? '；IP定位无运动朝向' : ''}` : position.direction === 'motion' ? motionHeading.status : '')}
+                  (position.locating ? '正在获取当前位置…' : displayedFix?.provider === 'ip' ? `${position.fallbackReason || '定位不可用'} · IP估计，可能偏离${position.direction === 'motion' ? '；IP定位无运动朝向' : ''}` :
+                    displayedFix?.source === 'network' ? `系统网络定位 · 约 ±${Math.round(displayedFix.accuracy)} 米 · 仅本机显示` :
+                    position.direction === 'motion' ? motionHeading.status : '')}
               </span>
               <button
                 aria-label="收起定位提示"
@@ -3634,37 +3688,64 @@ export default function Home() {
                 }
               })
           )}
+        {!comparison && displayedFix?.source === 'network' && displayedFix.provider !== 'ip' &&
+          <NetworkAccuracyOverlay map={map} mapReady={mapReadyEpoch} fix={displayedFix} />}
+        {!focusLock.locked && !comparison && !pointPicker && !terrainPrint.open && !measurement.active && !survey.active && !editor.session &&
+          <TeamMapIndicators map={map} mapReady={mapReadyEpoch} points={team.snapshot.locations} colors={teammateColors} onChat={chatWithTeammate} />}
+        {panel === null && !focusLock.locked && !comparison && !terrainPrint.open && !pointPicker &&
+          !measurement.active && !survey.active && !tracks.drawing && !areas.drawing && !editor.session &&
+          !annotations.picking && navigation.picking === null && !sharedPoint && !sharedRoute &&
+          <nav className="social-home-entry" aria-label="好友与队伍" data-native-map-ui>
+            <button type="button" className="glass" onClick={() => openSocialView('friends')}>好友</button>
+            <button type="button" className="glass" onClick={() => openSocialView('team')}>队伍</button>
+          </nav>}
         {pointPicker && <div className="social-map-prompt" data-native-map-ui role="group" aria-label="聊天地图选点">
           <span>点地图选择标记位置</span><button type="button" onClick={() => setPointPicker(null)}>取消</button>
         </div>}
+        {sharedPoint && !pointPicker && !focusLock.locked &&
+          <div className="social-map-prompt social-marker-preview" data-native-map-ui data-app-back="48"
+            role="group" aria-label="收到的标记预览">
+            <span>{sharedPoint.name}</span>
+            <button type="button" disabled={sharedPointStatus === '已保存'} onClick={() => {
+              const name = sharedPoint.name.slice(0, 60).trim() || '收到的标记';
+              if (annotations.add('pin', [sharedPoint.lng, sharedPoint.lat], undefined, { name, icon: undefined })) {
+                setSharedPointStatus('已保存');
+              } else setSharedPointStatus('保存失败，请检查收藏容量');
+            }}>{sharedPointStatus === '已保存' ? '已保存' : '保存到收藏'}</button>
+            <button type="button" onClick={() => setSharedPoint(null)}>关闭</button>
+            {sharedPointStatus && <small role="status">{sharedPointStatus}</small>}
+          </div>}
         {sharedRoute && !pointPicker && !focusLock.locked && (panel === 'friends' || chatCompact) &&
           <div className="social-map-prompt" data-native-map-ui><span>路线 · {sharedRoute.name}</span>
             <button type="button" onClick={() => setSharedRoute(null)}>收起路线</button></div>}
-        {panel === null && !focusLock.locked && !comparison && !terrainPrint.open && !pointPicker && inbox.unread.length > 0 &&
+        {panel === null && !focusLock.locked && !comparison && !terrainPrint.open && !pointPicker && !sharedRoute && !sharedPoint && inbox.unread.length > 0 &&
           <button type="button" className="social-inbox-alert" data-native-map-ui onClick={() => {
-            const contact = inbox.unread[0];
-            if (!panelTransitionGate.current('friends')) return;
-            setChatCompact(false);
-            setRequestedChat({ peer: contact.peer, name: contact.name, nonce: Date.now() });
-            setPanelPrepared('friends');
-          }}><span>新消息 · {inbox.unread[0].name}</span>{inbox.unread.length > 1 && <small>{inbox.unread.length} 位好友</small>}</button>}
+            openSocialChat(inbox.unread[0]);
+          }}><span>新消息 · {inbox.unread[0].name}</span>{inbox.unread.length > 1 && <small>{inbox.unread.length} 个会话</small>}</button>}
         {(panel === 'friends' || chatCompact) && <FriendsPanel key={friendsVisit}
           onReady={onSocialReady} markers={shareableMarkers} routes={socialRoutes}
-          requestedChat={requestedChat} onConversationRead={inbox.markRead}
+          requestedChat={requestedChat} requestedView={requestedView} onConversationRead={inbox.markRead}
+          activeTeam={team.membership?.teamId ? {teamId: team.membership.teamId, name: '队伍聊天', members: team.membership.members} : undefined}
+          recents={inbox.recents}
           onPickMapPoint={accept => { userBrowse(); setPointPicker({ accept }); }}
           onViewRoute={route => {
+            setSharedPoint(null);
             setSharedRoute(route);
             userBrowse();
             map.current?.fitCollection(route.coordinates, { top: 100, right: 64, bottom: 240, left: 28 });
           }}
           onCompactChange={compact => { setChatCompact(compact); setPanel(compact ? null : 'friends'); }}
-          onClose={() => { setChatCompact(false); setSharedPoint(null); setPanel('tools'); }}
+          onClose={() => { setChatCompact(false); setSharedPoint(null); setPanel(null); }}
           onViewPoint={point => {
+            setSharedRoute(null);
+            setSharedPointStatus('');
             setSharedPoint(point);
             userBrowse();
+            follow.pause();
             recenterCoordinates([[point.lng, point.lat]], 'marker');
           }}
-          teamPanel={friends => <TeamPanel friends={friends} team={team}
+          teamPanel={friends => <TeamPanel friends={friends} team={team} colors={teammateColors}
+            onChat={chatWithTeammate} onTeamChat={peer => openSocialChat({ peer, name: '队伍聊天', scope: 'team' })}
             onView={point => { userBrowse(); recenterCoordinates([[point.lng, point.lat]], 'marker'); }} />}
           locationControl={peer => <TeamLocationControl peer={peer} team={team} showError
             onView={point => { userBrowse(); recenterCoordinates([[point.lng, point.lat]], 'marker'); }} />} />}

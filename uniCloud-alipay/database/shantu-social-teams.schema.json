@@ -26,9 +26,27 @@
           "id": {
             "bsonType": "string"
           },
+          "chatAfter": {
+            "bsonType": "number"
+          },
           "token": {
             "bsonType": "string"
           }
+        }
+      }
+    },
+    "chatSequence": { "bsonType": "number" },
+    "chatLatest": {
+      "bsonType": "array",
+      "items": {
+        "bsonType": "object",
+        "required": ["id", "from", "name", "sequence", "time"],
+        "properties": {
+          "id": { "bsonType": "string" },
+          "from": { "bsonType": "string" },
+          "name": { "bsonType": "string" },
+          "sequence": { "bsonType": "number" },
+          "time": { "bsonType": "number" }
         }
       }
     }

@@ -29,6 +29,20 @@ function fixture() {
   return { db, main, post, user, connect };
 }
 
+async function enableLocation(user, teamId) {
+  const { consentNonce } = (await user.post('locations', { teamPolicy: true })).data;
+  assert.match(consentNonce, /^[0-9a-f]{64}$/);
+  const result = await user.post('locations', { teamPolicy: true, teamId, enabled: true, consentVersion: 1, consentNonce });
+  assert.equal(result.ok, true);
+  return result.data;
+}
+
+function gps(user, grant, fix, extras) {
+  return user.post('locations', {
+    teamPolicy: true, teamId: grant.teamId, grantToken: grant.grantToken, fix, source: 'gps', ...extras,
+  });
+}
+
 test('HTTP envelope and deterministic account across secret encodings', async () => {
   const { db, main, post, user } = fixture();
   const alice = await user(' 山兔甲 ');
@@ -46,6 +60,18 @@ test('HTTP envelope and deterministic account across secret encodings', async ()
   const body = Buffer.from(JSON.stringify({ action: 'profile', secret: alice.secret })).toString('base64');
   const response = await main({ httpMethod: 'POST', isBase64Encoded: true, body });
   assert.deepEqual(JSON.parse(response.body), { ok: true, data: { id: alice.id, name: '兔子' } });
+});
+
+test('backup verification recovers only the exact existing device identity without creating or modifying profiles', async () => {
+  const { db, post, user } = fixture();
+  const original = await user('原账号');
+  const missing = randomBytes(32).toString('hex');
+  assert.equal((await post(missing, 'profile', { existingOnly: true })).code, 'IDENTITY_NOT_FOUND');
+  assert.equal((await post(missing, 'profile', { existingOnly: 'true' })).ok, false);
+  assert.equal(db.tables.get('shantu-social-profiles').size, 1);
+  const restored = await post(original.key.toString('base64url'), 'profile', { existingOnly: true, name: '不应修改' });
+  assert.deepEqual(restored.data, { id: original.id, name: '原账号' });
+  assert.equal((await original.post('profile')).data.name, '原账号');
 });
 
 test('only the recipient can accept or decline and pending applications grant no chat access', async () => {
@@ -147,7 +173,7 @@ test('a bounded JPEG is visible to authorized peers and a legacy rename preserve
   const joined = (await bob.post('teamJoin', { peer: alice.id })).data;
   assert.equal(joined.members.find(row => row.id === alice.id).avatar, AVATAR);
   const fix = { lng: 103.2, lat: 31.4, time: Date.now() };
-  await alice.post('locations', { teamId: joined.teamId, shareWith: [bob.id], fix });
+  await gps(alice, await enableLocation(alice, joined.teamId), fix);
   assert.equal((await bob.post('locations')).data.locations[0].avatar, AVATAR);
   assert.deepEqual((await stranger.post('locations')).data.locations, []);
   assert.deepEqual((await alice.post('profile', { avatar: '' })).data, { id: alice.id, name: '甲改名' });
@@ -247,47 +273,46 @@ test('route messages preserve bounded segments and use the same friendship and i
   ]);
 });
 
-test('shared GPS respects consent, expiry, stale fixes and revocation', async context => {
+test('shared GPS respects explicit consent, expiry, source, accuracy and stale fixes', async context => {
   let now = Date.now();
   context.mock.method(Date, 'now', () => now);
   const { user, connect } = fixture();
   const alice = await user('甲');
   const bob = await user('乙');
-  const other = await user('丙');
+  const outsider = await user('丙');
   await connect(alice, bob);
-  assert.equal((await alice.post('teamInvite', { peer: bob.id })).ok, true);
-  const teamId = (await bob.post('teamJoin', { peer: alice.id })).data.teamId;
+  await connect(alice, outsider);
+  await alice.post('teamInvite', { peer: bob.id });
+  const { teamId } = (await bob.post('teamJoin', { peer: alice.id })).data;
   const fix = { lng: 103.2, lat: 31.34, time: now - 1000 };
-  assert.equal((await alice.post('locations', { shareWith: [other.id], teamId, fix })).ok, false);
-  assert.equal((await alice.post('locations', { fix })).ok, false);
-  assert.equal((await alice.post('locations', { shareWith: [bob.id], teamId, fix: { ...fix, time: now + 20000 } })).ok, false);
-  const started = (await alice.post('locations', { shareWith: [bob.id], teamId, fix })).data;
-  const expiry = started.expiresAt;
-  assert.deepEqual(started.shareWith, [bob.id]);
-  assert.equal(expiry, now + 4 * 60 * 60 * 1000);
-  assert.deepEqual((await bob.post('locations')).data.locations, [{ id: alice.id, name: '甲', ...fix, expiresAt: expiry }]);
-  assert.deepEqual((await other.post('locations')).data.locations, []);
+  const initial = (await alice.post('locations', { teamPolicy: true })).data;
+  assert.equal(initial.enabled, false);
+  assert.equal(initial.myFixTime, null);
+  assert.equal(initial.grantToken, null);
+  assert.equal((await alice.post('locations', { teamPolicy: true, teamId, enabled: true })).ok, false);
+  assert.equal((await alice.post('locations', {
+    teamPolicy: true, teamId, enabled: true, consentVersion: 1, consentNonce: 'stale',
+  })).ok, false);
+  const grant = await enableLocation(alice, teamId);
+  assert.equal((await gps(alice, grant, { ...fix, time: now + 20000 })).ok, false);
+  assert.equal((await gps(alice, grant, { ...fix, accuracy: 5001 })).ok, false);
+  assert.equal((await gps(alice, grant, fix, { source: 'map' })).ok, false);
+  assert.equal((await gps(alice, grant, { ...fix, accuracy: 30 })).data.myFixTime, fix.time);
+  assert.deepEqual((await bob.post('locations')).data.locations, [
+    { id: alice.id, name: '甲', ...fix, expiresAt: fix.time + 4 * 60 * 60 * 1000 },
+  ]);
+  assert.deepEqual((await outsider.post('locations')).data.locations, []);
 
   now += 60000;
-  assert.equal((await alice.post('locations', { fix: { ...fix, lat: 30, time: fix.time - 1 } })).data.expiresAt, expiry);
+  assert.equal((await gps(alice, grant, { ...fix, lat: 30, time: fix.time - 1 })).data.myFixTime, fix.time);
   assert.equal((await bob.post('locations')).data.locations[0].lat, fix.lat);
-  await connect(alice, other);
-  assert.equal((await alice.post('teamInvite', { peer: other.id })).ok, true);
-  assert.equal((await other.post('teamJoin', { peer: alice.id })).ok, true);
-  assert.deepEqual((await alice.post('locations', { shareWith: [other.id], teamId })).data.shareWith, [other.id]);
+  now += 4 * 60 * 60 * 1000;
   assert.deepEqual((await bob.post('locations')).data.locations, []);
-  assert.equal((await other.post('locations')).data.locations[0].time, fix.time);
-  const stopped = (await alice.post('locations', { stop: true })).data;
-  assert.deepEqual(stopped.shareWith, []);
-  assert.equal(stopped.expiresAt, 0);
-  assert.deepEqual((await other.post('locations')).data.locations, []);
-  assert.equal((await alice.post('locations', { fix })).ok, false);
-  const fresh = { ...fix, time: now + 1 };
-  assert.equal((await alice.post('locations', { shareWith: [bob.id], teamId, fix: fresh })).ok, true);
-  now += 4 * 60 * 60 * 1000 + 1;
-  assert.deepEqual((await bob.post('locations')).data.locations, []);
-  assert.deepEqual((await alice.post('locations')).data.shareWith, []);
-  assert.equal((await alice.post('locations', { fix: { ...fix, time: now } })).ok, false);
+  const renewed = (await gps(alice, grant, { ...fix, time: now }, { uploadOnly: true })).data;
+  assert.deepEqual(Object.keys(renewed).sort(), ['enabled', 'expiresAt', 'grantToken', 'myFixTime', 'teamId']);
+  assert.equal(renewed.myFixTime, now);
+  assert.equal(renewed.grantToken, grant.grantToken);
+  assert.equal(renewed.expiresAt, now + 4 * 60 * 60 * 1000);
 });
 
 test('own location grant is returned when the batch read is stale', async context => {
@@ -310,10 +335,10 @@ test('own location grant is returned when the batch read is stale', async contex
       }),
     };
   });
-  const authorized = (await alice.post('locations', { shareWith: [bob.id], teamId })).data;
+  const authorized = await enableLocation(alice, teamId);
   assert.deepEqual(authorized.shareWith, [bob.id]);
   assert.ok(authorized.expiresAt > Date.now());
-  assert.deepEqual((await alice.post('locations')).data.shareWith, [bob.id]);
+  assert.deepEqual((await alice.post('locations', { teamPolicy: true })).data.shareWith, [bob.id]);
 });
 
 test('team invitations require a friend and consent, with acceptance bound to the inviter membership', async () => {
@@ -344,7 +369,7 @@ test('team invitations require a friend and consent, with acceptance bound to th
   const joined = (await carol.post('teamJoin', { peer: bob.id })).data;
   assert.equal(joined.teamId, starting.teamId);
   assert.deepEqual(joined.members.map(member => member.id), [alice.id, bob.id, carol.id]);
-  assert.equal((await alice.post('send', { peer: carol.id, text: '未加好友', nonce: 'nonce000' })).ok, false);
+  assert.equal((await alice.post('send', { peer: carol.id, text: '当前队友', nonce: 'nonce000' })).ok, true);
 });
 
 test('a recipient can commit membership to at most one team when accepting two invites concurrently', async () => {
@@ -364,148 +389,183 @@ test('a recipient can commit membership to at most one team when accepting two i
   assert.equal(rosters.filter(result => result.data.members.some(member => member.id === bob.id)).length, 1);
 });
 
-test('location grants fail closed for legacy rows and cannot revive after either teammate rejoins', async () => {
+test('legacy per-recipient and default-on rows remain off, while fresh explicit sharing reaches later teammates', async () => {
   const { db, user, connect } = fixture();
   const alice = await user('甲');
   const bob = await user('乙');
   const carol = await user('丙');
+  const stranger = await user('丁');
   await connect(alice, bob);
   await connect(bob, carol);
+  await alice.post('teamInvite', { peer: bob.id });
+  const { teamId } = (await bob.post('teamJoin', { peer: alice.id })).data;
   const fix = { lng: 103.2, lat: 31.34, time: Date.now() };
-  assert.equal((await alice.post('locations', { shareWith: [bob.id], fix })).ok, false);
   const legacy = {
     _id: alice.id, recipients: [bob.id], fix, expiresAt: String(Date.now() + 1000000).padStart(16, '0'),
   };
   await db.collection('shantu-social-locations').add(legacy);
+  const oldGrant = 'c'.repeat(32);
+  const owner = db.tables.get('shantu-social-team-members').get(alice.id);
+  const peer = db.tables.get('shantu-social-team-members').get(bob.id);
+  await db.collection('shantu-social-team-locations').add({
+    ...legacy, teamId, sharerToken: owner.token, recipientTokens: { [bob.id]: peer.token },
+    enabled: true, grantToken: oldGrant, stoppedAt: 0,
+  });
+  assert.equal((await alice.post('locations', { teamPolicy: true })).data.enabled, false);
   assert.deepEqual((await bob.post('locations')).data.locations, []);
-  await alice.post('teamInvite', { peer: bob.id });
-  await bob.post('teamJoin', { peer: alice.id });
-  await bob.post('teamInvite', { peer: carol.id });
-  const teamId = (await carol.post('teamJoin', { peer: bob.id })).data.teamId;
-  assert.deepEqual((await bob.post('locations')).data.locations, []);
-  assert.equal((await alice.post('locations', { fix })).code, 'LOCATION_GRANT_INACTIVE');
-  assert.equal((await alice.post('locations', { shareWith: [carol.id], fix })).ok, false);
-  assert.equal((await alice.post('locations', { shareWith: [carol.id], teamId: 'old-team', fix })).ok, false);
-  const grant = await alice.post('locations', { shareWith: [carol.id], teamId, fix });
-  assert.equal(grant.data.teamId, teamId);
-  assert.deepEqual(db.tables.get('shantu-social-locations').get(alice.id), legacy);
-  assert.deepEqual(db.tables.get('shantu-social-team-locations').get(alice.id).fix, fix);
-  assert.deepEqual((await carol.post('locations')).data.locations.map(location => location.id), [alice.id]);
-  assert.deepEqual((await bob.post('locations')).data.locations, []);
-
-  await carol.post('teamLeave');
-  await bob.post('teamInvite', { peer: carol.id });
-  assert.equal((await carol.post('teamJoin', { peer: bob.id })).data.teamId, teamId);
-  assert.deepEqual((await carol.post('locations')).data.locations, []);
-  assert.equal((await alice.post('locations', { fix })).code, 'LOCATION_GRANT_INACTIVE');
-
-  assert.equal((await alice.post('locations', { shareWith: [carol.id], teamId, fix })).ok, true);
-  await alice.post('teamLeave');
-  assert.deepEqual((await carol.post('locations')).data.locations, []);
-  await bob.post('teamInvite', { peer: alice.id });
-  assert.equal((await alice.post('teamJoin', { peer: bob.id })).data.teamId, teamId);
-  assert.deepEqual((await carol.post('locations')).data.locations, []);
-  assert.equal((await alice.post('locations', { fix })).code, 'LOCATION_GRANT_INACTIVE');
-  assert.equal((await alice.post('locations', { stop: true })).ok, true);
-  assert.deepEqual(db.tables.get('shantu-social-locations').get(alice.id), legacy);
-  assert.equal(db.tables.get('shantu-social-team-locations').get(alice.id).fix, null);
-});
-
-test('modern sharing defaults on without exposing legacy fixes and includes later teammates', async () => {
-  const { user, connect } = fixture();
-  const alice = await user('甲');
-  const bob = await user('乙');
-  const carol = await user('丙');
-  const outside = await user('丁');
-  const stranger = await user('戊');
-  await connect(alice, bob);
-  await connect(bob, carol);
-  await connect(alice, outside);
-  await alice.post('teamInvite', { peer: bob.id });
-  const { teamId } = (await bob.post('teamJoin', { peer: alice.id })).data;
-  await bob.post('teamInvite', { peer: carol.id });
-  const originalFix = { lng: 103.1, lat: 31.3, time: Date.now() };
-  assert.ok((await alice.post('locations', { shareWith: [bob.id], teamId, fix: originalFix })).ok);
-  assert.equal((await bob.post('locations')).data.locations[0].lng, originalFix.lng);
-  const modern = (await alice.post('locations', { teamPolicy: true })).data;
-  assert.equal(modern.enabled, true);
-  assert.match(modern.grantToken, /^[0-9a-f]{32}$/);
-  assert.deepEqual((await bob.post('locations')).data.locations, []);
-  const fix = { lng: 103.2, lat: 31.4, time: Date.now() };
-  const pushed = (await alice.post('locations', {
-    teamPolicy: true, teamId, grantToken: modern.grantToken, fix, uploadOnly: true,
-  })).data;
-  assert.deepEqual(Object.keys(pushed).sort(), ['enabled', 'expiresAt', 'grantToken', 'teamId']);
-  assert.equal((await bob.post('locations')).data.locations[0].lng, fix.lng);
-  await carol.post('teamJoin', { peer: bob.id });
-  assert.equal((await carol.post('locations')).data.locations[0].lng, fix.lng);
-  assert.deepEqual((await outside.post('locations', { teamPolicy: true })).data.locations, []);
-  assert.deepEqual((await stranger.post('locations')).data.locations, []);
-});
-
-test('explicit close persists across teams and invalidates legacy and modern write capabilities', async () => {
-  const { user, connect } = fixture();
-  const alice = await user('甲');
-  const bob = await user('乙');
-  const carol = await user('丙');
-  await connect(alice, bob);
-  await connect(alice, carol);
-  await alice.post('teamInvite', { peer: bob.id });
-  const { teamId } = (await bob.post('teamJoin', { peer: alice.id })).data;
-  const modern = (await alice.post('locations', { teamPolicy: true })).data;
-  const fix = { lng: 103.2, lat: 31.4, time: Date.now() };
-  const upload = { teamPolicy: true, teamId, grantToken: modern.grantToken, fix };
-  assert.ok((await alice.post('locations', upload)).ok);
-  const disabled = (await alice.post('locations', { teamPolicy: true, teamId, enabled: false })).data;
-  assert.equal(disabled.enabled, false);
-  assert.equal(disabled.grantToken, null);
-  assert.deepEqual((await bob.post('locations')).data.locations, []);
-  assert.equal((await alice.post('locations', upload)).code, 'LOCATION_GRANT_INACTIVE');
   assert.equal((await alice.post('locations', { shareWith: [bob.id], teamId, fix })).code, 'LOCATION_GRANT_INACTIVE');
   assert.equal((await alice.post('locations', { fix })).code, 'LOCATION_GRANT_INACTIVE');
-  assert.equal((await alice.post('locations', { stop: true })).code, 'LOCATION_GRANT_INACTIVE');
-  await alice.post('teamLeave');
-  assert.equal((await alice.post('locations', { teamPolicy: true })).data.enabled, false);
-  await carol.post('teamInvite', { peer: alice.id });
-  const newTeam = (await alice.post('teamJoin', { peer: carol.id })).data;
-  assert.notEqual(newTeam.teamId, teamId);
-  assert.equal((await alice.post('locations', { teamPolicy: true })).data.enabled, false);
-  assert.equal((await alice.post('locations', { teamPolicy: true, teamId, enabled: true })).ok, false);
-  const reenabled = (await alice.post('locations', {
-    teamPolicy: true, teamId: newTeam.teamId, enabled: true,
-  })).data;
-  assert.equal(reenabled.enabled, true);
-  assert.notEqual(reenabled.grantToken, modern.grantToken);
-  assert.equal((await alice.post('locations', { ...upload, teamId: newTeam.teamId })).code, 'LOCATION_GRANT_INACTIVE');
-  assert.deepEqual((await carol.post('locations')).data.locations, []);
+  assert.equal((await gps(alice, { teamId, grantToken: oldGrant }, fix)).code, 'LOCATION_GRANT_INACTIVE');
+  const grant = await enableLocation(alice, teamId);
+  assert.notEqual(grant.grantToken, oldGrant);
+  assert.equal(grant.myFixTime, null);
+  assert.deepEqual((await bob.post('locations')).data.locations, []);
+  assert.ok((await gps(alice, grant, fix)).ok);
+  await bob.post('teamInvite', { peer: carol.id });
+  await carol.post('teamJoin', { peer: bob.id });
+  assert.deepEqual((await carol.post('locations')).data.locations.map(location => location.id), [alice.id]);
+  assert.deepEqual((await stranger.post('locations')).data.locations, []);
+  assert.deepEqual(db.tables.get('shantu-social-locations').get(alice.id), legacy);
 });
 
-test('modern upload lease renews beyond four hours and a rejoin requires a new token', async context => {
-  let now = Date.now();
-  context.mock.method(Date, 'now', () => now);
+test('close and team rejoin revoke uploads and old affirmative requests cannot reopen sharing', async () => {
   const { user, connect } = fixture();
   const alice = await user('甲');
   const bob = await user('乙');
   await connect(alice, bob);
   await alice.post('teamInvite', { peer: bob.id });
   const { teamId } = (await bob.post('teamJoin', { peer: alice.id })).data;
-  const status = (await alice.post('locations', { teamPolicy: true })).data;
-  const fix = { lng: 103.2, lat: 31.4, time: now };
-  const upload = { teamPolicy: true, teamId, grantToken: status.grantToken, uploadOnly: true };
-  assert.ok((await alice.post('locations', { ...upload, fix })).ok);
-  now += 4 * 60 * 60 * 1000 + 1;
+  const initial = (await alice.post('locations', { teamPolicy: true })).data;
+  const enable = { teamPolicy: true, teamId, enabled: true, consentVersion: 1, consentNonce: initial.consentNonce };
+  const grant = (await alice.post('locations', enable)).data;
+  assert.equal((await alice.post('locations', enable)).data.grantToken, grant.grantToken);
+  const fix = { lng: 103.2, lat: 31.34, time: Date.now() };
+  assert.ok((await gps(alice, grant, fix)).ok);
+  const closed = (await alice.post('locations', { teamPolicy: true, enabled: false })).data;
+  assert.equal(closed.myFixTime, null);
+  assert.notEqual(closed.consentNonce, initial.consentNonce);
+  assert.equal((await alice.post('locations', enable)).ok, false);
+  assert.equal((await gps(alice, grant, fix)).code, 'LOCATION_GRANT_INACTIVE');
   assert.deepEqual((await bob.post('locations')).data.locations, []);
-  const refreshed = (await alice.post('locations', { ...upload, fix: { ...fix, time: now } })).data;
-  assert.equal(refreshed.grantToken, status.grantToken);
-  assert.equal(refreshed.expiresAt, now + 4 * 60 * 60 * 1000);
-  assert.equal((await bob.post('locations')).data.locations[0].time, now);
+
+  const second = await enableLocation(alice, teamId);
+  assert.ok((await gps(alice, second, fix)).ok);
   await alice.post('teamLeave');
+  assert.equal((await alice.post('locations', { teamPolicy: true })).data.enabled, false);
   assert.deepEqual((await bob.post('locations')).data.locations, []);
   await bob.post('teamInvite', { peer: alice.id });
   assert.equal((await alice.post('teamJoin', { peer: bob.id })).data.teamId, teamId);
-  assert.equal((await alice.post('locations', { ...upload, fix: { ...fix, time: now } })).code, 'LOCATION_GRANT_INACTIVE');
   const rejoined = (await alice.post('locations', { teamPolicy: true })).data;
-  assert.equal(rejoined.enabled, true);
-  assert.notEqual(rejoined.grantToken, status.grantToken);
+  assert.equal(rejoined.enabled, false);
+  assert.equal(rejoined.grantToken, null);
+  assert.notEqual(rejoined.consentNonce, second.consentNonce);
+  assert.equal((await alice.post('locations', { ...enable, consentNonce: second.consentNonce })).ok, false);
+  assert.equal((await gps(alice, second, fix)).code, 'LOCATION_GRANT_INACTIVE');
   assert.deepEqual((await bob.post('locations')).data.locations, []);
+});
+
+test('team room pagination and unread exclude history before joining or after leaving', async () => {
+  const { user, connect, post } = fixture();
+  const alice = await user('甲');
+  const bob = await user('乙');
+  const carol = await user('丙');
+  const outsider = await user('丁');
+  await connect(alice, bob);
+  await connect(bob, carol);
+  const { teamId } = (await alice.post('teamInvite', { peer: bob.id })).data;
+  const pending = (await bob.post('inbox')).data.teamInvites[0];
+  assert.deepEqual([pending.peer, pending.name], [alice.id, alice.name]);
+  assert.equal((await bob.post('inbox')).data.teamInvites[0].id, pending.id);
+  assert.equal((await outsider.post('teamMessages', { teamId })).ok, false);
+  assert.equal((await bob.post('teamMessages', { teamId })).ok, false);
+  const hidden = (await alice.post('teamSend', { teamId, text: '入队前秘密', nonce: 'room-001' })).data;
+  await bob.post('teamJoin', { peer: alice.id });
+  assert.deepEqual((await bob.post('teamMessages', { teamId })).data.messages, []);
+  assert.equal((await bob.post('inbox')).data.team, undefined);
+  assert.equal((await bob.post('inbox')).data.teamInvites, undefined);
+  assert.equal((await bob.post('teamMessages', { teamId, before: hidden.id })).ok, false);
+  const send = { teamId, text: '入队后消息', nonce: 'room-002' };
+  const first = (await alice.post('teamSend', send)).data;
+  assert.equal(first.fromName, '甲');
+  assert.deepEqual((await alice.post('teamSend', send)).data, first);
+  assert.equal((await alice.post('teamSend', { ...send, text: '抢占 nonce' })).ok, false);
+  const { notificationToken } = (await bob.post('inbox', { notificationAccess: true })).data;
+  assert.match(notificationToken, /^[0-9a-f]{64}$/);
+  const reply = (await bob.post('teamSend', { teamId, text: '自己的回复', nonce: 'room-003' })).data;
+  assert.equal((await bob.post('inbox')).data.team.id, first.id);
+  assert.equal((await alice.post('inbox')).data.team.id, reply.id);
+  for (let i = 0; i < 31; i++) {
+    assert.equal((await alice.post('teamSend', { teamId, text: '翻页', nonce: 'room-page-' + i })).ok, true);
+  }
+  const page = (await bob.post('teamMessages', { teamId })).data;
+  assert.equal(page.messages.length, 30);
+  assert.equal(page.more, true);
+  const earlier = (await bob.post('teamMessages', { teamId, before: page.messages[0].id })).data;
+  assert.equal(earlier.more, false);
+  assert.equal(earlier.messages.length, 3);
+  assert.equal(earlier.messages[0].id, first.id);
+  const mobileNotice = (await post(undefined, 'notificationInbox', { user: bob.id, notificationToken })).data;
+  assert.equal(mobileNotice.team.id, page.messages.at(-1).id);
+  assert.equal(mobileNotice.team.teamId, teamId);
+  await bob.post('teamLeave');
+  assert.equal((await bob.post('teamSend', { teamId, text: '退队发送', nonce: 'room-004' })).ok, false);
+  assert.equal((await bob.post('teamMessages', { teamId })).ok, false);
+  assert.equal((await bob.post('inbox')).data.team, undefined);
+  await alice.post('teamInvite', { peer: bob.id });
+  await bob.post('teamJoin', { peer: alice.id });
+  assert.deepEqual((await bob.post('teamMessages', { teamId })).data.messages, []);
+});
+
+test('teammate private chats and notification recents require a current team unless they are friends', async () => {
+  const { user, connect, post } = fixture();
+  const alice = await user('甲');
+  const bob = await user('乙');
+  const carol = await user('丙');
+  await connect(alice, bob);
+  await connect(bob, carol);
+  await alice.post('teamInvite', { peer: bob.id });
+  const { teamId } = (await bob.post('teamJoin', { peer: alice.id })).data;
+  await bob.post('teamInvite', { peer: carol.id });
+  await carol.post('teamJoin', { peer: bob.id });
+  const privateMessage = (await alice.post('send', { peer: carol.id, text: '同队私信', nonce: 'direct-1' })).data;
+  const roomMessage = (await alice.post('teamSend', { teamId, text: '队伍消息', nonce: 'room-yes' })).data;
+  const friendMessage = (await bob.post('send', { peer: carol.id, text: '好友私信', nonce: 'direct-2' })).data;
+  const { notificationToken } = (await carol.post('inbox', { notificationAccess: true })).data;
+  const notification = () => post(undefined, 'notificationInbox', { user: carol.id, notificationToken });
+  const before = (await notification()).data;
+  assert.equal(before.items.find(item => item.id === privateMessage.id).teamId, teamId);
+  assert.equal(before.items.find(item => item.id === friendMessage.id).teamId, undefined);
+  assert.equal(before.team.id, roomMessage.id);
+  assert.deepEqual((await carol.post('messages', { peer: alice.id })).data.messages, [privateMessage]);
+  await carol.post('teamLeave');
+  assert.equal((await carol.post('messages', { peer: alice.id })).ok, false);
+  const after = (await notification()).data;
+  assert.deepEqual(after.items.map(item => item.id), [friendMessage.id]);
+  assert.equal(after.team, undefined);
+  assert.deepEqual((await carol.post('messages', { peer: bob.id })).data.messages, [friendMessage]);
+});
+
+test('a stale join sequence or missing legacy room marker cannot expose an earlier room message', async context => {
+  let now = Date.now();
+  context.mock.method(Date, 'now', () => now);
+  const { db, user, connect } = fixture();
+  const alice = await user('甲');
+  const bob = await user('乙');
+  await connect(alice, bob);
+  const { teamId } = (await alice.post('teamInvite', { peer: bob.id })).data;
+  const earlier = (await alice.post('teamSend', { teamId, text: '较早', nonce: 'old-room' })).data;
+  now += 1000;
+  await bob.post('teamJoin', { peer: alice.id });
+  const member = db.tables.get('shantu-social-team-members').get(bob.id);
+  member.chatAfter = 0;
+  assert.deepEqual((await bob.post('teamMessages', { teamId })).data.messages, []);
+  assert.equal((await bob.post('teamMessages', { teamId, before: earlier.id })).ok, false);
+  assert.equal((await bob.post('inbox')).data.team, undefined);
+  delete member.chatJoinedAt;
+  delete member.chatAfter;
+  assert.deepEqual((await bob.post('teamMessages', { teamId })).data.messages, []);
+  now += 1000;
+  const newMessage = (await alice.post('teamSend', { teamId, text: '正常加入后', nonce: 'new-room' })).data;
+  assert.deepEqual((await bob.post('teamMessages', { teamId })).data.messages, [newMessage]);
+  assert.equal((await bob.post('inbox')).data.team.id, newMessage.id);
 });

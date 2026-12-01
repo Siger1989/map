@@ -17,7 +17,6 @@ import {
   Images,
   Sunrise,
   Box,
-  Users,
 } from 'lucide-react';
 import { DocumentTextIcon, MapIcon as SolidMapIcon, PencilIcon, StarIcon, BriefcaseIcon } from '@heroicons/react/24/solid';
 import { MapPanelHeader } from '../ui/MapPanelHeader';
@@ -198,7 +197,6 @@ export function ControlDock({
                   </button>
                 )}
                 {onSky && <button onClick={onSky}><Sunrise size={18}/>日月观景</button>}
-                <button onClick={() => onActive('friends')}><Users size={18} />好友与聊天</button>
                 <FullscreenButton />
                 {onMeasure && (
                   <button onClick={onMeasure}>

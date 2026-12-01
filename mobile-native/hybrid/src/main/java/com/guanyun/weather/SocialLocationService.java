@@ -40,6 +40,7 @@ public final class SocialLocationService extends Service implements LocationList
     private static final long MAX_GRANT_MS = 4L * 60 * 60 * 1000;
     private static final long MAX_FIX_AGE_MS = 90_000L;
     private static volatile Grant grant;
+    private static volatile String inactiveCode = "";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService publisher = Executors.newSingleThreadExecutor();
     private volatile HttpsURLConnection activeConnection;
@@ -57,6 +58,13 @@ public final class SocialLocationService extends Service implements LocationList
         final String teamId;
         final String grantToken;
         final URI endpoint;
+        volatile String state = "starting";
+        volatile String code = "";
+        volatile long lastGpsAt;
+        volatile long lastGpsElapsed;
+        volatile long lastAttemptAt;
+        volatile long lastAcceptedFixAt;
+        volatile long lastAcceptedAt;
         Grant(String secret, long expiresAt, URI endpoint, String teamId, String grantToken) {
             this.secret = secret;
             this.expiresAt = expiresAt;
@@ -75,12 +83,19 @@ public final class SocialLocationService extends Service implements LocationList
             long now = System.currentTimeMillis();
             if (secret == null || !secret.matches("[a-f0-9]{64}") || teamId == null || teamId.isEmpty() || teamId.length() > 128 ||
                 grantToken == null || !grantToken.matches("[a-f0-9]{32}") || expiresAt <= now || expiresAt - now > MAX_GRANT_MS + 5000) {
+                inactiveCode = "LOCATION_GRANT_INACTIVE";
                 return "位置共享授权已经失效，请重试。";
             }
             URI endpoint = buildEndpoint(activity);
-            if (endpoint == null) return "后台位置服务尚未配置。";
+            if (endpoint == null) {
+                inactiveCode = "ENDPOINT_UNCONFIGURED";
+                return "后台位置服务尚未配置。";
+            }
             String denial = permissionError(activity);
-            if (!denial.isEmpty()) return denial;
+            if (!denial.isEmpty()) {
+                inactiveCode = permissionCode(activity);
+                return denial;
+            }
             Grant next = new Grant(secret, expiresAt, endpoint, teamId, grantToken);
             synchronized (SocialLocationService.class) {
                 Grant previous = grant;
@@ -89,6 +104,7 @@ public final class SocialLocationService extends Service implements LocationList
                     activity.startForegroundService(new Intent(activity, SocialLocationService.class));
                 } catch (RuntimeException error) {
                     grant = previous;
+                    inactiveCode = "SERVICE_START_FAILED";
                     return "后台位置共享启动失败，请返回山兔后重试。";
                 }
             }
@@ -106,10 +122,35 @@ public final class SocialLocationService extends Service implements LocationList
                 current.expiresAt > System.currentTimeMillis() && allowed(activity);
         }
 
+        /** Local diagnostics only. The WebView never receives upload payloads or tokens here. */
+        @JavascriptInterface public String status() {
+            if (!activity.trustedForeground()) return "{}";
+            Grant current = grant;
+            try {
+                String code = permissionCode(activity);
+                if (code.isEmpty()) code = current == null ? inactiveCode : current.code;
+                boolean recent = current != null && current.lastGpsElapsed > 0 &&
+                    SystemClock.elapsedRealtime() - current.lastGpsElapsed <= MAX_FIX_AGE_MS;
+                String state = current == null ? (code.isEmpty() ? "idle" : "blocked") : current.state;
+                if (current != null && current.expiresAt <= System.currentTimeMillis()) {
+                    state = "blocked";
+                    code = "LOCATION_GRANT_INACTIVE";
+                } else if (current != null && !recent && ("ready".equals(state) || "accepted".equals(state))) {
+                    state = "waiting_gps";
+                }
+                return new JSONObject().put("state", state).put("code", code).put("hasRecentGps", recent)
+                    .put("lastGpsAt", current == null ? 0 : current.lastGpsAt)
+                    .put("lastAttemptAt", current == null ? 0 : current.lastAttemptAt)
+                    .put("lastAcceptedFixAt", current == null ? 0 : current.lastAcceptedFixAt)
+                    .put("lastAcceptedAt", current == null ? 0 : current.lastAcceptedAt).toString();
+            } catch (Exception ignored) { return "{}"; }
+        }
+
         @JavascriptInterface public void stop() {
             if (!activity.trustedForeground()) return;
             synchronized (SocialLocationService.class) {
                 grant = null;
+                inactiveCode = "";
                 activity.stopService(new Intent(activity, SocialLocationService.class));
             }
         }
@@ -127,15 +168,22 @@ public final class SocialLocationService extends Service implements LocationList
     }
 
     private static String permissionError(Context context) {
+        String code = permissionCode(context);
+        if ("PRECISE_PERMISSION".equals(code)) return "请允许山兔使用精确定位，再开启后台位置共享。";
+        if ("NOTIFICATION_PERMISSION".equals(code)) return "请允许山兔显示好友位置共享通知，再开启后台位置共享。";
+        return "";
+    }
+
+    private static String permissionCode(Context context) {
         if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            return "请允许山兔使用精确定位，再开启后台位置共享。";
+            return "PRECISE_PERMISSION";
         }
         NotificationManager notifications = context.getSystemService(NotificationManager.class);
         NotificationChannel channel = notifications == null ? null : notifications.getNotificationChannel(CHANNEL);
         if (notifications == null || !notifications.areNotificationsEnabled() ||
             (channel != null && channel.getImportance() == NotificationManager.IMPORTANCE_NONE) ||
             (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)) {
-            return "请允许山兔显示好友位置共享通知，再开启后台位置共享。";
+            return "NOTIFICATION_PERMISSION";
         }
         return "";
     }
@@ -147,30 +195,33 @@ public final class SocialLocationService extends Service implements LocationList
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         Grant current = grant;
         if (current == null || current.expiresAt <= System.currentTimeMillis() || !allowed(this)) {
-            stopGrant(current);
+            stopGrant(current, !allowed(this) ? permissionCode(this) : "LOCATION_GRANT_INACTIVE");
             return START_NOT_STICKY;
         }
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
             else startForeground(NOTIFICATION_ID, buildNotification());
         } catch (RuntimeException error) {
-            stopGrant(current);
+            stopGrant(current, "SERVICE_START_FAILED");
             return START_NOT_STICKY;
         }
         if (running == current) return START_NOT_STICKY;
         boolean startGps = running == null;
+        latest = null;
         running = current;
+        current.state = "waiting_gps";
         untilElapsed = SystemClock.elapsedRealtime() + Math.min(MAX_GRANT_MS, Math.max(0, current.expiresAt - System.currentTimeMillis()));
         updateWakeLock();
         if (startGps) {
             manager = getSystemService(LocationManager.class);
             try {
                 if (manager == null) throw new IllegalStateException();
+                current.code = manager.isProviderEnabled(LocationManager.GPS_PROVIDER) ? "" : "GPS_DISABLED";
                 manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, GPS_INTERVAL_MS, 0, this, Looper.getMainLooper());
                 Location cached = manager.getLastKnownLocation(LocationManager.GPS_PROVIDER);
                 if (cached != null) onLocationChanged(cached);
             } catch (RuntimeException error) {
-                stopGrant(current);
+                stopGrant(current, "GPS_PROVIDER_UNAVAILABLE");
                 return START_NOT_STICKY;
             }
         }
@@ -206,23 +257,48 @@ public final class SocialLocationService extends Service implements LocationList
         wakeLock.acquire(Math.max(1, untilElapsed - SystemClock.elapsedRealtime()));
     }
 
-    private void stopGrant(Grant expected) {
+    private void stopGrant(Grant expected, String code) {
         synchronized (SocialLocationService.class) {
-            if (grant == expected) grant = null;
+            if (grant == expected) {
+                grant = null;
+                inactiveCode = code;
+            }
             if (grant == null) stopSelf();
         }
     }
 
     @Override public void onLocationChanged(Location fix) {
         long age = ageMs(fix);
-        if (!LocationManager.GPS_PROVIDER.equals(fix.getProvider()) || !fix.hasAccuracy() ||
-            !Float.isFinite(fix.getAccuracy()) || fix.getAccuracy() <= 0 || fix.getAccuracy() > 80 ||
-            age < 0 || age > MAX_FIX_AGE_MS || (Build.VERSION.SDK_INT >= 31 ? fix.isMock() : fix.isFromMockProvider())) return;
-        if (latest == null || fix.getElapsedRealtimeNanos() > latest.getElapsedRealtimeNanos()) latest = new Location(fix);
+        boolean mock = Build.VERSION.SDK_INT >= 31 ? fix.isMock() : fix.isFromMockProvider();
+        if (!fix.hasAccuracy() || !LocationFixPolicy.shareableGps(fix.getProvider(), mock, age, fix.getAccuracy(),
+            fix.getLongitude(), fix.getLatitude())) return;
+        if (latest == null || fix.getElapsedRealtimeNanos() > latest.getElapsedRealtimeNanos()) {
+            latest = new Location(fix);
+            Grant current = running;
+            if (current != null && current == grant) {
+                current.lastGpsElapsed = fix.getElapsedRealtimeNanos() / 1_000_000L;
+                current.lastGpsAt = fix.getTime();
+                if ("waiting_gps".equals(current.state)) { current.state = "ready"; current.code = ""; }
+            }
+        }
     }
 
     @Override public void onProviderDisabled(String provider) {
-        if (LocationManager.GPS_PROVIDER.equals(provider)) latest = null;
+        if (!LocationManager.GPS_PROVIDER.equals(provider)) return;
+        latest = null;
+        Grant current = running;
+        if (current != null) {
+            current.lastGpsElapsed = 0;
+            current.state = "waiting_gps";
+            current.code = "GPS_DISABLED";
+        }
+    }
+
+    @Override public void onProviderEnabled(String provider) {
+        Grant current = running;
+        if (current != null && LocationManager.GPS_PROVIDER.equals(provider) && "GPS_DISABLED".equals(current.code)) {
+            current.code = "";
+        }
     }
 
     private static long ageMs(Location fix) {
@@ -234,12 +310,15 @@ public final class SocialLocationService extends Service implements LocationList
             Grant current = running;
             long timeLeft = untilElapsed - SystemClock.elapsedRealtime();
             if (current == null || current != grant || timeLeft <= 0 || current.expiresAt <= System.currentTimeMillis() || !allowed(SocialLocationService.this)) {
-                stopGrant(current);
+                stopGrant(current, !allowed(SocialLocationService.this) ? permissionCode(SocialLocationService.this) : "LOCATION_GRANT_INACTIVE");
                 return;
             }
             Location fix = latest;
             if (!sending && fix != null && fix.getElapsedRealtimeNanos() > sentFix && ageMs(fix) <= MAX_FIX_AGE_MS) {
                 sending = true;
+                current.state = "uploading";
+                current.code = "";
+                current.lastAttemptAt = System.currentTimeMillis();
                 publisher.execute(() -> {
                     boolean sent = publish(current, fix);
                     handler.post(() -> {
@@ -258,10 +337,12 @@ public final class SocialLocationService extends Service implements LocationList
         try {
             long time = fix.getTime();
             long now = System.currentTimeMillis();
-            if (time <= 0 || time > now + 5000 || now - time > MAX_FIX_AGE_MS) return false;
+            if (time <= 0 || time > now + 5000 || now - time > MAX_FIX_AGE_MS) return retry(current, "FIX_TIME_INVALID");
             byte[] body = new JSONObject().put("action", "locations").put("secret", current.secret)
+                .put("source", "gps")
                 .put("teamPolicy", true).put("uploadOnly", true).put("teamId", current.teamId).put("grantToken", current.grantToken)
-                .put("fix", new JSONObject().put("lng", fix.getLongitude()).put("lat", fix.getLatitude()).put("time", time))
+                .put("fix", new JSONObject().put("lng", fix.getLongitude()).put("lat", fix.getLatitude())
+                    .put("time", time).put("accuracy", fix.getAccuracy()))
                 .toString().getBytes(StandardCharsets.UTF_8);
             connection = (HttpsURLConnection) current.endpoint.toURL().openConnection();
             activeConnection = connection;
@@ -276,30 +357,38 @@ public final class SocialLocationService extends Service implements LocationList
             try (OutputStream output = connection.getOutputStream()) { output.write(body); }
             int status = connection.getResponseCode();
             try (InputStream input = status >= 400 ? connection.getErrorStream() : connection.getInputStream()) {
-                if (input == null) return false;
+                if (input == null) return retry(current, "HTTP_RESPONSE");
                 ByteArrayOutputStream json = new ByteArrayOutputStream();
                 byte[] chunk = new byte[1024];
                 for (int count; (count = input.read(chunk)) != -1;) {
-                    if (json.size() + count > 65_536) return false;
+                    if (json.size() + count > 65_536) return retry(current, "HTTP_RESPONSE");
                     json.write(chunk, 0, count);
                 }
                 JSONObject response = new JSONObject(new String(json.toByteArray(), StandardCharsets.UTF_8));
                 if (!response.optBoolean("ok")) {
                     if ("LOCATION_GRANT_INACTIVE".equals(response.optString("code"))) {
-                        handler.post(() -> stopGrant(current));
+                        handler.post(() -> stopGrant(current, "LOCATION_GRANT_INACTIVE"));
+                        return false;
                     }
-                    return false;
+                    return retry(current, "UPLOAD_REJECTED");
                 }
-                if (status != 200) return false;
+                if (status != 200) return retry(current, "HTTP_RESPONSE");
                 JSONObject data = response.optJSONObject("data");
-                if (data == null) return false;
+                if (data == null) return retry(current, "HTTP_RESPONSE");
                 long renewed = data.optLong("expiresAt");
                 if (!data.optBoolean("enabled") || !current.teamId.equals(data.optString("teamId")) || renewed <= System.currentTimeMillis()) {
-                    handler.post(() -> stopGrant(current));
+                    handler.post(() -> stopGrant(current, "LOCATION_GRANT_INACTIVE"));
                     return false;
                 }
+                long acceptedFixAt = data.optLong("myFixTime");
+                if (!acceptedUpload(time, acceptedFixAt, System.currentTimeMillis())) return retry(current, "FIX_NOT_ACCEPTED");
                 handler.post(() -> {
-                    if (current != grant || current != running || renewed - current.expiresAt < 60_000) return;
+                    if (current != grant || current != running) return;
+                    current.lastAcceptedFixAt = acceptedFixAt;
+                    current.lastAcceptedAt = System.currentTimeMillis();
+                    current.state = "accepted";
+                    current.code = "";
+                    if (renewed - current.expiresAt < 60_000) return;
                     long remaining = Math.min(MAX_GRANT_MS, renewed - System.currentTimeMillis());
                     if (remaining <= 0) return;
                     current.expiresAt = System.currentTimeMillis() + remaining;
@@ -309,11 +398,24 @@ public final class SocialLocationService extends Service implements LocationList
                 return true;
             }
         } catch (Exception ignored) {
-            return false;
+            return retry(current, "NETWORK_ERROR");
         } finally {
             activeConnection = null;
             if (connection != null) connection.disconnect();
         }
+    }
+
+    static boolean acceptedUpload(long submittedAt, long acceptedAt, long now) {
+        return submittedAt > 0 && acceptedAt >= submittedAt && acceptedAt <= now + 10_000L;
+    }
+
+    private boolean retry(Grant current, String code) {
+        handler.post(() -> {
+            if (current != grant || current != running || "GPS_DISABLED".equals(current.code)) return;
+            current.state = "retry";
+            current.code = code;
+        });
+        return false;
     }
 
     @Override public void onDestroy() {

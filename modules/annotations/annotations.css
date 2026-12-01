@@ -260,8 +260,9 @@
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  pointer-events: none;
+  pointer-events: auto;
 }
+.annotation-marker[data-annotation-id='social-self-position'] { pointer-events: none; }
 .annotation-marker.is-teammate .annotation-marker-visual {
   padding-bottom: 10px;
   transform: none;

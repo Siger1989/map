@@ -1,0 +1,19 @@
+{
+  "bsonType": "object",
+  "description": "山兔队伍聊天消息，按入队后序号授权读取",
+  "required": ["teamId", "from", "fromName", "text", "time", "sequence", "order"],
+  "permission": { "read": false, "create": false, "update": false, "delete": false },
+  "properties": {
+    "_id": { "bsonType": "string" },
+    "teamId": { "bsonType": "string" },
+    "from": { "bsonType": "string" },
+    "fromName": { "bsonType": "string" },
+    "text": { "bsonType": "string" },
+    "time": { "bsonType": "number" },
+    "sequence": { "bsonType": "number" },
+    "order": { "bsonType": "string" },
+    "kind": { "bsonType": "string", "enum": ["route"] },
+    "marker": { "bsonType": "object" },
+    "route": { "bsonType": "object" }
+  }
+}

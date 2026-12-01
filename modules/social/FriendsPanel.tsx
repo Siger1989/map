@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { callSocial, newMessageNonce } from './client';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { callSocial, createSocialProfile, newMessageNonce, readSocialProfile, watchSocialIdentity } from './client';
+import { conversationKey, reportConversationActivity, type ChatScope, type ConversationRead, type ConversationSummary } from './conversation';
+import { RecoveryOptions } from './recovery';
 import { ArrowLeft, ChevronDown, ChevronUp, X } from 'lucide-react';
 import { routeEditKeyboardOcclusion } from '../tracks/useRouteEditKeyboardFocus';
 import { AvatarControl, AvatarImage, type SocialPerson } from './avatar';
@@ -7,14 +9,14 @@ import { prepareRoute, type SavedRoute, type SharedRoute } from './routeAttachme
 import './friends.css';
 
 type Person = SocialPerson;
+type Conversation = Person & { scope: ChatScope; teamId?: string };
 type Directory = { friends: Person[]; incoming: Person[]; outgoing: Person[] };
 type Coordinates = { lng: number; lat: number };
 type Point = Coordinates & { name: string };
 type Attachment = { marker?: Point; route?: SharedRoute };
 type PickMapPoint = (accept: (point: Coordinates) => void) => void;
-type ConversationRead = (peer: string, id: string, time: number) => void;
 type Marker = Point & { id: string };
-type Message = Attachment & { id: string; from: string; text: string; time: number; kind?: 'route' };
+type Message = Attachment & { id: string; from: string; text: string; time: number; fromName?: string; kind?: 'route' };
 type MessagePage = { messages: Message[]; more: boolean };
 type Pending = Attachment & { text: string; nonce: string; sending: boolean };
 const isFriendCode = (code: string) => /^[a-f0-9]{12}$/i.test(code);
@@ -42,7 +44,7 @@ const messageTime = new Intl.DateTimeFormat('zh-CN', {
 
 function Chat({ self, peer, compact, markers, routes, pending, onSend, onViewPoint, onViewRoute, onPickMapPoint, onConversationRead }: {
   self: string;
-  peer: Person;
+  peer: Conversation;
   pending?: Pending;
   compact: boolean;
   markers: Marker[];
@@ -53,6 +55,11 @@ function Chat({ self, peer, compact, markers, routes, pending, onSend, onViewPoi
   onPickMapPoint?: PickMapPoint;
   onConversationRead?: ConversationRead;
 }) {
+  const scope = peer.scope;
+  const action = scope === 'team' ? 'teamMessages' : 'messages';
+  const request = useCallback((before?: string) => callSocial<MessagePage>(action, {
+    ...(scope === 'team' ? { teamId: peer.id } : { peer: peer.id }), before,
+  }), [action, scope, peer.id]);
   const [text, setText] = useState('');
   const [picker, setPicker] = useState<'marker' | 'route'>();
   const [pickedPoint, setPickedPoint] = useState<Coordinates>();
@@ -84,12 +91,12 @@ function Chat({ self, peer, compact, markers, routes, pending, onSend, onViewPoi
       if (!active || running || document.hidden || (disabled && !manual)) return;
       running = true;
       try {
-        const data = await callSocial<MessagePage>('messages', { peer: peer.id });
+        const data = await request();
         const recent = [...data.messages];
         let page = data;
         // A conversation may have accumulated more than one page while offline.
         while (active && cursor && page.more && page.messages.length && !recent.some(message => message.id === cursor)) {
-          page = await callSocial<MessagePage>('messages', { peer: peer.id, before: page.messages[0].id });
+          page = await request(page.messages[0].id);
           recent.unshift(...page.messages);
         }
         if (!active) return;
@@ -113,7 +120,7 @@ function Chat({ self, peer, compact, markers, routes, pending, onSend, onViewPoi
     };
     refresh.current = load;
     return () => { active = false; };
-  }, [peer.id]);
+  }, [request]);
 
   useEffect(() => {
     const load = () => void refresh.current();
@@ -154,10 +161,10 @@ function Chat({ self, peer, compact, markers, routes, pending, onSend, onViewPoi
       const row = panels[index].getBoundingClientRect();
       if (row.bottom <= history.top || row.top >= history.bottom) continue;
       lastRead.current = message;
-      onConversationRead(peer.id, message.id, message.time);
+      onConversationRead(peer.id, message.id, message.time, scope);
       break;
     }
-  }, [compact, messages, self, peer.id, onConversationRead]);
+  }, [compact, messages, self, peer.id, scope, onConversationRead]);
 
   useEffect(() => {
     acknowledge();
@@ -169,7 +176,7 @@ function Chat({ self, peer, compact, markers, routes, pending, onSend, onViewPoi
     if (!messages.length || loadingOlder) return;
     setLoadingOlder(true);
     try {
-      const data = await callSocial<MessagePage>('messages', { peer: peer.id, before: messages[0].id });
+      const data = await request(messages[0].id);
       const scroller = list.current;
       if (scroller) restoreScroll.current = { height: scroller.scrollHeight, top: scroller.scrollTop };
       setMessages(current => mergeMessages(data.messages, current));
@@ -239,10 +246,15 @@ function Chat({ self, peer, compact, markers, routes, pending, onSend, onViewPoi
     </button> : <span>标记 · {point.name}</span>;
   }
 
+  const author = (message: Message) => message.from === self ? '我' : message.fromName || peer.name;
+
   if (compact) return (
     <div className="friends-compact-lines" aria-label="最近消息">
       {messages.slice(-3).map(message => <p key={message.id}>
-        <strong>{message.from === self ? '我' : peer.name}</strong> {message.route ? `· 路线 ${message.route.name}` : message.marker ? `· 标记 ${message.marker.name}` : `· ${message.text}`}
+        <strong>{author(message)}</strong>{' · '}
+        {message.marker && onViewPoint ? <button type="button" aria-label={`查看标记 ${message.marker.name}`} onClick={() => onViewPoint(message.marker!)}>标记 {message.marker.name}</button>
+          : message.route && onViewRoute ? <button type="button" aria-label={`查看路线 ${message.route.name}`} onClick={() => onViewRoute(message.route!)}>路线 {message.route.name}</button>
+          : message.route ? `路线 ${message.route.name}` : message.marker ? `标记 ${message.marker.name}` : message.text}
       </p>)}
     </div>
   );
@@ -261,7 +273,7 @@ function Chat({ self, peer, compact, markers, routes, pending, onSend, onViewPoi
         <div className="friends-message-log" role="log" aria-label="消息列表">
           {messages.map(message => (
             <div className="friends-message" data-own={message.from === self} data-message-id={message.id} key={message.id}>
-              <span className="friends-message-meta">{message.from === self ? '我' : peer.name} · {messageTime.format(message.time)}</span>
+              <span className="friends-message-meta">{author(message)} · {messageTime.format(message.time)}</span>
               {message.text && <p>{message.text}</p>}
               {message.marker && pointButton(message.marker)}
               {message.route && (onViewRoute ? <button type="button" className="friends-point" onClick={() => onViewRoute(message.route!)}>
@@ -307,7 +319,7 @@ function Chat({ self, peer, compact, markers, routes, pending, onSend, onViewPoi
 }
 
 export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], routes = [], onViewPoint, onViewRoute,
-  onPickMapPoint, requestedChat, onConversationRead, locationControl, teamPanel }: {
+  onPickMapPoint, requestedChat, requestedView, activeTeam, recents = [], onConversationRead, locationControl, teamPanel }: {
   onClose: () => void;
   onReady?: (profile: Person) => void;
   onCompactChange?: (compact: boolean) => void;
@@ -316,7 +328,10 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
   onViewPoint?: (point: Point) => void;
   onViewRoute?: (route: SharedRoute) => void;
   onPickMapPoint?: PickMapPoint;
-  requestedChat?: { peer: string; name: string; nonce: number };
+  requestedChat?: { peer: string; name: string; nonce: number; scope?: ChatScope; teamId?: string };
+  requestedView?: { view: 'friends' | 'team'; nonce: number };
+  activeTeam?: {teamId: string; name?: string; members?: readonly {id: string}[]} | null;
+  recents?: readonly ConversationSummary[];
   onConversationRead?: ConversationRead;
   locationControl?: (friend: Person) => ReactNode;
   teamPanel?: (friends: Person[]) => ReactNode;
@@ -325,11 +340,22 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
   const [view, setView] = useState<'friends' | 'team'>('friends');
   const panelRef = useRef<HTMLElement>(null);
   const [profile, setProfile] = useState<Person>();
+  const [identityChecked, setIdentityChecked] = useState(false);
   const [directory, setDirectory] = useState<Directory>();
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
-  const [selectedPeer, setPeer] = useState<Person>();
-  const peer = selectedPeer && (directory?.friends.find(friend => friend.id === selectedPeer.id) ?? selectedPeer);
+  const [selectedPeer, setPeer] = useState<Conversation>();
+  const teamId = activeTeam?.teamId;
+  const friend = selectedPeer?.scope === 'private' ? directory?.friends.find(person => person.id === selectedPeer.id) : undefined;
+  const validPrivate = !selectedPeer?.teamId || !!friend || (selectedPeer.teamId === teamId &&
+    (!activeTeam?.members || activeTeam.members.some(member => member.id === selectedPeer.id)));
+  const peer = useMemo(() => selectedPeer && (selectedPeer.scope === 'team'
+    ? selectedPeer.id === teamId ? selectedPeer : undefined
+    : validPrivate ? friend ? { ...selectedPeer, ...friend } : selectedPeer : undefined),
+  [selectedPeer, friend, teamId, validPrivate]);
+  const lastPrivate = useRef<Conversation | undefined>(undefined);
+  const peerKey = peer ? conversationKey(peer.id, peer.scope) : '';
+  const handledView = useRef<number | undefined>(undefined);
   const handledChat = useRef<number | undefined>(undefined);
   const [initialError, setInitialError] = useState('');
   const [actionError, setActionError] = useState('');
@@ -344,6 +370,7 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
   const directoryUnavailable = useRef(false);
   const readyId = useRef<string | undefined>(undefined);
   const operation = useRef(false);
+  const identityRevision = useRef(0);
   const pendingByPeer = useRef<Record<string, Pending>>({});
 
   const loadDirectory = useCallback(async () => {
@@ -370,21 +397,42 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
     const request = ++profileRequest.current;
     setInitialError('');
     try {
-      const result = await callSocial<Person>('profile');
+      const result = await readSocialProfile();
       if (!live.current || profileRequest.current !== request) return;
-      setProfile(result);
-      setName(result.name);
+      setProfile(result ?? undefined);
+      setName(result?.name ?? '');
     } catch (error) {
       if (live.current && profileRequest.current === request) {
         setInitialError(errorText(error, '好友服务连接失败，请重试。'));
       }
-    }
+    } finally { if (live.current && profileRequest.current === request) setIdentityChecked(true); }
   }, []);
 
   useEffect(() => {
     live.current = true;
     void loadProfile();
+    const unwatch = watchSocialIdentity(source => {
+      if (source === 'local' && operation.current) return;
+      ++identityRevision.current;
+      ++directoryRequest.current;
+      directoryLoading.current = false;
+      setProfile(undefined);
+      setName('');
+      setCode('');
+      setStatus('');
+      setActionError('');
+      setDirectory(undefined);
+      setPeer(undefined);
+      lastPrivate.current = undefined;
+      readyId.current = undefined;
+      pendingByPeer.current = {};
+      setPending({});
+      setSendErrors({});
+      setIdentityChecked(false);
+      void loadProfile();
+    });
     return () => {
+      unwatch();
       live.current = false;
       ++profileRequest.current;
       ++directoryRequest.current;
@@ -435,16 +483,45 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
   }, [profile, onReady]);
 
   useEffect(() => {
-    if (!profileId || !requestedChat || requestedChat.nonce === handledChat.current) return;
+    if (!requestedView || requestedView.nonce === handledView.current) return;
+    handledView.current = requestedView.nonce;
+    setPeer(undefined);
+    setView(requestedView.view);
+    if (compact) {
+      setCompact(false);
+      onCompactChange?.(false);
+    }
+  }, [requestedView, compact, onCompactChange]);
+
+  useEffect(() => {
+    if (!selectedPeer || peer) return;
+    const invalid = conversationKey(selectedPeer.id, selectedPeer.scope);
+    delete pendingByPeer.current[invalid];
+    setPending(current => { const next = { ...current }; delete next[invalid]; return next; });
+    setPeer(undefined);
+    if (lastPrivate.current?.id === selectedPeer.id) lastPrivate.current = undefined;
+    setView(selectedPeer.scope === 'team' ? 'team' : 'friends');
+    if (compact) {
+      setCompact(false);
+      onCompactChange?.(false);
+    }
+  }, [peer, selectedPeer, compact, onCompactChange]);
+
+  useEffect(() => {
+    if (!profileId || !requestedChat || requestedChat.nonce === handledChat.current ||
+        (requestedChat.scope === 'team' && requestedChat.peer !== teamId)) return;
     handledChat.current = requestedChat.nonce;
-    setView('friends');
-    setPeer({ id: requestedChat.peer, name: requestedChat.name });
+    const scope = requestedChat.scope ?? 'private';
+    const next = { id: requestedChat.peer, name: scope === 'team' ? activeTeam?.name || '队伍聊天' : requestedChat.name, scope, teamId: requestedChat.teamId };
+    setView(scope === 'team' ? 'team' : 'friends');
+    setPeer(next);
+    if (scope === 'private') lastPrivate.current = next;
     if (compact) {
       setCompact(false);
       onCompactChange?.(false);
     }
     if (!directory) void loadDirectory();
-  }, [profileId, requestedChat, compact, onCompactChange, directory, loadDirectory]);
+  }, [profileId, requestedChat, compact, onCompactChange, directory, loadDirectory, teamId, activeTeam?.name]);
 
   useEffect(() => {
     if (!profileId || peer) return;
@@ -469,25 +546,28 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
       return false;
     }
     operation.current = true;
+    const revision = identityRevision.current;
     setBusy(true);
     setStatus('');
     setActionError('');
     try {
       if (action === 'profile' || action === 'avatar') {
         const result = await callSocial<Person>('profile', action === 'avatar' ? { avatar: value } : { name: value });
+        if (!live.current || revision !== identityRevision.current) return false;
         setProfile(result);
         onReady?.(result);
         if (action === 'profile') setName(result.name);
         setStatus(action === 'avatar' ? '头像已保存' : '昵称已保存');
       } else {
         await callSocial(action, { peer: value });
+        if (!live.current || revision !== identityRevision.current) return false;
         if (action === 'request') setCode('');
         setStatus({ request: '请求已提交', accept: '已接受好友请求', decline: '已拒绝好友请求' }[action]);
         await loadDirectory();
       }
       return true;
     } catch (error) {
-      setActionError(errorText(error, '操作失败，请重试。'));
+      if (live.current && revision === identityRevision.current) setActionError(errorText(error, '操作失败，请重试。'));
       return false;
     } finally {
       operation.current = false;
@@ -495,27 +575,79 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
     }
   }
 
-  async function send(peerId: string, text: string, attachment?: Attachment) {
-    const syncing = pendingByPeer.current[peerId];
+  async function setIdentity(authenticate: () => Promise<Person>, restored: boolean) {
+    if (operation.current) return false;
+    operation.current = true;
+    setBusy(true);
+    setActionError('');
+    setInitialError('');
+    try {
+      const result = await authenticate();
+      if (!live.current) return true;
+      ++profileRequest.current;
+      ++directoryRequest.current;
+      directoryLoading.current = false;
+      directoryUnavailable.current = false;
+      pendingByPeer.current = {};
+      lastPrivate.current = undefined;
+      setPending({});
+      setSendErrors({});
+      setDirectory(undefined);
+      setPeer(undefined);
+      setView('friends');
+      setProfile(result);
+      setName(result.name);
+      setStatus(restored ? '旧账号已恢复' : '好友身份已创建');
+      readyId.current = result.id;
+      onReady?.(result);
+      void loadDirectory();
+      return true;
+    } catch (failure) {
+      setActionError(errorText(failure, restored ? '恢复失败，现有账号未替换。' : '创建好友身份失败，请重试。'));
+      return false;
+    } finally {
+      operation.current = false;
+      if (live.current) { setBusy(false); setIdentityChecked(true); }
+    }
+  }
+
+  function openChat(person: Person, scope: ChatScope = 'private', privateTeamId?: string) {
+    const next = { ...person, scope, teamId: privateTeamId };
+    if (scope === 'private') lastPrivate.current = next;
+    setPeer(next);
+  }
+
+  function openTeamChat() {
+    if (teamId) openChat({ id: teamId, name: activeTeam?.name || '队伍聊天' }, 'team');
+  }
+
+  async function send(conversation: Conversation, text: string, attachment?: Attachment) {
+    const key = conversationKey(conversation.id, conversation.scope);
+    const syncing = pendingByPeer.current[key];
     if (syncing?.sending) return;
     const outgoing = { ...attachment, text, nonce: syncing?.nonce ?? newMessageNonce(), sending: true };
-    pendingByPeer.current[peerId] = outgoing;
-    setPending(current => ({ ...current, [peerId]: outgoing }));
-    setSendErrors(current => ({ ...current, [peerId]: '' }));
+    pendingByPeer.current[key] = outgoing;
+    setPending(current => ({ ...current, [key]: outgoing }));
+    setSendErrors(current => ({ ...current, [key]: '' }));
     try {
-      const message = await callSocial<Message>('send', { peer: peerId, text, nonce: outgoing.nonce, ...(outgoing.route ? { kind: 'route', route: outgoing.route } : { marker: outgoing.marker }) });
-      delete pendingByPeer.current[peerId];
-      setPending(current => {
-        const next = { ...current };
-        delete next[peerId];
-        return next;
+      const team = conversation.scope === 'team';
+      const message = await callSocial<Message>(team ? 'teamSend' : 'send', {
+        ...(team ? { teamId: conversation.id } : { peer: conversation.id }), text, nonce: outgoing.nonce,
+        ...(outgoing.route ? { kind: 'route', route: outgoing.route } : { marker: outgoing.marker }),
       });
+      if (pendingByPeer.current[key] !== outgoing) return;
+      delete pendingByPeer.current[key];
+      setPending(current => { const next = { ...current }; delete next[key]; return next; });
+      reportConversationActivity({ peer: conversation.id, scope: conversation.scope, name: conversation.name,
+        avatar: conversation.avatar, id: message.id, time: message.time,
+        ...(conversation.scope === 'private' && !directory?.friends.some(friend => friend.id === conversation.id) && teamId ? { teamId: conversation.teamId ?? teamId } : {}) });
       return message;
     } catch (error) {
+      if (pendingByPeer.current[key] !== outgoing) return;
       const retry = { ...outgoing, sending: false };
-      pendingByPeer.current[peerId] = retry;
-      setPending(current => ({ ...current, [peerId]: retry }));
-      setSendErrors(current => ({ ...current, [peerId]: errorText(error, '消息发送失败，请重试。') }));
+      pendingByPeer.current[key] = retry;
+      setPending(current => ({ ...current, [key]: retry }));
+      setSendErrors(current => ({ ...current, [key]: errorText(error, '消息发送失败，请重试。') }));
     }
   }
 
@@ -532,7 +664,7 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
 
   return (
     <section className="friends-panel" ref={panelRef} tabIndex={-1} data-app-back={compact ? 5 : 42}
-      aria-label={peer ? '私聊' : view === 'team' ? '队伍' : '好友'} data-view={peer ? (compact ? 'compact' : 'chat') : 'list'} onKeyDown={event => {
+      aria-label={peer?.scope === 'team' ? '队伍聊天' : peer ? '私聊' : view === 'team' ? '队伍' : '好友'} data-view={peer ? (compact ? 'compact' : 'chat') : 'list'} onKeyDown={event => {
         if (event.key !== 'Escape') return;
         event.preventDefault();
         event.stopPropagation();
@@ -540,8 +672,8 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
         else close();
       }}>
       <header className="friends-header">
-        {peer && !compact && <button type="button" onClick={() => setPeer(undefined)} aria-label="返回好友列表"><ArrowLeft size={17} /></button>}
-        {!compact && peer && <AvatarImage person={peer} />}
+        {peer && !compact && <button type="button" onClick={() => setPeer(undefined)} aria-label={view === 'team' ? '返回队伍' : '返回好友列表'}><ArrowLeft size={17} /></button>}
+        {!compact && peer?.scope === 'private' && <AvatarImage person={peer} />}
         {!compact && <h2>{peer?.name || (view === 'team' ? '队伍' : '好友')}</h2>}
         {peer && <button type="button" onClick={() => changeCompact(!compact)} aria-label={compact ? '展开聊天' : '收起聊天'} aria-expanded={!compact}>
           {compact ? <><ChevronUp size={15} /> 聊天</> : <ChevronDown size={17} />}
@@ -549,10 +681,16 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
         {!compact && <button type="button" onClick={close} aria-label="关闭好友" className="friends-close"><X size={17} /></button>}
       </header>
       {peer && profile ? <>
-        {!compact && locationControl?.(peer)}
-        {!compact && sendErrors[peer.id] && <p className="friends-chat-error" role="alert">{sendErrors[peer.id]}</p>}
-        <Chat key={peer.id} self={profile.id} peer={peer} compact={compact} markers={markers} routes={routes} pending={pending[peer.id]}
-          onSend={(text, attachment) => send(peer.id, text, attachment)} onViewPoint={onViewPoint} onViewRoute={onViewRoute}
+        {!compact && teamId && <nav className="friends-chat-scopes friends-row" aria-label="聊天范围">
+          <button type="button" aria-pressed={peer.scope === 'team'} onClick={openTeamChat}>队伍聊天</button>
+          <button type="button" aria-pressed={peer.scope === 'private'} onClick={() => {
+            if (peer.scope === 'team') { setView('friends'); setPeer(lastPrivate.current); }
+          }}>私聊</button>
+        </nav>}
+        {!compact && peer.scope === 'private' && locationControl?.(peer)}
+        {!compact && sendErrors[peerKey] && <p className="friends-chat-error" role="alert">{sendErrors[peerKey]}</p>}
+        <Chat key={peerKey} self={profile.id} peer={peer} compact={compact} markers={markers} routes={routes} pending={pending[peerKey]}
+          onSend={(text, attachment) => send(peer, text, attachment)} onViewPoint={onViewPoint} onViewRoute={onViewRoute}
           onPickMapPoint={onPickMapPoint} onConversationRead={onConversationRead} />
       </> : <>
         {profile && teamPanel && <nav className="friends-tabs" aria-label="好友与队伍">
@@ -560,11 +698,34 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
           <button type="button" aria-pressed={view === 'team'} onClick={() => setView('team')}>队伍</button>
         </nav>}
         <div className="friends-content" data-native-map-ui>
+        {profile && (teamId || recents.length > 0) && <>
+          <h3>最近会话</h3>
+          <div className="friends-recent-list" data-native-map-ui>
+            {teamId && !recents.some(item => item.scope === 'team' && item.peer === teamId) &&
+              <button className="friends-contact" type="button" onClick={openTeamChat}>队伍聊天 <span aria-hidden="true">›</span></button>}
+            {recents.filter(item => item.scope === 'team' ? item.peer === teamId : !item.teamId || (item.teamId === teamId &&
+              (!activeTeam?.members || activeTeam.members.some(member => member.id === item.peer)))).map(item => {
+              const person = directory?.friends.find(friend => friend.id === item.peer) ?? { id: item.peer, name: item.name, avatar: item.avatar };
+              return <button key={conversationKey(item.peer, item.scope)} className="friends-contact" type="button"
+                onClick={() => item.scope === 'team' ? openTeamChat() : openChat(person, 'private', item.teamId)}>
+                {item.scope !== 'team' && <AvatarImage person={person} />}
+                <span className="friends-person">{item.scope === 'team' ? '队伍聊天' : person.name}</span>
+                {item.unread ? <small className="friends-unread">未读</small> : <span aria-hidden="true">›</span>}
+              </button>;
+            })}
+          </div>
+        </>}
         {view === 'team' && teamPanel ? teamPanel(directory?.friends ?? []) : <>
         {initialError && <div className="friends-row"><p role="alert">{initialError}</p><button type="button" onClick={() => void (profile ? loadDirectory() : loadProfile())}>重试</button></div>}
-        {!profile && !initialError && <p className="friends-muted" role="status">正在连接好友服务…</p>}
+        {!profile && !identityChecked && !initialError && <p className="friends-muted" role="status">正在查找本机好友身份…</p>}
+        {!profile && identityChecked && <>
+          <button type="button" className="friends-primary" data-ui-action="primary" disabled={busy} onClick={() => void setIdentity(createSocialProfile, false)}>创建好友身份</button>
+          {actionError && <p role="alert">{actionError}</p>}
+          <RecoveryOptions disabled={busy} onImport={verify => setIdentity(verify, true)} />
+        </>}
         {profile && <>
           <AvatarControl profile={profile} disabled={busy} onSave={avatar => run('avatar', avatar)} />
+          <RecoveryOptions profile={profile} disabled={busy} onImport={verify => setIdentity(verify, true)} />
           <div className="friends-row friends-code"><span>我的好友码 <code>{profile.id}</code></span><button type="button" onClick={() => void copyCode(profile.id)}>复制</button></div>
           <form className="friends-row" onSubmit={event => { event.preventDefault(); void run('profile', name.trim()); }}>
             <input aria-label="昵称" placeholder="昵称" autoComplete="nickname" value={name} onChange={event => setName(limitText(event.target.value, 24))} />
@@ -590,7 +751,7 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
             {directory.outgoing.map(person => <p key={person.id} className="friends-person">{person.name}<small>{person.id}</small></p>)}
           </>}
           <h3>我的好友</h3>
-          {directory?.friends.map(person => <button className="friends-contact" key={person.id} type="button" onClick={() => setPeer(person)}>
+          {directory?.friends.map(person => <button className="friends-contact" key={person.id} type="button" onClick={() => openChat(person)}>
             <AvatarImage person={person} /><span className="friends-person">{person.name}<small>{person.id}</small></span><span aria-hidden="true">›</span>
           </button>)}
           {directory && !directory.friends.length && <p className="friends-muted">还没有好友</p>}

@@ -3,7 +3,7 @@
 const { createHash, randomBytes, timingSafeEqual } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const { createStore } = require('./store');
-const { activeTeam, memberToken, handleTeam } = require('./team');
+const { activeTeam, activeMembership, activeInvites, memberToken, verifiedChatMembership, handleTeam } = require('./team');
 const { validAvatar, publicProfile } = require('./avatar');
 
 const BODY_LIMIT = 8192;
@@ -13,9 +13,8 @@ const ROUTE_POINT_LIMIT = 512;
 const MESSAGE_PAGE_SIZE = 30;
 const REQUEST_COOLDOWN = 24 * 60 * 60 * 1000;
 const LOCATION_SESSION = 4 * 60 * 60 * 1000;
-const MAX_SHARE_RECIPIENTS = 32;
 const TEAM_ACTIONS = new Set(['team', 'teamInvite', 'teamJoin', 'teamDecline', 'teamLeave']);
-const ACTIONS = new Set(['profile', 'friends', 'inbox', 'notificationInbox', 'request', 'accept', 'decline', 'messages', 'send', 'locations', ...TEAM_ACTIONS]);
+const ACTIONS = new Set(['profile', 'friends', 'inbox', 'notificationInbox', 'request', 'accept', 'decline', 'messages', 'send', 'teamMessages', 'teamSend', 'locations', ...TEAM_ACTIONS]);
 
 class RequestError extends Error {
   constructor(message, status = 200, code) {
@@ -57,10 +56,11 @@ function cleanedText(value, length, error) {
   return text;
 }
 
-function publicMessage({ id, from, text, time, marker, kind, route }) {
+function publicMessage({ id, from, text, time, marker, kind, route, fromName }) {
   const message = { id, from, text, time };
   if (marker) message.marker = marker;
   if (kind === 'route') Object.assign(message, { kind, route });
+  if (fromName !== undefined) message.fromName = fromName;
   return message;
 }
 
@@ -83,7 +83,7 @@ function readBody(event) {
     throw new RequestError('未知操作', 400);
   }
   const limit = payload.action === 'profile' ? PROFILE_BODY_LIMIT :
-    payload.action === 'send' && payload.kind === 'route' ? ROUTE_BODY_LIMIT : BODY_LIMIT;
+    (payload.action === 'send' || payload.action === 'teamSend') && payload.kind === 'route' ? ROUTE_BODY_LIMIT : BODY_LIMIT;
   if (decoded.length > limit) {
     throw new RequestError('请求内容过长', 413);
   }
@@ -102,6 +102,7 @@ function response(statusCode, payload) {
       'Access-Control-Max-Age': '600',
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
+      'X-Shantu-Social-Revision': '2026-12-01-team-chat',
     },
     body: payload ? JSON.stringify(payload) : '',
   };
@@ -150,23 +151,16 @@ function parseRoute(value) {
   return route;
 }
 
-function parseFix(value, now) {
+function parseFix(value, now, source) {
   const point = coordinates(value, '共享定位坐标无效');
+  if (source !== undefined && source !== 'gps') throw new RequestError('只能提交设备 GPS 定位');
+  if (value.accuracy !== undefined && (!Number.isFinite(value.accuracy) || value.accuracy < 0 || value.accuracy > 5000)) {
+    throw new RequestError('GPS 定位精度无效');
+  }
   if (!Number.isSafeInteger(value.time) || value.time < now - LOCATION_SESSION || value.time > now + 10000) {
     throw new RequestError('共享定位时间无效');
   }
   return { ...point, time: value.time };
-}
-
-function shareRecipients(team, id, value) {
-  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_SHARE_RECIPIENTS) {
-    throw new RequestError('请选择 1 到 32 位队友');
-  }
-  const recipients = [...new Set(value.map(parsePeer))];
-  if (recipients.includes(id) || recipients.some(peer => !memberToken(team, peer))) {
-    throw new RequestError('只能向同队队友共享位置');
-  }
-  return recipients;
 }
 
 function locationInactive() {
@@ -174,28 +168,22 @@ function locationInactive() {
 }
 
 function locationBinding(row, team, id) {
-  return !!(row && team && row.teamId === team.id && row.sharerToken &&
-    row.sharerToken === memberToken(team, id));
+  return !!(row?.enabled && row.consentVersion === 1 && row.grantToken && team &&
+    row.teamId === team.id && row.sharerToken && row.sharerToken === memberToken(team, id));
 }
 
-function validRecipients(row, team, now) {
-  if (!row || !locationBinding(row, team, row.id) || !(Number(row.expiresAt) > now)) return [];
-  if (typeof row.enabled === 'boolean') {
-    return row.enabled && row.grantToken ? team.members.filter(member => member.id !== row.id).map(member => member.id) : [];
-  }
-  if (!Array.isArray(row.recipients)) return [];
-  return row.recipients.filter(id => {
-    const token = memberToken(team, id);
-    return token && token === row.recipientTokens?.[id];
-  });
+function sharingConsentNonce(row, team, id) {
+  const seat = memberToken(team, id);
+  return seat ? digest('shantu-social/location-consent/v1', `${team.id}:${seat}:${row?.closedEpoch ?? ''}`) : null;
 }
 
-function modernLocation(id, team, enabled, now) {
+function modernLocation(id, team, enabled, now, closedEpoch) {
   return {
-    id, enabled, recipients: [], recipientTokens: {}, fix: null,
+    id, enabled, consentVersion: 1, recipients: [], recipientTokens: {}, fix: null,
     expiresAt: now, stoppedAt: enabled ? 0 : now,
     teamId: team?.id ?? '', sharerToken: memberToken(team, id) ?? '',
     grantToken: enabled && team ? randomBytes(16).toString('hex') : '',
+    closedEpoch: enabled ? closedEpoch ?? '' : randomBytes(16).toString('hex'),
   };
 }
 
@@ -204,108 +192,62 @@ function updateModernLocation(store, id, payload, now) {
     const team = await activeTeam(tx.getMember, tx.getTeam, id);
     const bound = locationBinding(row, team, id);
     if (payload.fix !== undefined) {
-      if (!bound || !row.enabled || !row.grantToken || team.id !== payload.teamId ||
+      if (!bound || team.id !== payload.teamId ||
         row.grantToken !== payload.grantToken) throw locationInactive();
-      const fix = parseFix(payload.fix, now);
+      const fix = parseFix(payload.fix, now, payload.source);
       if (row.fix && fix.time <= row.fix.time) return row;
       return { ...row, fix, expiresAt: fix.time + LOCATION_SESSION };
     }
     if (payload.enabled === false) return modernLocation(id, null, false, now);
-    if (payload.enabled === true && (team?.id ?? null) !== payload.teamId) {
+    if (payload.consentVersion !== 1) throw new RequestError('请先单独确认共享位置');
+    if (!team || team.id !== payload.teamId) {
       throw new RequestError('当前队伍已变更，请刷新后重试');
     }
-    if (payload.enabled === undefined && row?.enabled === false) return row;
-    if (row?.enabled === true && ((bound && row.grantToken) || (!team && !row.teamId))) return row;
-    return modernLocation(id, team, true, now);
+    if (payload.consentNonce !== sharingConsentNonce(row, team, id)) {
+      throw new RequestError('共享状态已变更，请刷新后重新确认');
+    }
+    if (bound) return row;
+    return modernLocation(id, team, true, now, row?.closedEpoch);
   });
 }
 
 function modernStatus(row, team, id, now) {
-  const enabled = row?.enabled !== false;
-  const grantToken = enabled && row?.grantToken && locationBinding(row, team, id) ? row.grantToken : null;
-  return { enabled, grantToken, teamId: team?.id ?? null, expiresAt: grantToken ? now + LOCATION_SESSION : 0 };
+  const enabled = locationBinding(row, team, id);
+  return {
+    enabled,
+    grantToken: enabled ? row.grantToken : null,
+    teamId: team?.id ?? null,
+    expiresAt: enabled ? now + LOCATION_SESSION : 0,
+    myFixTime: enabled ? row.fix?.time ?? null : null,
+    consentNonce: sharingConsentNonce(row, team, id),
+  };
 }
 
 async function handleLocations(store, id, payload) {
   const now = Date.now();
-  let committedOwn;
   const modern = payload.teamPolicy === true;
-  if (modern) {
-    if (payload.shareWith !== undefined || payload.stop !== undefined ||
-      (payload.enabled !== undefined && typeof payload.enabled !== 'boolean') ||
-      (payload.fix !== undefined && payload.enabled !== undefined) ||
-      (payload.uploadOnly !== undefined && (payload.uploadOnly !== true || payload.fix === undefined))) {
-      throw new RequestError('位置共享参数无效');
-    }
-    if (payload.enabled !== undefined || payload.fix !== undefined) {
-      committedOwn = await updateModernLocation(store, id, payload, now);
-    } else {
-      const [own, team] = await Promise.all([
-        store.getLocation(id), activeTeam(store.getTeamMember, store.getTeam, id),
-      ]);
-      const needsEnrollment = typeof own?.enabled !== 'boolean';
-      const needsBinding = own?.enabled && !!team && !locationBinding(own, team, id);
-      if (needsEnrollment || needsBinding) committedOwn = await updateModernLocation(store, id, payload, now);
-      else committedOwn = own;
-    }
+  if (payload.shareWith !== undefined || !modern && (payload.fix !== undefined || payload.enabled !== undefined)) throw locationInactive();
+  if ((payload.enabled !== undefined && typeof payload.enabled !== 'boolean') ||
+    (payload.stop !== undefined && (typeof payload.stop !== 'boolean' || modern)) ||
+    (payload.fix !== undefined && payload.enabled !== undefined) ||
+    (payload.uploadOnly !== undefined && (payload.uploadOnly !== true || payload.fix === undefined))) {
+    throw new RequestError('位置共享参数无效');
   }
-  if (payload.stop !== undefined && typeof payload.stop !== 'boolean') throw new RequestError('位置共享状态无效');
-  if (payload.stop && (payload.fix !== undefined || payload.shareWith !== undefined)) {
-    throw new RequestError('停止共享时不能同时提交位置或好友');
-  }
-  if (payload.stop) {
-    committedOwn = await store.changeLocation(id, row => {
-      if (typeof row?.enabled === 'boolean') throw locationInactive();
-      return { id, recipients: [], fix: null, expiresAt: now, stoppedAt: now, teamId: '', sharerToken: '', recipientTokens: {} };
-    });
-  } else if (!modern && (payload.fix !== undefined || payload.shareWith !== undefined)) {
-    committedOwn = await store.changeLocation(id, async (row, tx) => {
-      if (typeof row?.enabled === 'boolean') throw locationInactive();
-      const team = await activeTeam(tx.getMember, tx.getTeam, id);
-      if (payload.shareWith !== undefined && team?.id !== payload.teamId) {
-        throw new RequestError('当前队伍已变更，请重新选择队友');
-      }
-      if (!team) {
-        if (payload.shareWith === undefined) throw locationInactive();
-        throw new RequestError('加入队伍后才能共享位置');
-      }
-      const fix = payload.fix === undefined ? null : parseFix(payload.fix, now);
-      const recipients = payload.shareWith === undefined ? null : shareRecipients(team, id, payload.shareWith);
-      const active = validRecipients(row, team, now);
-      if (!recipients && !active.length) throw locationInactive();
-      if (now < (row?.stoppedAt ?? 0)) throw new RequestError('位置共享已停止，请重新启用');
-      if (fix && fix.time <= (row?.stoppedAt ?? 0)) throw new RequestError('请获取新的定位后再共享');
-      const previous = active.length && row.fix?.time >= now - LOCATION_SESSION ? row.fix : null;
-      const latest = fix && (!previous || fix.time > previous.time) ? fix : previous;
-      if (!recipients && latest === previous) return row;
-      return {
-        id,
-        recipients: recipients ?? active,
-        fix: latest,
-        expiresAt: recipients ? now + LOCATION_SESSION : Number(row.expiresAt),
-        stoppedAt: row?.stoppedAt ?? 0,
-        teamId: team.id,
-        sharerToken: memberToken(team, id),
-        recipientTokens: Object.fromEntries((recipients ?? active).map(peer => [peer, memberToken(team, peer)])),
-      };
-    });
-  }
-  const team = await activeTeam(store.getTeamMember, store.getTeam, id);
-  const status = modern ? modernStatus(committedOwn, team, id, Date.now()) : null;
-  if (modern && payload.fix !== undefined && !status.grantToken) throw locationInactive();
-  if (modern && payload.uploadOnly) return status;
-  if (!team) {
-    if (payload.fix !== undefined && payload.shareWith === undefined) throw locationInactive();
-    return { locations: [], shareWith: [], expiresAt: 0, teamId: null, ...status };
-  }
-  const [shares, own] = await Promise.all([
-    store.listLocations(team.members.filter(member => member.id !== id).map(member => member.id)),
-    committedOwn ?? store.getLocation(id),
+  const write = payload.enabled !== undefined || payload.fix !== undefined || payload.stop === true;
+  const own = write ? await updateModernLocation(store, id, payload.stop ? { enabled: false } : payload, now) : undefined;
+  const [team, currentOwn] = await Promise.all([
+    activeTeam(store.getTeamMember, store.getTeam, id), own ?? (modern ? store.getLocation(id) : null),
   ]);
+  const status = modern ? modernStatus(currentOwn, team, id, Date.now()) : null;
+  if (payload.fix !== undefined && !status?.grantToken) throw locationInactive();
+  if (payload.uploadOnly) {
+    const { consentNonce: _consentNonce, ...receipt } = status;
+    return receipt;
+  }
+  const peers = team?.members.filter(member => member.id !== id).map(member => member.id) ?? [];
+  const shares = await store.listLocations(peers);
   const currentTime = Date.now();
-  const ownActive = validRecipients(own, team, currentTime);
-  if (!modern && payload.fix !== undefined && payload.shareWith === undefined && !ownActive.length) throw locationInactive();
-  const visible = shares.filter(row => row.fix && validRecipients(row, team, currentTime).includes(id));
+  const visible = shares.filter(row => row.fix && locationBinding(row, team, row.id) && Number(row.expiresAt) > currentTime);
   const profiles = new Map((await store.listProfiles(visible.map(row => row.id))).map(row => [row.id, publicProfile(row)]));
   return {
     locations: visible.filter(row => profiles.has(row.id)).map(row => ({
@@ -313,9 +255,9 @@ async function handleLocations(store, id, payload) {
       ...row.fix,
       expiresAt: Number(row.expiresAt),
     })),
-    shareWith: status?.grantToken ? team.members.filter(member => member.id !== id).map(member => member.id) : ownActive,
-    expiresAt: ownActive.length ? Number(own.expiresAt) : 0,
-    teamId: team.id,
+    shareWith: status?.grantToken ? peers : [],
+    expiresAt: 0,
+    teamId: team?.id ?? null,
     ...status,
   };
 }
@@ -336,16 +278,113 @@ async function listFriends(store, id) {
 }
 
 async function listInbox(store, id) {
-  const rows = await store.listInbox(id);
-  const profiles = new Map((await store.listProfiles(rows.map(row => row.from), false)).map(row => [row.id, row.name]));
-  return {
+  const [allRows, membership] = await Promise.all([
+    store.listInbox(id), activeMembership(store.getTeamMember, store.getTeam, id),
+  ]);
+  const team = membership?.team;
+  const knownPeers = new Set(team?.members.map(member => member.id) ?? []);
+  const relationIds = allRows.map(row => pairFor(id, row.from).id);
+  const [relations, pending] = await Promise.all([
+    store.listRelationsByIds(relationIds),
+    team ? [] : activeInvites(store, id, null, true),
+  ]);
+  const accepted = new Set(relations.filter(row => row.status === 'accepted').map(row => row.id));
+  const rows = allRows.filter(row => knownPeers.has(row.from) || accepted.has(pairFor(id, row.from).id));
+  const invites = pending.filter(invite => invite.to === id);
+  const member = membership?.member;
+  const teamItem = verifiedChatMembership(member) && team.chatLatest?.find(item =>
+    item.from !== id && item.sequence > member.chatAfter && item.time >= member.chatJoinedAt);
+  const profileIds = [...new Set([...rows.map(row => row.from), ...invites.map(invite => invite.from)])];
+  const profiles = new Map((await store.listProfiles(profileIds, false)).map(row => [row.id, row.name]));
+  const result = {
     items: rows.filter(row => profiles.has(row.from)).map(row => ({
       peer: row.from,
       name: profiles.get(row.from),
       id: row.messageId,
       time: row.time,
+      ...(!accepted.has(pairFor(id, row.from).id) ? { teamId: team.id } : {}),
     })),
   };
+  if (teamItem) result.team = { teamId: team.id, id: teamItem.id, time: teamItem.time, name: teamItem.name };
+  if (invites.length) {
+    result.teamInvites = invites.filter(row => profiles.has(row.from)).map(row => ({
+      peer: row.from, name: profiles.get(row.from), id: row.noticeId ?? `${row.id}:${row.createdAt}`, time: Number(row.createdAt),
+    }));
+  }
+  return result;
+}
+
+function messagePage(rows) {
+  return {
+    messages: rows.slice(0, MESSAGE_PAGE_SIZE).reverse().map(publicMessage),
+    more: rows.length > MESSAGE_PAGE_SIZE,
+  };
+}
+
+function cursorId(value) {
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw new RequestError('聊天分页标记无效');
+  return value;
+}
+
+function parseMessage(payload) {
+  let marker;
+  let route;
+  if (payload.kind !== undefined || payload.route !== undefined) {
+    if (payload.kind !== 'route' || payload.marker !== undefined) throw new RequestError('消息附件类型无效');
+    route = parseRoute(payload.route);
+  }
+  if (payload.marker !== undefined) {
+    const point = coordinates(payload.marker, '地图标记坐标无效');
+    const name = cleanedText(payload.marker.name, 80, '地图标记名称应为 1 到 80 个字符');
+    marker = { name, ...point };
+  }
+  const text = (marker || route) && (payload.text === undefined || typeof payload.text === 'string' && !payload.text.trim()) ? '' :
+    cleanedText(payload.text, 1000, '消息应为 1 到 1000 个字符');
+  if (typeof payload.nonce !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(payload.nonce)) {
+    throw new RequestError('消息请求编号无效');
+  }
+  const fields = { text, time: Date.now() };
+  if (marker) fields.marker = marker;
+  if (route) Object.assign(fields, { kind: 'route', route });
+  return fields;
+}
+
+function matchSent(saved, fields) {
+  if (saved.text !== fields.text || saved.marker?.name !== fields.marker?.name ||
+    saved.marker?.lng !== fields.marker?.lng || saved.marker?.lat !== fields.marker?.lat ||
+    !isDeepStrictEqual(saved.route, fields.route)) {
+    throw new RequestError('消息请求编号已用于另一条消息');
+  }
+  return publicMessage(saved);
+}
+
+async function handleTeamChat(store, profile, payload) {
+  let membership = await activeMembership(store.getTeamMember, store.getTeam, profile.id);
+  if (!membership || membership.team.id !== payload.teamId) throw new RequestError('仅可访问当前队伍聊天');
+  if (!verifiedChatMembership(membership.member)) {
+    membership = await store.ensureRoomScope(profile.id, membership.team.id, membership.member.token);
+    if (!membership) throw new RequestError('仅可访问当前队伍聊天');
+  }
+  const { team, member } = membership;
+  const after = member.chatAfter;
+  if (payload.action === 'teamMessages') {
+    let before;
+    if (payload.before !== undefined) {
+      const cursor = await store.getTeamMessage(cursorId(payload.before));
+      if (cursor?.teamId !== team.id || cursor.sequence <= after || cursor.time < member.chatJoinedAt) {
+        throw new RequestError('聊天分页标记无效');
+      }
+      before = cursor.sequence;
+    }
+    return messagePage(await store.listTeamMessages(team.id, after, before, member.chatJoinedAt, MESSAGE_PAGE_SIZE + 1));
+  }
+  const fields = parseMessage(payload);
+  const id = digest('shantu-social/team-message/v1', `${team.id}:${profile.id}:${payload.nonce}`);
+  const saved = await store.addTeamMessage({
+    ...fields, id, teamId: team.id, from: profile.id, fromName: profile.name, memberToken: member.token,
+  });
+  if (!saved) throw new RequestError('当前队伍已变更，请刷新后重试');
+  return matchSent(saved, fields);
 }
 
 async function notificationInbox(store, payload) {
@@ -366,6 +405,13 @@ async function handleAction(store, payload) {
   const profile = await store.getProfile(id);
   if (profile && !matchingDigest(profile.fingerprint, fingerprint)) throw new RequestError('设备登录凭据无效');
   if (payload.action === 'profile') {
+    if (payload.existingOnly !== undefined && typeof payload.existingOnly !== 'boolean') {
+      throw new RequestError('恢复验证参数无效');
+    }
+    if (payload.existingOnly === true) {
+      if (!profile) throw new RequestError('找不到该恢复凭据对应的账号', 200, 'IDENTITY_NOT_FOUND');
+      return publicProfile(profile);
+    }
     if (profile && payload.name === undefined && payload.avatar === undefined) return publicProfile(profile);
     const changes = {};
     if (payload.name !== undefined) changes.name = cleanedText(payload.name, 24, '昵称应为 1 到 24 个字符');
@@ -390,6 +436,7 @@ async function handleAction(store, payload) {
     return { ...result, notificationToken };
   }
   if (payload.action === 'locations') return handleLocations(store, id, payload);
+  if (payload.action === 'teamMessages' || payload.action === 'teamSend') return handleTeamChat(store, profile, payload);
   if (TEAM_ACTIONS.has(payload.action)) {
     let peer;
     if (payload.action !== 'team' && payload.action !== 'teamLeave') {
@@ -429,51 +476,23 @@ async function handleAction(store, payload) {
     return {};
   }
 
-  const relation = await store.getRelation(pair.id);
-  if (relation?.status !== 'accepted') throw new RequestError('仅可与已接受的好友私聊');
+  if (!await store.canDirect(id, peer, pair.id)) throw new RequestError('只能与好友或当前队友私聊');
   if (payload.action === 'messages') {
     let cursor;
     if (payload.before !== undefined) {
-      if (typeof payload.before !== 'string' || !/^[a-f0-9]{64}$/.test(payload.before)) {
-        throw new RequestError('聊天分页标记无效');
-      }
-      cursor = await store.getMessage(payload.before);
+      cursor = await store.getMessage(cursorId(payload.before));
       if (cursor?.pair !== pair.id) throw new RequestError('聊天分页标记无效');
     }
     const rows = await store.listMessages(pair.id, cursor?.id, MESSAGE_PAGE_SIZE + 1, cursor);
-    return {
-      messages: rows.slice(0, MESSAGE_PAGE_SIZE).reverse().map(publicMessage),
-      more: rows.length > MESSAGE_PAGE_SIZE,
-    };
+    return messagePage(rows);
   }
 
-  let marker;
-  let route;
-  if (payload.kind !== undefined || payload.route !== undefined) {
-    if (payload.kind !== 'route' || payload.marker !== undefined) throw new RequestError('消息附件类型无效');
-    route = parseRoute(payload.route);
-  }
-  if (payload.marker !== undefined) {
-    const point = coordinates(payload.marker, '地图标记坐标无效');
-    const name = cleanedText(payload.marker.name, 80, '地图标记名称应为 1 到 80 个字符');
-    marker = { name, ...point };
-  }
-  const text = (marker || route) && (payload.text === undefined || typeof payload.text === 'string' && !payload.text.trim()) ? '' :
-    cleanedText(payload.text, 1000, '消息应为 1 到 1000 个字符');
-  if (typeof payload.nonce !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(payload.nonce)) {
-    throw new RequestError('消息请求编号无效');
-  }
+  const fields = parseMessage(payload);
   const messageId = digest('shantu-social/message/v1', `${pair.id}:${id}:${payload.nonce}`);
-  const message = { id: messageId, pair: pair.id, from: id, text, time: Date.now() };
-  if (marker) message.marker = marker;
-  if (route) Object.assign(message, { kind: 'route', route });
+  const message = { ...fields, id: messageId, pair: pair.id, from: id };
   const saved = await store.addMessage(message, peer);
-  if (saved.text !== text || saved.marker?.name !== marker?.name ||
-    saved.marker?.lng !== marker?.lng || saved.marker?.lat !== marker?.lat ||
-    !isDeepStrictEqual(saved.route, route)) {
-    throw new RequestError('消息请求编号已用于另一条消息');
-  }
-  return publicMessage(saved);
+  if (!saved) throw new RequestError('只能与好友或当前队友私聊');
+  return matchSent(saved, fields);
 }
 
 function createHandler(store) {

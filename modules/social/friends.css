@@ -247,3 +247,24 @@
   white-space: normal;
 }
 .friends-panel[data-view='chat'] .friends-attachment-list button[aria-pressed='true'] { background: var(--ui-selected); }
+
+.friends-panel .friends-compact-lines button {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-shadow: inherit;
+  text-decoration: underline;
+  pointer-events: auto;
+}
+.friends-chat-scopes { flex: none; margin-bottom: 2px; }
+.friends-panel[data-view='chat'] .friends-chat-scopes button[aria-pressed='true'] { background: var(--ui-selected); }
+.friends-recent-list { display: grid; gap: 3px; min-width: 0; max-height: 152px; overflow: auto; overscroll-behavior: contain; }
+.friends-unread { color: var(--ui-accent); }
+.friends-recovery { padding: 3px 0; min-width: 0; }
+.friends-recovery summary { min-height: 32px; display: list-item; align-content: center; cursor: pointer; }
+.friends-recovery p { margin: 5px 0; }
+.friends-recovery-fields { display: grid; gap: 4px; }
+.friends-recovery-fields :is(input,button) { width: 100%; }
