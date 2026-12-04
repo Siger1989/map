@@ -8,6 +8,7 @@ import '../app/globals.css';
 import '../modules/controls/outdoorSurfaces.css';
 import '../modules/controls/outdoorTheme.css';
 import '../modules/appearance/roundedSpring.css';
+import '../modules/appearance/neoTheme.css';
 
 function QingchengPreview() {
   const position = usePosition();

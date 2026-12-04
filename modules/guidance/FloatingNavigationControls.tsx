@@ -1,4 +1,4 @@
-import { ExternalLink } from 'lucide-react';
+import { Compass } from 'lucide-react';
 import type { useFloatingNavigation } from './useFloatingNavigation';
 import { MapSwitch } from '../ui/MapSwitch';
 import './floatingNavigation.css';
@@ -17,7 +17,7 @@ export function FloatingNavigationControls({ controls, preview = false }: { cont
       <MapSwitch label="熄屏低频节能" checked={controls.energySaving} disabled={!controls.supported} onChange={controls.setEnergySaving} size="setting" />
       <MapSwitch label="锁屏地图常亮" checked={controls.lockscreenKeepOn} disabled={!controls.supported} onChange={controls.setLockscreenKeepOn} size="setting" />
     </div>
-    <span className="floating-navigation-controls__title"><ExternalLink size={14} />朝向</span>
+    <span className="floating-navigation-controls__title"><Compass size={14} />朝向</span>
     <div className="floating-navigation-controls__modes" role="group" aria-label="悬浮导航方向">
       <button type="button" disabled={!controls.supported} aria-pressed={controls.mode === 'north'} onClick={() => controls.setMode('north')}>指北</button>
       <button type="button" disabled={!controls.supported} aria-pressed={controls.mode === 'motion'} onClick={() => controls.setMode('motion')}>运动朝上</button>

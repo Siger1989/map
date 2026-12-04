@@ -55,13 +55,24 @@ export function positionNavigationArrowImage() {
   };
   const offset = (points: readonly (readonly [number, number])[], dx: number, dy: number) => points.map(([x, y]) => [x + dx, y + dy] as const);
 
-  paint(offset(body, .7, 1.15), [2, 19, 53], .16);
-  paint(offset(body, .35, .65), [2, 19, 53], .22);
-  paint(body, [2, 37, 91]);
+  const glowOuter: readonly (readonly [number, number])[] = [
+    [9, .2], [9.8, 1.4], [17.8, 19.4], [17.6, 20.8], [16.3, 21.0],
+    [9, 17.2], [1.7, 21.0], [.4, 20.8], [.2, 19.4],
+  ];
+  const glowInner: readonly (readonly [number, number])[] = [
+    [9, .6], [9.6, 1.7], [17.5, 19.3], [17.3, 20.4], [16.2, 20.6],
+    [9, 16.8], [1.8, 20.6], [.7, 20.4], [.5, 19.3],
+  ];
+
+  paint(offset(body, .7, 1.15), [12, 14, 20], .16);
+  paint(offset(body, .35, .65), [12, 14, 20], .22);
+  paint(glowOuter, [247, 195, 72], .34);
+  paint(glowInner, [247, 195, 72], .52);
+  paint(body, [20, 26, 36]);
   const face = [[9, 2.2], [15.9, 18.7], [9, 15.1], [2.1, 18.7]] as const;
-  paint(face, [0, 110, 229]);
-  paint([[9, 2.2], [9, 15.1], [2.1, 18.7]], [0, 68, 157]);
-  paint([[9, 2.2], [15.9, 18.7], [9, 15.1]], [25, 151, 255]);
-  paint([[9, 2.5], [9.55, 3.8], [9.25, 14.7], [8.75, 14.7]], [151, 221, 255], .82);
+  paint(face, [255, 255, 255]);
+  paint([[9, 2.2], [9, 15.1], [2.1, 18.7]], [224, 232, 240]);
+  paint([[9, 2.2], [15.9, 18.7], [9, 15.1]], [255, 255, 255]);
+  paint([[9, 2.5], [9.55, 3.8], [9.25, 14.7], [8.75, 14.7]], [255, 244, 200], .92);
   return { width, height, data, pixelRatio: scale };
 }

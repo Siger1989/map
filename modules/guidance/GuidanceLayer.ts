@@ -28,7 +28,7 @@ export class GuidanceLayer {
         source: 'route-guidance',
         filter: ['all', ['==', '$type', 'LineString'], ['!=', 'kind', 'access']],
         layout: { 'line-join': 'round', 'line-cap': 'butt' },
-        paint: { 'line-color': '#30261d', 'line-width': routeLineWidthExpression(9), 'line-opacity': routeLineOpacityExpression(1), 'line-dasharray': [5 / 3, 10 / 9] },
+        paint: { 'line-color': '#1f150a', 'line-width': routeLineWidthExpression(9), 'line-opacity': routeLineOpacityExpression(1), 'line-dasharray': [5 / 3, 10 / 9] },
       });
       m.addLayer({
         id: 'guidance-path',
@@ -40,7 +40,7 @@ export class GuidanceLayer {
       });
       m.addLayer({
         id: 'guidance-access', type: 'line', source: 'route-guidance', filter: ['==', 'kind', 'access'],
-        paint: { 'line-color': '#ffcb65', 'line-width': routeLineWidthExpression(4), 'line-opacity': routeLineOpacityExpression(1), 'line-dasharray': [2, 2] },
+        paint: { 'line-color': '#ffd166', 'line-width': routeLineWidthExpression(4), 'line-opacity': routeLineOpacityExpression(1), 'line-dasharray': [2, 2] },
       });
       m.addLayer({
         id: 'guidance-target',
@@ -49,8 +49,8 @@ export class GuidanceLayer {
         filter: ['==', '$type', 'Point'],
         paint: {
           'circle-color': '#ffb052',
-          'circle-radius': 7,
-          'circle-stroke-width': 2,
+          'circle-radius': 8,
+          'circle-stroke-width': 2.5,
           'circle-stroke-color': '#ffffff',
         },
       });

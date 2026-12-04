@@ -202,7 +202,7 @@ export async function addContours(map: Map, interval: unknown = 30, alive = () =
     encoding: 'terrarium',
     maxzoom: TERRAIN_MAXZOOM,
     worker: true,
-    cacheSize: 40,
+    cacheSize: 96,
     timeoutMs: 15000,
   });
   const protocol = `shantu-contours-${++contourProtocolSequence}`;

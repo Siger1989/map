@@ -35,10 +35,14 @@ html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] :is(#map-cont
   white-space: nowrap;
 }
 html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] :is(#map-control-panel, .home-route-card) .route-action-groups [data-action-group='main'] > button {
-  min-height: 36px;
+  min-height: 38px;
+  font-size: 12.5px;
+  background: var(--neo-control, var(--ui-raised));
+  color: var(--neo-ink, var(--ui-button-ink, var(--ui-ink)));
+  border-color: var(--neo-border-subtle, transparent);
 }
 html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] :is(#map-control-panel, .home-route-card) .route-action-groups [data-action-group='main'] > button.is-primary {
-  min-height: 44px;
+  min-height: 38px;
   font-size: 13px;
 }
 html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] :is(#map-control-panel, .home-route-card) .route-action-groups [data-action-group='main'] > button.is-primary:not(:disabled) {
@@ -47,18 +51,24 @@ html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] :is(#map-cont
   font-weight: 650;
 }
 html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] :is(#map-control-panel, .home-route-card) .route-action-groups [data-action-group='important'] > button:not(:disabled) {
-  background: color-mix(in srgb, var(--ui-accent) 18%, var(--ui-raised));
-  color: var(--ui-ink);
+  min-height: 32px;
+  font-size: 12px;
+  background: var(--neo-control, color-mix(in srgb, var(--ui-accent) 18%, var(--ui-raised)));
+  color: var(--neo-ink, var(--ui-ink));
+  border-color: var(--neo-border-subtle, transparent);
   font-weight: 600;
 }
 html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] :is(#map-control-panel, .home-route-card) .route-action-groups [data-action-group='utilities'] :is(button, .route-removal-trigger) {
-  background: transparent;
+  min-height: 30px;
+  font-size: 11.5px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.09);
 }
 html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] :is(#map-control-panel, .home-route-card) .route-action-groups [data-action-group] > button[aria-expanded='true']:not(.route-danger) {
-  border-color: var(--ui-accent);
+  border-color: var(--neo-toggle-border, var(--ui-accent));
 }
 html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] :is(#map-control-panel, .home-route-card) .route-action-groups [data-action-group] .route-danger {
-  color: color-mix(in srgb, var(--ui-danger) 55%, var(--ui-ink));
+  color: var(--neo-danger, color-mix(in srgb, var(--ui-danger) 55%, var(--ui-ink)));
 }
 @media (max-width: 350px) {
   html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] :is(#map-control-panel, .home-route-card) .route-action-groups [data-action-group] > button,

@@ -835,19 +835,19 @@ class NativeTerrainOverlaysTest {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             do {
                 layer.render(offscreenContext)
-                if (priorityQueue.activeCount == 2 && priorityQueue.pendingCount > 0) break
+                if (priorityQueue.activeCount == NativeContourVectorGeometry.MAX_PREPARED_TILES && priorityQueue.pendingCount > 0) break
                 Thread.sleep(10)
             } while (System.nanoTime() < deadline)
-            assertEquals(2, priorityQueue.activeCount)
+            assertEquals(NativeContourVectorGeometry.MAX_PREPARED_TILES, priorityQueue.activeCount)
             assertTrue(priorityQueue.pendingCount > 0)
 
             // Return to the previously loaded tile. Only queued, no-permit misses outside this
-            // actual SDK cut should be invalidated; the two active jobs remain untouched.
+            // actual SDK cut should be invalidated; the active jobs remain untouched.
             layer.render(visibleContext)
             assertEquals(0, priorityQueue.pendingCount)
-            assertEquals(2, priorityQueue.activeCount)
+            assertEquals(NativeContourVectorGeometry.MAX_PREPARED_TILES, priorityQueue.activeCount)
             layer.render(visibleContext) // SDK drains invalidations before the next selection.
-            assertEquals(2, layer.pendingTileCount) // Only the two active loads remain in the SDK map.
+            assertEquals(NativeContourVectorGeometry.MAX_PREPARED_TILES, layer.pendingTileCount) // Only the active loads remain in the SDK map.
             assertEquals(1, layer.loadedTileCount)
             assertSame(resident, cachedContourContent(layer))
             releaseActiveLoads.complete(Unit)

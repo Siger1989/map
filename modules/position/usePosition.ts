@@ -159,6 +159,25 @@ export function usePosition() {
       );
       return;
     }
+    if (modeRef.current === 'network') {
+      if (fallbackTimer.current !== null) window.clearTimeout(fallbackTimer.current);
+      fallbackTimer.current = null;
+      startFallback('正在通过网络定位…');
+      if (window.isSecureContext && navigator.geolocation) {
+        watch.current = navigator.geolocation.watchPosition(
+          (position) => {
+            const value = positionFix(position);
+            if (!active.current || request !== locationGeneration.current || !value) return;
+            accept({ ...value, source: 'network' });
+          },
+          () => {
+            // Network mode already runs IP location in parallel; keep IP result instead of overwriting it.
+          },
+          { enableHighAccuracy: false, maximumAge: 60000, timeout: 10000 },
+        );
+      }
+      return;
+    }
     if (!window.isSecureContext || !navigator.geolocation) { startFallback('当前浏览器未提供系统定位'); return; }
     watch.current = navigator.geolocation.watchPosition(
       (position) => {

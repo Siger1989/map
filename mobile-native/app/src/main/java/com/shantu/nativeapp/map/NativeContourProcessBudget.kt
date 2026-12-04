@@ -63,7 +63,7 @@ internal class NativeContourProcessBudget(private val capacity: Int = 1) {
     fun snapshot() = Snapshot(active.get(), maximumActive.get(), waitCount.get(), queued.get())
 
     companion object {
-        /** All contour layers in all map panes share this one process-wide generation lane. */
-        val process = NativeContourProcessBudget(capacity = 1)
+        /** All contour layers in all map panes share this process-wide generation lane. */
+        val process = NativeContourProcessBudget(capacity = 2)
     }
 }

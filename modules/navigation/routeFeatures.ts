@@ -4,7 +4,10 @@ import { createNavigationProgressParts } from './routeProgress.ts';
 
 /** Shared route geometry for Web and native renderers; routing and saved data remain untouched. */
 export function createRouteFeatures(state: RouteOverlay, navigationPosition: Coordinate | null = null): FeatureCollection {
-  const startHidden = !!state.start && !!navigationPosition && metresBetween(state.start.coordinates, navigationPosition) < 40;
+  const startHidden = !!state.start && (
+    (!!navigationPosition && metresBetween(state.start.coordinates, navigationPosition) < 40) ||
+    (state.navigationClose === true && (state.navigationProgress ?? 0) < 40)
+  );
   const features: Feature[] = [];
   const routeStyle = state.route?.style;
   const routeStyleProperties = routeStyle ? { routeColor: routeStyle.color, routeWidth: routeStyle.width } : {};

@@ -7,6 +7,7 @@ import mobileViewportCompatibility from '../scripts/mobile-css-compat.mjs';
 import mobileWorkerCompatibility from '../scripts/mobile-worker-compat.mjs';
 import layoutEditor from '../tools/layout-editor/plugin.mjs';
 import { mapTileVitePlugin } from '../tools/map-tile-proxy.mjs';
+import { ipLocationVitePlugin } from '../tools/ip-location-plugin.mjs';
 import { apkPreviewSeeds } from '../tools/apk-preview-seeds.mjs';
 import { createPreviewWatchIgnore } from '../tools/previewWatchIgnore.mjs';
 import { fileURLToPath } from 'node:url';
@@ -51,7 +52,7 @@ export default defineConfig(({ mode }) => {
       name: 'native-hybrid-local-document',
       transformIndexHtml: () => [{ tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: "frame-src 'none'; object-src 'none'; base-uri 'self'" }, injectTo: 'head' as const }],
     }] : []),
-    apkPreviewSeeds({ enabled: privatePreview, privatePath: fileURLToPath(new URL('../.openai/default-map-sources-private.json', import.meta.url)) }), mapTileVitePlugin(), react(), mobileWorkerCompatibility(), layoutEditor()],
+    apkPreviewSeeds({ enabled: privatePreview, privatePath: fileURLToPath(new URL('../.openai/default-map-sources-private.json', import.meta.url)) }), ipLocationVitePlugin(), mapTileVitePlugin(), react(), mobileWorkerCompatibility(), layoutEditor()],
   css: {
     postcss: {
       plugins: [

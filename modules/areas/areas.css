@@ -19,11 +19,11 @@
   width: 100%;
 }
 .area-drawing-tools button {
-  color: #fff;
-  min-height: 44px;
+  color: var(--neo-ink, var(--ui-ink, #fff));
+  min-height: 36px;
   flex: 1;
-  border-radius: 6px;
-  background: #245045;
+  border-radius: var(--neo-radius-control, 8px);
+  background: var(--neo-control, var(--ui-raised, #245045));
   padding: 0 6px;
 }
 .area-drawing-tools label {
@@ -43,12 +43,12 @@
   top: calc(var(--safe-top) + 56px);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 6px;
   box-sizing: border-box;
-  width: min(300px, calc(100% - var(--edge-left) - var(--edge-right) - 46px));
+  width: min(300px, calc(100% - var(--home-left, 8px) - var(--home-right, 8px) - var(--home-tool-rail-width, 56px) - 14px));
   max-height: min(48dvh, 420px);
   min-height: 0;
-  padding: 4px;
+  padding: 10px 12px;
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-card);
   background: var(--ui-surface);
@@ -110,7 +110,7 @@
 .area-editor .annotation-field { display:flex; flex-direction:row; align-items:center; gap:4px; min-height:28px; flex:0 0 auto; font-size:11px; }
 .area-editor .annotation-field > span { flex:0 0 28px; }
 .area-editor .annotation-field :is(input,textarea,select):not([type='color']) { box-sizing:border-box; width:100%; height:28px; min-height:28px; padding:2px 5px; border:1px solid var(--ui-line); border-radius:var(--ui-radius-control); background:var(--ui-field); color:var(--ui-ink); font:inherit; font-size:12px; }
-.area-editor .annotation-attributes { display:flex; flex:1 1 140px; flex-direction:column; gap:2px; min-height:120px; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:var(--ui-muted) var(--ui-surface); }
+.area-editor .annotation-attributes { display:flex; flex:0 1 auto; flex-direction:column; gap:2px; min-height:0; max-height:150px; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:var(--ui-muted) var(--ui-surface); }
 .area-editor .annotation-attribute-head { display:grid; grid-template-columns:1fr 1.3fr 30px; flex:0 0 auto; font-size:10px; color:var(--ui-muted); }
 .area-editor .annotation-attribute-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) 28px; gap:2px; min-height:30px; flex:0 0 auto; }
 .area-editor .annotation-attribute-row :is(input,textarea) { box-sizing:border-box; width:100%; min-width:0; height:30px; min-height:30px; padding:2px 4px; border:1px solid var(--ui-line); border-radius:var(--ui-radius-control); background:var(--ui-field); color:var(--ui-ink); font:inherit; font-size:11px; resize:none; }
@@ -124,7 +124,7 @@
 .area-editor button:disabled { opacity:.45; cursor:default; }
 @media (max-height: 600px) {
   .area-editor { max-height:calc(100dvh - var(--safe-top) - var(--safe-bottom) - 120px); }
-  .area-editor .annotation-attributes { min-height:90px; }
+  .area-editor .annotation-attributes { min-height:0; max-height:110px; }
 }
 .area-selection {
   position: absolute;
@@ -134,16 +134,16 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  border-radius: 8px;
-  padding: 4px;
+  border-radius: var(--neo-radius-card, var(--ui-radius-card, 14px));
+  padding: 6px;
   max-width: calc(100% - 74px);
 }
 .area-selection button {
-  color: #fff;
-  min-height: 44px;
-  padding: 0 9px;
-  background: #245045;
-  border-radius: 6px;
+  color: var(--neo-ink, var(--ui-ink, #fff));
+  min-height: 36px;
+  padding: 0 10px;
+  background: var(--neo-control, var(--ui-raised, #245045));
+  border-radius: var(--neo-radius-control, 8px);
   font-size: 12px;
 }
 .area-selection p {

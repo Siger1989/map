@@ -48,7 +48,7 @@ test('navigation progress splits at shared chainage while preserving ordinary ro
   const traveled = features.find(f => f.properties.role === 'routePath' && f.properties.navigationState === 'traveled');
   const future = features.find(f => f.properties.role === 'routePath' && f.properties.navigationState === 'future');
   assert.equal(traveled.properties.color, '#8e999b'); assert.equal(traveled.properties.width, 1.5);
-  assert.equal(future.properties.color, '#39c878'); assert.equal(future.properties.width, 1.5);
+  assert.equal(future.properties.color, '#f5b83d'); assert.equal(future.properties.width, 1.5);
   assert.deepEqual(traveled.geometry.coordinates.at(-1), future.geometry.coordinates[0]);
   assert.equal(features.find(f => f.properties.role === 'routeOutline' && f.properties.navigationState === 'traveled').properties.width, 5.5);
   assert.equal(features.find(f => f.properties.role === 'routeAccess').properties.width, 4);
@@ -85,7 +85,7 @@ test('legacy route without style retains established default stroke and opaque d
   const route = planned(); delete route.style; delete route.displayOpacity; delete route.segments;
   const features = createNativeRouteGeometry(state({ route })).features;
   const path = features.find(f => f.properties.role === 'routePath');
-  assert.equal(path.properties.color, '#59dcff'); assert.equal(path.properties.width, 4);
+  assert.equal(path.properties.color, '#f3b63a'); assert.equal(path.properties.width, 4);
   // Missing opacity preserves the renderer's default of one, matching MapLibre coalesce.
   assert.equal(path.properties.opacity, 1);
   assert.deepEqual(path.geometry.coordinates, [A, B, C, D]);

@@ -16,6 +16,7 @@ import earth.worldwind.render.Renderable
 import earth.worldwind.render.Font
 import earth.worldwind.render.image.ImageSource
 import earth.worldwind.shape.Path
+import earth.worldwind.shape.PathType
 import earth.worldwind.shape.Polygon
 import earth.worldwind.shape.Placemark
 import earth.worldwind.shape.PlacemarkAttributes
@@ -53,10 +54,8 @@ class NativeBridgeOverlayRenderer(
     private val trackNodeImages = linkedMapOf<String, ImageSource>()
     private val trackNodeImageSize = 64
     private val selectionRing = ImageSource.fromBitmap(NativeTrackNodeBitmap.collectionRing())
-    private val arrow = ImageSource.fromBitmap(Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).also { bitmap ->
-        Canvas(bitmap).drawPath(android.graphics.Path().apply { moveTo(32f, 5f); lineTo(56f, 52f); lineTo(32f, 40f); lineTo(8f, 52f); close() },
-            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE })
-    })
+    private val arrow = ImageSource.fromBitmap(buildChevronBitmap(stacked = false))
+    private val leadArrow = ImageSource.fromBitmap(buildChevronBitmap(stacked = true))
 
     fun sync(geometry: JSONObject) {
         val next = linkedSetOf<String>()
@@ -175,7 +174,7 @@ class NativeBridgeOverlayRenderer(
                     imageSource = trackNodeImage(properties.optString("color", "#d0f76b"), selected, active, boxSelected)
                     imageColor = Color(1f, 1f, 1f, 1f)
                 } else {
-                    if (properties.optBoolean("arrow")) imageSource = arrow
+                    if (properties.optBoolean("arrow")) imageSource = if (role == "lead") leadArrow else arrow
                     imageColor = color
                 }
                 if (isTrackNode) imageOffset = Offset.center()
@@ -195,13 +194,20 @@ class NativeBridgeOverlayRenderer(
         fun line(values: JSONArray) {
             val positions = (0 until values.length()).mapNotNull { position(values.optJSONArray(it) ?: return@mapNotNull null) }
             if (positions.size < 2) return
-            if (role != "note") result += Path(positions, ShapeAttributes().apply {
+            val smooth = role in smoothCornerRoles
+            val pathPositions = if (smooth) smoothCornerPositions(positions) else positions
+            if (role != "note") result += Path(pathPositions, ShapeAttributes().apply {
                 isDrawInterior = false; isDrawOutline = true; isDepthTest = true; outlineColor = color
                 outlineWidth = NativeOverlayStyle.widthInPixels(properties.optDouble("width", 2.0), cssScale)
                 properties.optJSONArray("dash")?.let { NativeOverlayStyle.dashStyle(it, properties.optDouble("width", 2.0), cssScale) }?.let { dash ->
                     outlineImageSource = ImageSource.fromLineStipple(dash.factor, dash.pattern)
                 }
-            }).apply { altitudeMode = AltitudeMode.CLAMP_TO_GROUND; pickDelegate = delegate; isFollowTerrain = true }
+            }).apply {
+                altitudeMode = AltitudeMode.CLAMP_TO_GROUND
+                pickDelegate = delegate
+                isFollowTerrain = true
+                if (smooth) pathType = PathType.LINEAR
+            }
             if (label != null) point(values.getJSONArray(values.length() / 2))
         }
         when (geometry.optString("type")) {
@@ -235,7 +241,7 @@ class NativeBridgeOverlayRenderer(
             val paint = Paint(Paint.ANTI_ALIAS_FLAG)
             paint.color = runCatching { android.graphics.Color.parseColor(color) }.getOrDefault(android.graphics.Color.RED)
             canvas.drawCircle(routePointImageSize / 2f, routePointImageSize / 2f, 10f, paint)
-            paint.color = android.graphics.Color.rgb(18, 49, 60); paint.style = Paint.Style.STROKE; paint.strokeWidth = 2f
+            paint.color = android.graphics.Color.WHITE; paint.style = Paint.Style.STROKE; paint.strokeWidth = 2f
             canvas.drawCircle(routePointImageSize / 2f, routePointImageSize / 2f, 10f, paint)
         })
     }
@@ -255,5 +261,125 @@ class NativeBridgeOverlayRenderer(
         val lon = value.optDouble(0, Double.NaN); val lat = value.optDouble(1, Double.NaN)
         if (!lon.isFinite() || !lat.isFinite() || lat !in -90.0..90.0) return null
         return Position(lat.degrees, lon.degrees, 0.0)
+    }
+
+    companion object {
+        private val smoothCornerRoles = setOf(
+            "routePath", "routeOutline", "routeGlow", "routeAccess",
+            "ribbon", "ribbonGlow", "ribbonOutline", "ribbonCore",
+            "track", "trackHalo", "selectedEdge", "guidance",
+            "shareTrack", "shareTrackHalo", "previewRoute", "cacheRoute",
+        )
+
+        /** Rounds polyline corners with quadratic Bezier fillets in local metric coordinates. */
+        internal fun smoothCornerPositions(
+            positions: List<Position>,
+            maxTrimMeters: Double = 12.0,
+            arcSteps: Int = 5,
+        ): List<Position> {
+            if (positions.size < 3 || maxTrimMeters <= 0.0 || arcSteps < 1) return positions
+            val result = ArrayList<Position>(positions.size + (positions.size - 2) * arcSteps)
+            result += positions.first()
+            val metersPerDegLat = 111_320.0
+            for (index in 1 until positions.lastIndex) {
+                val p0 = positions[index - 1]
+                val p1 = positions[index]
+                val p2 = positions[index + 1]
+                val lat1 = p1.latitude.inDegrees
+                val lon1 = p1.longitude.inDegrees
+                val cosLat = kotlin.math.cos(Math.toRadians(lat1)).coerceAtLeast(1e-4)
+                val metersPerDegLon = metersPerDegLat * cosLat
+                val ax = (((p0.longitude.inDegrees - lon1 + 540.0) % 360.0) - 180.0) * metersPerDegLon
+                val ay = (p0.latitude.inDegrees - lat1) * metersPerDegLat
+                val bx = (((p2.longitude.inDegrees - lon1 + 540.0) % 360.0) - 180.0) * metersPerDegLon
+                val by = (p2.latitude.inDegrees - lat1) * metersPerDegLat
+                val lenA = kotlin.math.hypot(ax, ay)
+                val lenB = kotlin.math.hypot(bx, by)
+                if (lenA < 1.0 || lenB < 1.0) {
+                    result += p1
+                    continue
+                }
+                val uAx = ax / lenA
+                val uAy = ay / lenA
+                val uBx = bx / lenB
+                val uBy = by / lenB
+                val cosTheta = uAx * uBx + uAy * uBy
+                if (!cosTheta.isFinite() || cosTheta < -0.992) {
+                    result += p1
+                    continue
+                }
+                val trim = minOf(lenA * 0.28, lenB * 0.28, maxTrimMeters)
+                val q0x = uAx * trim
+                val q0y = uAy * trim
+                val q2x = uBx * trim
+                val q2y = uBy * trim
+                for (step in 0..arcSteps) {
+                    val t = step.toDouble() / arcSteps
+                    val omt = 1.0 - t
+                    val mx = omt * omt * q0x + t * t * q2x
+                    val my = omt * omt * q0y + t * t * q2y
+                    val lat = (lat1 + my / metersPerDegLat).coerceIn(-90.0, 90.0)
+                    val lon = lon1 + mx / metersPerDegLon
+                    result += Position(lat.degrees, lon.degrees, p1.altitude)
+                }
+            }
+            result += positions.last()
+            return result
+        }
+
+        private fun buildChevronBitmap(stacked: Boolean): Bitmap {
+            val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            val paths = if (stacked) {
+                listOf(
+                    sweptChevronPath(apexY = 7f, outerY = 31f, notchY = 34f, innerApexY = 19f, wingHalfWidth = 19f, innerHalfWidth = 12f),
+                    sweptChevronPath(apexY = 27f, outerY = 51f, notchY = 54f, innerApexY = 39f, wingHalfWidth = 19f, innerHalfWidth = 12f),
+                )
+            } else {
+                listOf(
+                    sweptChevronPath(apexY = 11f, outerY = 47f, notchY = 51f, innerApexY = 29f, wingHalfWidth = 20f, innerHalfWidth = 12f),
+                )
+            }
+            val outerGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.argb(72, 0xf5, 0xb8, 0x36)
+                style = Paint.Style.STROKE
+                strokeWidth = 9f
+                strokeJoin = Paint.Join.ROUND
+                strokeCap = Paint.Cap.ROUND
+            }
+            val innerGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.argb(145, 0xff, 0xe4, 0x8c)
+                style = Paint.Style.STROKE
+                strokeWidth = 4.5f
+                strokeJoin = Paint.Join.ROUND
+                strokeCap = Paint.Cap.ROUND
+            }
+            val coreFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.rgb(0xff, 0xf7, 0xdd)
+                style = Paint.Style.FILL
+            }
+            paths.forEach { canvas.drawPath(it, outerGlow) }
+            paths.forEach { canvas.drawPath(it, innerGlow) }
+            paths.forEach { canvas.drawPath(it, coreFill) }
+            return bitmap
+        }
+
+        private fun sweptChevronPath(
+            apexY: Float,
+            outerY: Float,
+            notchY: Float,
+            innerApexY: Float,
+            wingHalfWidth: Float,
+            innerHalfWidth: Float,
+        ) = android.graphics.Path().apply {
+            val cx = 32f
+            moveTo(cx, apexY)
+            lineTo(cx + wingHalfWidth, outerY)
+            lineTo(cx + innerHalfWidth, notchY)
+            lineTo(cx, innerApexY)
+            lineTo(cx - innerHalfWidth, notchY)
+            lineTo(cx - wingHalfWidth, outerY)
+            close()
+        }
     }
 }

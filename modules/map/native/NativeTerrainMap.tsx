@@ -97,7 +97,6 @@ let sharedConnectFlight: Promise<unknown> | null = null;
 let uiRegionConfiguredFor: NativeMapBridgeClient | null = null;
 const leasedMapIds = new Set<string>();
 let nextAuxiliaryId = 1;
-const previewCache = new WeakMap<Blob, Promise<string>>();
 let nextMapOwnerGeneration = 1;
 
 function getClient(): NativeMapBridgeClient {
@@ -196,8 +195,10 @@ function readPoint(value: unknown): Coordinate | null {
   return [value[0], value[1]];
 }
 
+const blobBase64Cache = new WeakMap<Blob, Promise<string>>();
+
 function blobToBase64(blob: Blob): Promise<string> {
-  let cached = previewCache.get(blob);
+  let cached = blobBase64Cache.get(blob);
   if (cached) return cached;
   cached = createMapPreview(blob).then((preview) => new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -209,8 +210,8 @@ function blobToBase64(blob: Blob): Promise<string> {
     };
     reader.onerror = () => reject(new Error('照片地图缩略图读取失败'));
     reader.readAsDataURL(preview);
-  })).catch((error) => { previewCache.delete(blob); throw error; });
-  previewCache.set(blob, cached);
+  })).catch((error) => { blobBase64Cache.delete(blob); throw error; });
+  blobBase64Cache.set(blob, cached);
   return cached;
 }
 
@@ -1207,12 +1208,26 @@ export const NativeTerrainMap = forwardRef<MapHandle, TerrainMapProps>(function 
   }, [
     isCreated,
     props.settings, props.mapSource, props.routeOverlay, props.guidanceOverlay, props.navigationCues,
-    props.trackOverlay, props.areaOverlay, props.annotations, props.annotationSelected, props.annotationEditingId,
+    props.trackOverlay, props.areaOverlay, props.annotations, props.annotationEditingId,
     props.photos, props.section, props.sectionItems, props.selectedSectionId, props.sectionEditing, props.sectionCursor,
     props.position, props.positionHeading, props.positionNavigating, props.readOnly, props.drawingActive,
     props.roadSnapping, props.nodeSnapping, props.riverSnapping, props.pickingActive,
     props.annotationPicking, props.measurementPicking,
   ]);
+
+  useEffect(() => {
+    if (!isCreated || !runtime.client || !mapId) return;
+    const selectedId = props.annotationSelected ?? null;
+    const controller = new AbortController();
+    void runtime.client
+      .setMarkerSelection(mapId, selectedId, { signal: controller.signal })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted || (error as Error)?.name === 'AbortError') return;
+        const message = error instanceof Error ? error.message : '标记选中状态同步失败';
+        report(`原生地图操作未完成：${message}`);
+      });
+    return () => controller.abort();
+  }, [isCreated, mapId, props.annotationSelected]);
 
   useImperativeHandle(ref, () => makeHandle(runtime, report, request), []);
 

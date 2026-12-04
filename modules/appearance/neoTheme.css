@@ -1,0 +1,3878 @@
+/* Shantu Neo (0.2.238-neo): unified Obsidian-Glass + Warm-Gold UI surface & layout layer. */
+
+/* Safe token fallbacks for standard light/dark themes when personal material is inactive. */
+html[data-ui-theme] {
+  --neo-surface: var(--ui-glass-surface, var(--ui-surface));
+  --neo-surface-solid: var(--ui-surface);
+  --neo-chrome: var(--ui-glass-surface, var(--ui-surface));
+  --neo-control: var(--ui-button);
+  --neo-control-hover: var(--ui-active);
+  --neo-field: var(--ui-field);
+  --neo-border: var(--ui-glass-border, var(--ui-line));
+  --neo-border-subtle: var(--ui-line);
+  --neo-toggle-bg: var(--ui-selected);
+  --neo-toggle-border: var(--ui-accent);
+  --neo-toggle-ink: var(--ui-selected-ink, var(--ui-active-ink));
+  --neo-ink: var(--ui-ink);
+  --neo-muted: var(--ui-muted);
+  --neo-heading: var(--ui-accent-ink, var(--ui-ink));
+  --neo-accent: var(--ui-accent);
+  --neo-on-accent: var(--ui-on-accent);
+  --neo-danger: var(--ui-danger);
+  --neo-radius-card: 14px;
+  --neo-radius-control: 8px;
+  --neo-blur: var(--ui-glass-filter, blur(16px) saturate(135%));
+  --neo-shadow: var(--ui-glass-shadow), inset 0 0 0 1px var(--ui-glass-border, var(--ui-line));
+}
+
+/* Shantu Neo Obsidian-Glass + Warm-Gold tokens when active personal material is enabled. */
+html[data-ui-theme][data-ui-personal-material='true'] {
+  --neo-surface: rgba(16, 20, 24, 0.72);
+  --neo-surface-solid: rgba(16, 20, 24, 0.76);
+  --neo-chrome: rgba(14, 18, 22, 0.70);
+  --neo-control: rgba(34, 38, 42, 0.82);
+  --neo-control-hover: rgba(48, 52, 56, 0.92);
+  --neo-field: rgba(12, 15, 19, 0.74);
+  --neo-border: rgba(255, 255, 255, 0.06);
+  --neo-border-subtle: transparent;
+  --neo-toggle-bg: rgba(235, 180, 50, 0.24);
+  --neo-toggle-border: transparent;
+  --neo-toggle-ink: #ffe394;
+  --neo-ink: #f5efe2;
+  --neo-muted: rgba(245, 239, 226, 0.68);
+  --neo-heading: #fec343;
+  --neo-accent: #ebb432;
+  --neo-on-accent: #221809;
+  --neo-danger: #ff7e70;
+  --neo-radius-card: 14px;
+  --neo-radius-control: 8px;
+  --neo-blur: blur(12px) saturate(130%);
+  --neo-shadow: 0 10px 28px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+/* Remap inherited --ui-* variables inside every Neo host so preset inline vars on <html>
+   never wash out text, fields, or radii while savedMaterialPreset.json stays untouched. */
+html[data-ui-theme][data-ui-personal-material='true'] :is(
+  .observatory.home-map,
+  .collection-workbench,
+  .collection-action-dialog,
+  .workbench-share-dialog,
+  .route-dialog-backdrop,
+  .place-share-backdrop,
+  .app-color-picker,
+  .floating-search,
+  .text-suggestions,
+  .route-search-results,
+  .place-search-results,
+  .photo-lightbox,
+  .layout-editor-panel,
+  .layout-mobile,
+  .friends-panel,
+  .map-comparison-ui,
+  .sky-viewer
+) {
+  --ui-surface: var(--neo-surface);
+  --ui-glass-surface: var(--neo-surface);
+  --ui-material-panel: var(--neo-surface);
+  --ui-material-favorites: var(--neo-surface-solid);
+  --ui-material-topbar: var(--neo-chrome);
+  --ui-material-bottom: var(--neo-chrome);
+  --ui-material-rail: var(--neo-chrome);
+  --ui-material-toast: var(--neo-surface-solid);
+  --ui-glass-border: var(--neo-border);
+  --ui-glass-line: var(--neo-border-subtle);
+  --ui-glass-shadow: var(--neo-shadow);
+  --ui-panel-shadow: var(--neo-shadow);
+  --ui-glass-filter: var(--neo-blur);
+  --ui-line: var(--neo-border-subtle);
+  --ui-button: var(--neo-control);
+  --ui-raised: var(--neo-control);
+  --ui-control-subtle: var(--neo-control);
+  --ui-field: var(--neo-field);
+  --ui-selected: var(--neo-toggle-bg);
+  --ui-selected-ink: var(--neo-toggle-ink);
+  --ui-active: var(--neo-toggle-bg);
+  --ui-active-ink: var(--neo-toggle-ink);
+  --ui-accent: var(--neo-accent);
+  --ui-accent-ink: var(--neo-heading);
+  --ui-on-accent: var(--neo-on-accent);
+  --ui-ink: var(--neo-ink);
+  --ui-glass-ink: var(--neo-ink);
+  --ui-button-ink: var(--neo-ink);
+  --ui-field-ink: var(--neo-ink);
+  --ui-input-ink: var(--neo-ink);
+  --ui-muted: var(--neo-muted);
+  --ui-glass-muted: var(--neo-muted);
+  --ui-input-placeholder: var(--neo-muted);
+  --ui-close: var(--neo-heading);
+  --ui-danger: var(--neo-danger);
+  --ui-radius-card: var(--neo-radius-card);
+  --ui-radius-control: var(--neo-radius-control);
+  --ui-input-radius: var(--neo-radius-control);
+  --text: var(--neo-ink);
+  --muted: var(--neo-muted);
+  --border: var(--neo-border-subtle);
+  --accent: var(--neo-accent);
+  color-scheme: dark;
+}
+
+/* ==========================================================================
+   1. Map Chrome (Topbar, Bottom Nav, Right Rails, Focus Lock, Recording)
+   ========================================================================== */
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor']::before {
+  background: var(--neo-chrome);
+  box-shadow: inset 0 -1px 0 var(--neo-border), 0 4px 16px rgba(0, 0, 0, 0.24);
+  -webkit-backdrop-filter: var(--neo-blur);
+  backdrop-filter: var(--neo-blur);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] :is(.home-topbar, .map-layer-toggle, .weather-summary) {
+  color: var(--neo-ink);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-topbar h1 {
+  color: var(--neo-heading);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-topbar input {
+  color: var(--neo-ink) !important;
+  -webkit-text-fill-color: var(--neo-ink);
+  background: transparent !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-topbar input::placeholder {
+  color: var(--neo-muted) !important;
+  -webkit-text-fill-color: var(--neo-muted);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-topbar form > button {
+  color: var(--neo-muted);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .weather-summary .summary-icon {
+  color: var(--neo-heading);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .control-dock > .map-toolbar::before {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] :is(.map-toolbar, .control-dock > .map-toolbar) {
+  background: var(--neo-chrome);
+  box-shadow: inset 0 1px 0 var(--neo-border), 0 -6px 20px rgba(0, 0, 0, 0.24);
+  border-radius: var(--neo-radius-card) var(--neo-radius-card) 0 0;
+  -webkit-backdrop-filter: var(--neo-blur);
+  backdrop-filter: var(--neo-blur);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-bottom-nav {
+  color: var(--neo-ink);
+  position: relative;
+  z-index: 1;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-bottom-nav button {
+  color: var(--neo-ink);
+  background: transparent;
+  border: 0;
+  border-radius: calc(var(--neo-radius-card) - 4px);
+  position: relative;
+  z-index: 1;
+  transition: color 180ms ease, background-color 180ms ease;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-bottom-nav-indicator {
+  display: block !important;
+  position: absolute;
+  top: -2px;
+  bottom: auto;
+  left: 0;
+  height: calc(100% + 4px);
+  background: rgba(255, 255, 255, 0.08);
+  border: 0;
+  border-radius: calc(var(--neo-radius-card) - 4px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  opacity: 0;
+  scale: 0.88;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-bottom-nav-indicator[data-visible='true'] {
+  opacity: 1;
+  scale: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-bottom-nav-indicator {
+    transition: opacity 180ms ease, scale 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-bottom-nav-indicator[data-glide='true'] {
+    transition:
+      transform 320ms cubic-bezier(0.22, 1.18, 0.36, 1),
+      width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 180ms ease,
+      scale 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-bottom-nav button[data-home-selected='true'] {
+  color: var(--neo-heading);
+  background: transparent;
+  font-weight: 650;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-bottom-nav:not(:has(.home-bottom-nav-indicator)) button[data-home-selected='true']::before {
+  inset: -2px auto -2px 50%;
+  width: 52px;
+  transform: translateX(-50%);
+  background: rgba(255, 255, 255, 0.085);
+  border: 0;
+  border-radius: calc(var(--neo-radius-card) - 3px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-bottom-nav:has(.home-bottom-nav-indicator) button[data-home-selected='true']::before {
+  content: none;
+  display: none;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-bottom-nav button[data-home-selected='true']::after {
+  content: none;
+  display: none;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-position-dock[class] {
+  border-radius: var(--neo-radius-card);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-map-actions[class],
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-position-dock::before,
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] :is(.global-focus-lock, .home-recording .home-recording-toggle)[class] {
+  background: var(--neo-chrome);
+  color: var(--neo-ink);
+  border-radius: var(--neo-radius-card);
+  box-shadow: var(--neo-shadow);
+  -webkit-backdrop-filter: var(--neo-blur);
+  backdrop-filter: var(--neo-blur);
+}
+
+/* Concentric inner radius for 3px-padded right rails: 14px outer - 3px padding = 11px inner */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] :is(.home-map-actions > button, .home-position-dock .position-dock-button) {
+  color: var(--neo-ink);
+  border-radius: calc(var(--neo-radius-card) - 3px);
+  transition: color 180ms ease, background-color 180ms ease;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-map-actions > button.dimension-button {
+  color: var(--neo-heading);
+}
+
+/* 3D / Box-Select selection changes only text colour without stacking a backing box. */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-map-actions > button[aria-pressed='true'] {
+  color: var(--neo-heading) !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-position-dock .position-dock-button:is([aria-pressed='true'], [aria-expanded='true']) {
+  background: var(--neo-toggle-bg);
+  color: var(--neo-heading);
+  box-shadow: none;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .global-focus-lock[aria-pressed='true'][class] {
+  background: var(--neo-toggle-bg);
+  color: var(--neo-heading);
+  box-shadow: var(--neo-shadow);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-recording .home-recording-toggle:not([data-recording='true'])[class] {
+  background: linear-gradient(180deg, #f7c948 0%, #e0a524 100%) !important;
+  color: var(--neo-on-accent) !important;
+  border: 0 !important;
+  font-weight: 650;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-recording .home-recording-toggle[data-recording='true'][class] {
+  background: rgba(196, 48, 42, 0.88);
+  color: #fff;
+  box-shadow: var(--neo-shadow);
+}
+
+/* ==========================================================================
+   2. Floating Panels, Popovers, Dialogs, Toasts & Shared Controls
+   ========================================================================== */
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] :is(
+  #map-control-panel.control-popover, .control-popover, .route-dialog, .route-surface,
+  .home-route-card, .home-journey-points, .home-recording-panel, .marker-workspace,
+  .pin-editor, .measurement-panel, .measurement-share, .marker-confirm, .section-panel, .section-profile.glass,
+  .raster-level-panel, .track-tools, .track-draw-tools, .selected-route-info,
+  .home-map-popup, .quick-add-card, .route-display-settings, .survey-panel,
+  .trip-photo-viewer, .place-share-panel, .offline-region-actions, .offline-download-dock,
+  .survey-workbar, .survey-dock, .object-gizmo.glass, .guidance-card, .geology-panel,
+  .area-drawing-tools, .area-editor, .area-selection, .direction-menu, .rail-detail-compact, .rally-elevation,
+  .route-edit-dock, .route-editor-dialog, .map-box-tools, .favorite-source-popup,
+  .text-suggestions, .floating-search, .route-search-results, .place-search-results,
+  .collection-action-dialog, .workbench-share-dialog, .workbench-sort-menu,
+  .app-color-picker, .industry-tools, .offline-map-progress-prompt,
+  .comparison-source-popup, .comparison-settings, .comparison-layer-window,
+  .comparison-layer-detail, .comparison-direction-menu,
+  .layer-window, .selection-tools, .map-location-settings,
+  .navigation-live-strip, .focus-live-data, .elevation-legend-compact,
+  .friends-panel:not([data-view='chat']):not([data-view='compact'])
+)[class]:not([data-embedded='true']):not(.route-display-settings--drawing),
+html[data-ui-theme][data-ui-personal-material='true'] :is(
+  .floating-search, .text-suggestions, .route-dialog, .route-search-results,
+  .place-search-results, .place-share-panel, .measurement-share, .marker-confirm,
+  .collection-action-dialog, .workbench-share-dialog, .workbench-sort-menu,
+  .app-color-picker, .map-comparison-ui .map-comparison-property
+):not([data-embedded='true']) {
+  background: var(--neo-surface);
+  color: var(--neo-ink);
+  border-color: transparent;
+  border-radius: var(--neo-radius-card);
+  box-shadow: var(--neo-shadow);
+  -webkit-backdrop-filter: var(--neo-blur);
+  backdrop-filter: var(--neo-blur);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'].control-popover:has(.route-panel) {
+  background: var(--neo-surface);
+  -webkit-backdrop-filter: var(--neo-blur);
+  backdrop-filter: var(--neo-blur);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] :is(
+  .position-status.glass[role='status'],
+  .social-map-prompt,
+  .social-inbox-alert,
+  .track-draw-hint
+)[class] {
+  background: var(--neo-surface-solid);
+  color: var(--neo-ink);
+  border-color: transparent;
+  border-radius: var(--neo-radius-card);
+  box-shadow: var(--neo-shadow);
+  -webkit-backdrop-filter: var(--neo-blur);
+  backdrop-filter: var(--neo-blur);
+}
+
+/* System/location toast: sleek single-line 24px micro pill just above bottom nav, clear of compact chat */
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .position-status.glass[role='status'][class] {
+  top: auto !important;
+  bottom: calc(var(--home-footer, 56px) + 4px) !important;
+  left: 50% !important;
+  right: auto !important;
+  transform: translateX(-50%);
+  max-width: min(300px, calc(100% - 24px)) !important;
+  min-height: 24px !important;
+  height: 24px !important;
+  padding: 2px 8px !important;
+  gap: 5px;
+  border-radius: 999px !important;
+  font-size: 10.5px !important;
+  line-height: 1.2 !important;
+  z-index: 36;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .position-status.glass[role='status'][class] > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .position-status.glass[role='status'][class] > button {
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+  min-height: 16px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-display-info > * {
+  background: var(--neo-surface-solid);
+  color: var(--neo-ink);
+  border: 0;
+  border-radius: var(--neo-radius-control);
+  box-shadow: var(--neo-shadow);
+  -webkit-backdrop-filter: var(--neo-blur);
+  backdrop-filter: var(--neo-blur);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel.control-popover[data-panel-kind='favorites'][class] {
+  background: var(--neo-surface);
+  border-radius: 0;
+  box-shadow: var(--neo-shadow);
+  -webkit-backdrop-filter: var(--neo-blur);
+  backdrop-filter: var(--neo-blur);
+}
+
+/* Keep embedded wrappers transparent so they never stack a second frosted card. */
+html[data-ui-theme][data-ui-personal-material='true'] :is(
+  .floating-search .place-search-results,
+  .observatory.home-map[data-ui-style='outdoor'] .track-tools .route-display-settings--drawing,
+  .observatory.home-map[data-ui-style='outdoor'] .guidance-card .route-display-settings[data-embedded='true'],
+  .observatory.home-map[data-ui-style='outdoor'] #map-control-panel .collections-panel.catalog-panel,
+  .observatory.home-map[data-ui-style='outdoor'] .object-gizmo.glass .object-gizmo-actions
+)[class] {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Panel headings & section titles + unified warm-gold vertical accent bar */
+html[data-ui-theme][data-ui-personal-material='true'] :is(
+  .control-popover .dock-heading h2,
+  .route-surface > header strong,
+  .route-dialog > header strong,
+  .home-map-popup > header strong,
+  .raster-level-panel > header strong,
+  .place-share-panel > header strong,
+  .collection-action-dialog > header strong,
+  .app-color-picker > header strong,
+  .route-display-settings > header strong,
+  .track-tools-display-header strong,
+  .home-route-card header strong,
+  .about-panel > header strong
+) {
+  color: var(--neo-heading);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] :is(
+  #map-control-panel > .dock-heading h2,
+  .dock-heading.map-panel-header > h2,
+  .layer-window > .dock-heading h2,
+  .saved-map-sources__header h3,
+  .friends-header:not(:has(img)) > h2,
+  .route-surface > header strong,
+  .route-dialog > header strong,
+  .home-map-popup > header strong,
+  .raster-level-panel > header strong,
+  .place-share-panel > header strong,
+  .collection-action-dialog > header strong,
+  .app-color-picker > header strong,
+  .route-display-settings > header strong,
+  .route-edit-dock .route-edit-dock-heading:not([data-edit-tools='true']) strong,
+  .about-panel > header strong,
+  .home-route-card header strong,
+  .place-search-heading-title,
+  .selection-tools-heading strong,
+  .map-box-tools-heading strong,
+  .favorites-import .workbench-heading strong,
+  .area-drawing-tools > strong,
+  .section-list > header > strong,
+  .survey-dock-heading strong,
+  .sky-head strong,
+  .track-tools-display-header strong
+) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #f7f4ec !important;
+  letter-spacing: 0.01em;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] :is(
+  #map-control-panel > .dock-heading h2,
+  .dock-heading.map-panel-header > h2,
+  .layer-window > .dock-heading h2,
+  .saved-map-sources__header h3,
+  .friends-header:not(:has(img)) > h2,
+  .route-surface > header strong,
+  .route-dialog > header strong,
+  .home-map-popup > header strong,
+  .raster-level-panel > header strong,
+  .place-share-panel > header strong,
+  .collection-action-dialog > header strong,
+  .app-color-picker > header strong,
+  .route-display-settings > header strong,
+  .route-edit-dock .route-edit-dock-heading:not([data-edit-tools='true']) strong,
+  .about-panel > header strong,
+  .home-route-card header strong,
+  .place-search-heading-title,
+  .selection-tools-heading strong,
+  .map-box-tools-heading strong,
+  .favorites-import .workbench-heading strong,
+  .area-drawing-tools > strong,
+  .section-list > header > strong,
+  .survey-dock-heading strong,
+  .sky-head strong,
+  .track-tools-display-header strong
+)::before {
+  content: '';
+  width: 3px;
+  height: 13px;
+  border-radius: 2px;
+  background: var(--neo-accent, #fec343);
+  flex: 0 0 3px;
+}
+
+/* Single-line ellipsis for secondary/panel headers & route summary title (block container required for ellipsis) */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .dock-heading.map-panel-header > h2,
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-route-card header strong {
+  display: block !important;
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-left: 10px !important;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] :is(.dock-heading.map-panel-header > h2, .home-route-card header strong)::before {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .dock-heading.map-panel-header > h2 > .map-panel-header__parent {
+  display: inline;
+  margin-right: 4px;
+  font-size: 11px;
+  opacity: 0.68;
+  white-space: nowrap;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .dock-heading.map-panel-header[data-ui-level='secondary'] > h2 {
+  font-size: 13px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .dock-heading.map-panel-header > h2 input,
+html[data-ui-theme][data-ui-personal-material='true'] #map-control-panel > .dock-heading h2 input {
+  text-overflow: ellipsis !important;
+  overflow: hidden !important;
+  white-space: nowrap !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .place-search-heading-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #f7f4ec !important;
+  letter-spacing: 0.01em;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .place-search-heading-title::before {
+  content: '';
+  width: 3px;
+  height: 13px;
+  border-radius: 2px;
+  background: var(--neo-accent, #fec343);
+  flex: 0 0 3px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .track-tools-display-header button {
+  min-height: 28px !important;
+  padding: 0 10px !important;
+  border-radius: 6px !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: #f5f2eb !important;
+}
+
+/* Consistent 32-36px close buttons across floating panels & dialogs */
+html[data-ui-theme][data-ui-personal-material='true'] :is(
+  .dock-heading,
+  .control-popover > header,
+  .route-surface > header,
+  .route-dialog > header,
+  .home-map-popup > header,
+  .raster-level-panel > header,
+  .place-share-panel > header,
+  .collection-action-dialog > header,
+  .app-color-picker > header,
+  .route-display-settings > header
+) > :is(.icon-button, .ui-panel-close, button[aria-label*='关闭']),
+html[data-ui-theme][data-ui-personal-material='true'] :is(.friends-close, .ui-panel-close) {
+  box-sizing: border-box;
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: var(--neo-radius-control);
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--neo-border-subtle);
+  color: var(--neo-heading);
+  display: grid;
+  place-items: center;
+}
+
+/* Secondary buttons inside panels & dialogs */
+html[data-ui-theme][data-ui-personal-material='true'] :is(
+  .control-popover,
+  .route-dialog,
+  .route-surface,
+  .home-route-card,
+  .home-journey-points,
+  .home-recording-panel,
+  .marker-workspace,
+  .pin-editor,
+  .measurement-panel,
+  .section-panel,
+  .section-profile,
+  .raster-level-panel,
+  .track-tools,
+  .home-map-popup,
+  .quick-add-card,
+  .route-display-settings,
+  .survey-panel,
+  .trip-photo-viewer,
+  .place-share-panel,
+  .offline-region-actions,
+  .offline-download-dock,
+  .survey-workbar,
+  .survey-dock,
+  .object-gizmo,
+  .guidance-card,
+  .geology-panel,
+  .area-drawing-tools,
+  .area-editor,
+  .area-selection,
+  .direction-menu,
+  .rail-detail-compact,
+  .favorite-source-popup,
+  .collection-action-dialog,
+  .workbench-share-dialog,
+  .app-color-picker,
+  .place-search-results
+) :is(button, summary):not(:where(
+  .switch,
+  .layer-panel-switch,
+  .map-source-link,
+  .layer-parameters-toggle,
+  .layer-help > summary,
+  .home-route-name,
+  .home-route-back,
+  .ui-panel-close,
+  .icon-button,
+  .friends-close,
+  .collection-open,
+  .workbench-item-open,
+  .workbench-visibility,
+  .workbench-check,
+  .route-danger,
+  .is-danger,
+  .pin-danger
+)) {
+  background: var(--neo-control);
+  color: var(--neo-ink);
+  border: 1px solid var(--neo-border-subtle);
+  border-radius: var(--neo-radius-control);
+}
+
+@media (hover: hover) {
+  html[data-ui-theme][data-ui-personal-material='true'] :is(
+    .control-popover,
+    .route-dialog,
+    .route-surface,
+    .home-route-card,
+    .route-edit-dock,
+    .track-tools,
+    .collection-action-dialog,
+    .friends-panel
+  ) button:hover:not(:disabled):not([aria-pressed='true']):not([aria-selected='true']):not(.is-primary):not(.route-primary):not(.route-solid):not(.friends-primary):not(.collection-primary):not(.collection-action-primary):not(.recording-start):not(.pin-save) {
+    background: var(--neo-control-hover);
+  }
+}
+
+/* Inputs, selects, textareas inside Neo surfaces */
+html[data-ui-theme][data-ui-personal-material='true'] :is(
+  .observatory.home-map,
+  .collection-workbench,
+  .collection-action-dialog,
+  .workbench-share-dialog,
+  .route-dialog-backdrop,
+  .place-share-backdrop,
+  .app-color-picker,
+  .floating-search,
+  .text-suggestions,
+  .place-search-results,
+  .photo-lightbox,
+  .layout-editor-panel,
+  .friends-panel
+) :is(
+  input:not([type='button']):not([type='submit']):not([type='reset']):not([type='hidden']):not([type='color']):not([type='range']):not([type='checkbox']):not([type='radio']):not([type='file']),
+  select,
+  textarea
+) {
+  background: var(--neo-field);
+  color: var(--neo-ink) !important;
+  -webkit-text-fill-color: var(--neo-ink);
+  border: 1px solid var(--neo-border-subtle);
+  border-radius: var(--neo-radius-control);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] :is(
+  .observatory.home-map,
+  .collection-workbench,
+  .collection-action-dialog,
+  .route-dialog-backdrop,
+  .place-share-backdrop,
+  .app-color-picker,
+  .floating-search,
+  .friends-panel
+) :is(input, textarea)::placeholder {
+  color: var(--neo-muted) !important;
+  -webkit-text-fill-color: var(--neo-muted);
+  opacity: 1;
+}
+
+/* Active toggle buttons across panels: warm amber-tinted glass, distinct from solid primary CTAs. */
+html[data-ui-theme][data-ui-personal-material='true'] :is(
+  .control-popover,
+  .route-dialog,
+  .route-surface,
+  .home-route-card,
+  .home-journey-points,
+  .marker-workspace,
+  .pin-editor,
+  .measurement-panel,
+  .section-panel,
+  .section-profile,
+  .raster-level-panel,
+  .track-tools,
+  .home-map-popup,
+  .route-display-settings,
+  .survey-panel,
+  .object-gizmo,
+  .guidance-card,
+  .favorite-source-popup,
+  .collection-action-dialog,
+  .workbench-share-dialog,
+  .app-color-picker
+) :is(
+  button[aria-pressed='true'],
+  button[aria-selected='true'],
+  button[aria-current='true'],
+  button.is-active
+) {
+  background: var(--neo-toggle-bg);
+  border: 1px solid var(--neo-toggle-border);
+  color: var(--neo-toggle-ink);
+}
+
+/* Solid amber-gold Primary CTAs (overrides primaryActions.css !important cleanly when Neo is active) */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style] :is(
+  button.is-primary,
+  button.route-primary,
+  button.collection-primary,
+  button.recording-start,
+  button.marker-primary,
+  button.marker-save,
+  button.pin-save,
+  button.route-solid,
+  button.friends-primary,
+  button.survey-primary,
+  button.offline-download-primary,
+  button[data-ui-action='primary'],
+  .track-tools[aria-label='绘制工具'] .track-tools-actions button:last-child
+):not(:disabled),
+html[data-ui-theme][data-ui-personal-material='true'] :is(
+  .collection-action-dialog,
+  .collection-workbench,
+  .route-dialog,
+  .place-share-panel,
+  .friends-panel
+) :is(
+  button.is-primary,
+  button.route-primary,
+  button.collection-primary,
+  button.collection-action-primary,
+  button.route-solid,
+  button.friends-primary,
+  button[data-ui-action='primary']
+):not(:disabled) {
+  background: linear-gradient(180deg, #f7c948 0%, #e0a524 100%) !important;
+  color: var(--neo-on-accent) !important;
+  border: 0 !important;
+  font-weight: 650;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map input[type='checkbox'] {
+  accent-color: var(--neo-accent, #fec343);
+}
+
+/* Custom Neo checkboxes in route display, sources & layer panels (exclude MapSwitch) */
+html[data-ui-theme][data-ui-personal-material='true'] :is(
+  .route-display-options,
+  .map-sources,
+  .layer-panel,
+  .control-popover
+) input[type='checkbox']:not(.map-switch > input) {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  margin: 0;
+  padding: 0;
+  border-radius: 4px !important;
+  border: 1.5px solid rgba(245, 239, 226, 0.35) !important;
+  background: rgba(12, 15, 19, 0.78) !important;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] :is(
+  .route-display-options,
+  .map-sources,
+  .layer-panel,
+  .control-popover
+) input[type='checkbox']:not(.map-switch > input):checked {
+  background: var(--neo-accent) !important;
+  border-color: var(--neo-accent) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] :is(
+  .route-display-options,
+  .map-sources,
+  .layer-panel,
+  .control-popover
+) input[type='checkbox']:not(.map-switch > input):checked::after {
+  content: '';
+  display: block;
+  width: 5px;
+  height: 9px;
+  border: solid #221809;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg) translate(-0.5px, -1px);
+}
+
+/* Sleek Neo range sliders in route-edit-dock & all panels */
+html[data-ui-theme][data-ui-personal-material='true'] :is(.observatory, .route-dialog, .collection-workbench) input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  accent-color: var(--neo-accent);
+  background: transparent;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] :is(.observatory, .route-dialog, .collection-workbench) input[type='range']::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] :is(.observatory, .route-dialog, .collection-workbench) input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: #fec343;
+  border: 2px solid #221809;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] :is(.observatory, .route-dialog, .collection-workbench) input[type='range']::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] :is(.observatory, .route-dialog, .collection-workbench) input[type='range']::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fec343;
+  border: 2px solid #221809;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+/* ==========================================================================
+   3. Track Drawing Toolbar, Selected Route Card & Route Editing Dock
+   ========================================================================== */
+
+/* Track Drawing Toolbar */
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .track-tools[aria-label='绘制工具'] {
+  width: min(312px, calc(100% - var(--edge-left, 12px) - 66px));
+  max-width: calc(100% - var(--edge-left, 12px) - 66px);
+  padding: 10px !important;
+  gap: 6px;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .track-tools[aria-label='绘制工具'] .track-drawing-style {
+  gap: 6px;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .track-tools[aria-label='绘制工具'] .track-drawing-style label {
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .track-tools[aria-label='绘制工具'] .track-drawing-style .track-color-picker {
+  flex: 0 0 34px;
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--neo-radius-control);
+  background: var(--neo-control);
+  border: 1px solid var(--neo-border-subtle);
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .track-tools[aria-label='绘制工具'] .track-drawing-style .track-color-picker > i {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .track-tools[aria-label='绘制工具'] .track-drawing-style .track-color-picker > span {
+  display: none;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .track-tools[aria-label='绘制工具'] .track-drawing-style select {
+  width: 66px;
+  min-width: 66px;
+  min-height: 34px;
+  height: 34px;
+  padding: 0 6px;
+  font-size: 12px !important;
+  background: var(--neo-field);
+  color: var(--neo-ink);
+  border: 1px solid var(--neo-border-subtle);
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .track-tools[aria-label='绘制工具'] .track-drawing-style .track-condition-input {
+  flex: 1 1 120px;
+  min-width: 110px;
+  width: auto;
+  min-height: 34px;
+  height: 34px;
+  padding: 0 8px;
+  font-size: 13px !important;
+  background: var(--neo-field);
+  color: var(--neo-ink);
+  border: 1px solid var(--neo-border-subtle);
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .track-tools[aria-label='绘制工具'] > button[aria-pressed],
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .track-tools[aria-label='绘制工具'] > button:not(.track-tools-actions button) {
+  min-height: 32px;
+  height: 32px;
+  flex: 1 1 0;
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .track-tools[aria-label='绘制工具'] > button[aria-pressed='true'] {
+  background: var(--neo-toggle-bg);
+  border: 1px solid var(--neo-toggle-border);
+  color: var(--neo-toggle-ink);
+  box-shadow: none;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .track-tools[aria-label='绘制工具'] .track-tools-actions {
+  gap: 6px;
+  margin-top: 2px;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .track-tools[aria-label='绘制工具'] .track-tools-actions button {
+  min-height: 34px;
+  height: 34px;
+  font-size: 12px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .track-draw-distance {
+  background: rgba(15, 19, 24, 0.88);
+  border: 0;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.38);
+  color: #f5efe2;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 9px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .track-draw-hint[class] {
+  background: var(--neo-chrome);
+  color: var(--neo-ink);
+  border: 0;
+  border-radius: 999px;
+  padding: 5px 10px;
+}
+
+/* Selected Route Card */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-route-card .home-route-name > span {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(254, 195, 67, 0.14);
+  color: var(--neo-heading);
+  font-size: 11px;
+  text-decoration: none;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-route-card .home-route-back {
+  background: var(--neo-control);
+  color: var(--neo-ink);
+  border: 0;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-route-card .route-action-groups [data-action-group='utilities'] :is(button, .route-removal-trigger) {
+  background: rgba(255, 255, 255, 0.07);
+  border: 0;
+  color: var(--neo-ink);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-route-card .route-action-groups [data-action-group] .route-danger {
+  color: var(--neo-danger);
+}
+
+/* Route Editing Mode: eliminate the blank blurred topbar strip */
+html[data-ui-theme] .observatory.home-map[data-route-edit='true']::before {
+  display: none;
+}
+
+/* Route Editing Dock */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] {
+  width: min(312px, calc(100% - 16px));
+  max-height: min(200px, calc(var(--shantu-visual-height, 100dvh) - var(--home-top, 0px) - var(--home-header-height, 48px) - var(--home-footer, 56px) - 32px));
+  padding: 6px 8px;
+  gap: 4px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border-radius: var(--neo-radius-card);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-edit-dock-heading,
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-edit-mode-row {
+  position: static;
+  background: transparent;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-edit-dock-heading {
+  height: 34px;
+  min-height: 34px;
+  gap: 6px;
+  margin-bottom: 0;
+  border-color: transparent;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-edit-dock-heading:not([data-edit-tools='true']) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-edit-dock-heading:not([data-edit-tools='true']) strong {
+  color: var(--neo-heading);
+  font-size: 13px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-edit-dock-heading:not([data-edit-tools='true']) .comparison-editor-position-button {
+  margin-left: auto;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-edit-name-input {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 8px;
+  font-size: 16px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-edit-heading-actions button {
+  height: 34px;
+  width: 34px;
+  min-height: 34px;
+  min-width: 34px;
+  padding: 0;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-edit-primary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-edit-primary[hidden] {
+  display: none;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-edit-mode-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  background: transparent;
+  padding: 0;
+  margin-top: 0;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-edit-mode-row button {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 4px;
+  font-size: 11.5px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] :is(.route-edit-mode-row, .route-selection-modes) button:is([aria-pressed='true'], [aria-expanded='true']) {
+  background: var(--neo-toggle-bg);
+  border: 1px solid var(--neo-toggle-border);
+  color: var(--neo-toggle-ink);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-edit-status {
+  margin: 0;
+  padding: 3px 7px;
+  min-height: 20px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--neo-muted);
+  font-size: 11px;
+  line-height: 1.3;
+  flex-shrink: 0;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-edit-actions-row {
+  display: grid;
+  grid-template-columns: 38px 38px minmax(64px, 1.2fr) minmax(52px, 1fr) minmax(56px, 1fr);
+  gap: 4px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-edit-actions-row button {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 4px;
+  font-size: 12px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-branch-toggle {
+  color: var(--neo-heading);
+  border: 0;
+  background: rgba(254, 195, 67, 0.14);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-branch-toggle[aria-pressed='true'] {
+  background: var(--neo-toggle-bg);
+  border: 0;
+  color: var(--neo-toggle-ink);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] :is(.route-edit-dock[data-view], .area-drawing-tools) button:disabled {
+  opacity: 0.56;
+  color: rgba(226, 232, 240, 0.68);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-selection-modes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 0;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-box-mode-group {
+  display: contents;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-selection-modes button {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 4px;
+  font-size: 11.5px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view='selection'] .route-selection-fields {
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: center;
+  background: var(--neo-surface);
+  border: 1px solid var(--neo-border-subtle);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view='selection'] .route-selection-fields > .track-color-picker,
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view='selection'] .route-selection-fields > .route-selection-color {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--neo-control);
+  border: 1px solid var(--neo-border-subtle);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view='selection'] .route-selection-fields > .track-color-picker > i {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.28);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view='selection'] .route-selection-fields > .track-color-picker > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view='selection'] .route-selection-fields > .track-color-picker > input[type='color'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  opacity: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-edit-sliders {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock .route-edit-colors {
+  border-top-color: var(--neo-border-subtle);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock .route-custom-color {
+  background: var(--neo-control);
+  border: 1px solid var(--neo-border-subtle);
+  color: var(--neo-ink);
+}
+
+/* ==========================================================================
+   4. P3 Polish: Collections, Layers, Routes & Tools
+   ========================================================================== */
+
+/* Collections folders: sleek Neo dark-glass cards + crisp 4px left colour accent stripe */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .collection-workbench {
+  background: var(--neo-surface);
+  color: var(--neo-ink);
+  -webkit-backdrop-filter: var(--neo-blur);
+  backdrop-filter: var(--neo-blur);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .collection-workbench .workbench-heading button {
+  background: var(--neo-control);
+  color: var(--neo-ink);
+  border: 1px solid var(--neo-border-subtle);
+  border-radius: var(--neo-radius-control);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .collection-workbench .workbench-heading .workbench-delete {
+  color: var(--neo-danger);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .collection-workbench .workbench-tree-folder {
+  border: 1px solid color-mix(in srgb, var(--folder-background, #72b7ff) 22%, rgba(255, 255, 255, 0.08));
+  background: color-mix(in srgb, var(--folder-background, #72b7ff) 12%, rgba(22, 26, 30, 0.84));
+  color: var(--neo-ink);
+  border-radius: var(--neo-radius-control);
+  margin-bottom: 4px;
+  overflow: hidden;
+  --folder-line: var(--neo-border-subtle);
+  --folder-hover: rgba(255, 255, 255, 0.08);
+  --folder-text: var(--neo-ink);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .collection-workbench .workbench-folder-heading {
+  background: color-mix(in srgb, var(--folder-background, #72b7ff) 14%, rgba(22, 26, 30, 0.88));
+  color: var(--neo-ink);
+  border-left: 0;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .collection-workbench .workbench-tree-folder > .workbench-folder-heading .workbench-item-open > svg {
+  color: var(--folder-background, var(--neo-heading));
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .collection-workbench .workbench-tree-item {
+  color: var(--neo-ink);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .collection-workbench :is(.workbench-folder-heading, .workbench-tree-item) .workbench-item-open {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .collection-workbench .workbench-visibility[aria-pressed='true'] {
+  color: var(--neo-heading);
+  background: var(--neo-toggle-bg);
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .collection-workbench .workbench-tree {
+  padding-bottom: 12px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .collections-panel .collection-row,
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .collections-panel .collection-row[style] {
+  border: 1px solid color-mix(in srgb, var(--collection-color, #72b7ff) 22%, rgba(255, 255, 255, 0.08));
+  background: color-mix(in srgb, var(--collection-color, #72b7ff) 12%, rgba(22, 26, 30, 0.84));
+  color: var(--neo-ink);
+  border-radius: var(--neo-radius-control);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .collections-panel .collection-tabs button[style] {
+  background: color-mix(in srgb, var(--collection-color, #72b7ff) 14%, rgba(22, 26, 30, 0.82));
+  color: var(--neo-ink);
+  border: 1px solid var(--neo-border-subtle);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .collections-panel .collection-tabs button[aria-pressed='true'][style] {
+  background: color-mix(in srgb, var(--collection-color, #72b7ff) 28%, rgba(22, 26, 30, 0.90));
+  border-color: transparent !important;
+  color: var(--neo-ink);
+}
+
+/* Layers panel: ensure bottom elevation notice never clips */
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .layer-window .dock-content {
+  padding-bottom: 8px;
+}
+
+/* Routes panel: unify 我的位置 & fit compact mode tabs such as 摩托车（离线） */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel .route-panel .route-edit-actions .route-current-position {
+  background: var(--neo-toggle-bg);
+  border: 1px solid var(--neo-toggle-border);
+  color: var(--neo-toggle-ink);
+  font-weight: 600;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel .route-panel .route-modes button {
+  min-height: 34px !important;
+  height: auto !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  line-height: 1.2;
+  padding: 4px 5px !important;
+  white-space: normal;
+  text-align: center;
+}
+
+/* Tools grid: span an orphan last item across the row */
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel .tool-grid > button:last-child:nth-child(3n + 1) {
+  grid-column: 1 / -1;
+}
+
+/* About panel internals */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .about-panel :is(dl, .about-platforms) {
+  background: var(--neo-control);
+  border: 1px solid var(--neo-border-subtle);
+  border-radius: var(--neo-radius-control);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .about-panel h3 {
+  color: var(--neo-heading);
+}
+
+/* ==========================================================================
+   5. Global Borderless Control Guarantee (Zero Legacy Outlines / Hover Rims)
+   ========================================================================== */
+
+html[data-ui-theme][data-ui-personal-material='true'] :is(
+  .observatory.home-map,
+  #map-control-panel,
+  .collection-workbench,
+  .collection-action-dialog,
+  .workbench-share-dialog,
+  .route-dialog-backdrop,
+  .place-share-backdrop,
+  .app-color-picker,
+  .floating-search,
+  .text-suggestions,
+  .route-search-results,
+  .place-search-results,
+  .photo-lightbox,
+  .layout-editor-panel,
+  .layout-mobile,
+  .friends-panel,
+  .map-comparison-ui
+) :is(
+  button,
+  button:hover,
+  button:active,
+  button[aria-pressed='true'],
+  button[aria-selected='true'],
+  button[aria-current='true'],
+  button[aria-expanded='true'],
+  button.is-active,
+  summary,
+  summary:hover,
+  select,
+  textarea,
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']),
+  .route-stop-block,
+  .map-file-button,
+  .import-file,
+  .gps-photo-picker,
+  .cad-file,
+  label:has(input[type='file']),
+  .route-custom-color,
+  .track-color-picker,
+  .marker-inline-field,
+  .marker-attribute-row,
+  .pin-field,
+  .pin-coordinate-row
+) {
+  border-color: transparent !important;
+}
+
+/* File-picker label buttons (照片标记、CAD、导入等): unified borderless Neo control surface */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] :is(
+  .gps-photo-picker,
+  .cad-file,
+  .photo-picker .import-file,
+  .route-import-dialog .import-file,
+  .map-file-button,
+  label:has(input[type='file'])
+) {
+  background: var(--neo-control) !important;
+  color: var(--neo-ink) !important;
+  border-color: transparent !important;
+  border-radius: var(--neo-radius-control) !important;
+}
+
+/* Secondary subpage headers (e.g. 工具 / 照片标记): flat header, no double nested box */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .control-popover > .dock-heading.map-panel-header[data-ui-level='secondary'] {
+  background: transparent !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  padding: 0 !important;
+  margin-bottom: 4px;
+  min-height: 36px;
+  height: auto;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .control-popover > .dock-heading.map-panel-header[data-ui-level='secondary'] :is(.dock-back, .icon-button) {
+  height: 34px;
+  min-height: 34px;
+  background: var(--neo-control);
+  border-radius: var(--neo-radius-control);
+  border-color: transparent !important;
+}
+
+/* Explicit ID-qualified overrides for outdoorSurfaces.css #map-control-panel rules */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel :is(
+  .tool-grid button,
+  .tool-grid button:hover,
+  .tool-grid button:active,
+  .tool-grid button:is([aria-pressed='true'], [aria-selected='true'], .is-active),
+  .route-panel .route-modes button,
+  .route-panel .route-modes button:hover,
+  .route-panel .route-modes button[aria-pressed='true'],
+  .route-panel .route-edit-actions button,
+  .route-panel .route-stop-block,
+  .map-sources button,
+  .map-sources .map-file-button
+) {
+  border-color: transparent !important;
+}
+
+/* ==========================================================================
+   6. MapSwitch, Floating Nav, Areas, GPS Photos, Industry Tools & Survey Dock
+   ========================================================================== */
+
+/* Restore absolute overlay input inside MapSwitch and unify Neo switch track */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .map-switch:not(.layer-panel-switch) {
+  background: var(--neo-control);
+  border: 0;
+  border-radius: var(--neo-radius-control);
+  min-height: 38px;
+  padding: 0 8px;
+  color: var(--neo-ink);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .layer-panel .layer-panel-switch {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 0 4px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .map-switch > input {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  margin: 0 !important;
+  opacity: 0 !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .map-switch[data-checked='true']:not(.layer-panel-switch) {
+  background: var(--neo-toggle-bg);
+  color: var(--neo-heading);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .map-switch__track {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .map-switch__track > span {
+  background: #eef3f0;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .map-switch[data-checked='true'] .map-switch__track {
+  background: var(--neo-accent, #ebb432);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .map-switch[data-checked='true'] .map-switch__track > span {
+  background: #1b1407;
+}
+
+/* Floating Navigation Controls (工具 / 悬浮小地图) */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .floating-navigation-controls {
+  gap: 8px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .floating-navigation-controls__kinds {
+  gap: 6px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .floating-navigation-controls .map-switch {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .floating-navigation-controls__modes {
+  flex: 1 1 100%;
+  display: flex;
+  padding: 3px;
+  gap: 4px;
+  background: rgba(0, 0, 0, 0.28);
+  border-radius: 10px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map #map-control-panel .floating-navigation-controls__modes > button {
+  flex: 1;
+  min-height: 32px;
+  height: 32px;
+  border-radius: 7px;
+  background: transparent !important;
+  color: var(--neo-muted);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map #map-control-panel .floating-navigation-controls__modes > button[aria-pressed='true'] {
+  background: var(--neo-toggle-bg) !important;
+  color: var(--neo-heading) !important;
+  font-weight: 600;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .floating-navigation-controls details.floating-navigation-controls__message {
+  background: transparent;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map .floating-navigation-controls details.floating-navigation-controls__message > summary {
+  min-height: 32px;
+  padding: 4px 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 8px;
+  color: var(--neo-muted);
+}
+
+/* Areas selection & drawing buttons */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] :is(.area-selection, .area-drawing-tools) button {
+  background: var(--neo-control);
+  color: var(--neo-ink);
+  min-height: 36px;
+  border-radius: var(--neo-radius-control);
+}
+
+/* GPS Photo Marker panel: primary CTA + clearly visible secondary folder picker */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .gps-photo-actions > .gps-photo-picker:first-child {
+  background: linear-gradient(180deg, #f7c948 0%, #e0a524 100%) !important;
+  color: var(--neo-on-accent) !important;
+  font-weight: 650;
+  padding: 6px 14px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .gps-photo-actions > .gps-photo-picker:not(:first-child) {
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: #f5f7f6 !important;
+  font-weight: 550;
+  padding: 6px 12px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* Industry Tools (工具 / 行业工具): segmented tabs, flat import card, prominent CTA */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .industry-mode-tabs {
+  padding: 3px;
+  background: rgba(0, 0, 0, 0.28);
+  border-radius: 10px;
+  gap: 4px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel .industry-mode-tabs > button {
+  min-height: 34px;
+  height: 34px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: transparent !important;
+  color: var(--neo-muted);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel .industry-mode-tabs > button[aria-selected='true'] {
+  background: var(--neo-toggle-bg) !important;
+  color: var(--neo-heading) !important;
+  font-weight: 600;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel .industry-import-card {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 2px 0 0 !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel .industry-file-button {
+  background: linear-gradient(180deg, #f7c948 0%, #e0a524 100%) !important;
+  color: var(--neo-on-accent) !important;
+  font-weight: 650;
+  min-height: 40px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel .industry-asset-actions button {
+  background: rgba(255, 255, 255, 0.12) !important;
+  min-height: 38px;
+}
+
+/* Survey mode: keep right-side position dock & 3D compass at normal anchors, clear of 3D/框选 & scale bar */
+html[data-ui-theme] .observatory.home-map[data-survey='true']:not([data-focus-locked='true']) .home-position-dock:not(:has(.elevation-legend-compact)) {
+  bottom: calc(var(--home-footer, 56px) + 76px);
+}
+
+html[data-ui-theme] .observatory.home-map[data-survey='true']:not([data-focus-locked='true']) .home-camera-control {
+  bottom: calc(var(--home-footer, 56px) + 6px);
+}
+
+/* Marker quick-detail card: fit natural content without unneeded scrollbar & stay clear of right rail on 360px phones */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .selection-tools.is-annotation[aria-label] {
+  width: min(296px, calc(100% - var(--home-left, 8px) - var(--home-right, 8px) - var(--home-tool-rail-width, 56px) - 14px));
+  max-height: min(360px, calc(100dvh - var(--home-top, 0px) - var(--home-header-height, 48px) - var(--home-footer, 56px) - 24px)) !important;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  background: rgba(14, 18, 24, 0.90) !important;
+  color: #f6f3ec !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  border-radius: var(--neo-radius-card) !important;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.52) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(125%) !important;
+  backdrop-filter: blur(14px) saturate(125%) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .selection-tools.is-annotation[aria-label]::-webkit-scrollbar {
+  display: none;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .selection-tools.is-annotation .selection-tools-heading {
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .selection-tools.is-annotation .selection-tools-name {
+  min-height: 30px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .selection-tools.is-annotation .selection-tools-heading > [role='status'] span {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: rgba(226, 232, 240, 0.66) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .selection-tools.is-annotation :is(span, small, .annotation-coordinate-info) {
+  color: rgba(226, 232, 240, 0.84) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .selection-tools.is-annotation .annotation-coordinate-info {
+  gap: 3px;
+  margin: 0;
+  padding: 2px 0;
+}
+
+html[data-ui-theme][data-ui-style='outdoor'] .selection-tools.is-annotation .annotation-coordinate-info-elevation,
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .selection-tools.is-annotation .annotation-coordinate-info-elevation {
+  min-height: 26px;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .selection-tools.is-annotation .annotation-coordinate-info-elevation button {
+  min-height: 26px !important;
+  height: 26px !important;
+  padding: 0 8px !important;
+  font-size: 11px !important;
+  line-height: 1 !important;
+  border-radius: 6px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .selection-tools.is-annotation :is(.selection-tools-actions, .selection-tools-route-actions) {
+  margin: 0 !important;
+  gap: 5px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .selection-tools.is-annotation :is(.selection-tools-actions, .selection-tools-route-actions) button {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 0 8px !important;
+  font-size: 12px !important;
+  border-radius: 6px !important;
+  flex: 1;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .selection-tools.is-annotation button:not(.ui-panel-close):not(.selection-tools-delete):not(.is-danger) {
+  background: rgba(255, 255, 255, 0.09) !important;
+  color: #f5f2eb !important;
+  border-color: transparent !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .selection-tools.is-annotation :is(.selection-tools-delete, .is-danger) {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 0 10px !important;
+  border-radius: 6px !important;
+  font-size: 12px !important;
+  background: rgba(248, 113, 113, 0.14) !important;
+  color: #fca5a5 !important;
+  border-color: transparent !important;
+}
+
+/* Pin editor model menu & active icon highlight */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .pin-editor .pin-model-options {
+  background: rgba(17, 21, 29, 0.98) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: 8px !important;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.72) !important;
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  padding: 6px !important;
+  gap: 4px !important;
+  max-height: 112px !important;
+  z-index: 12 !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .pin-editor .pin-model-options button {
+  background: rgba(255, 255, 255, 0.09) !important;
+  color: #f5f2eb !important;
+  border: 0 !important;
+  border-radius: 5px !important;
+  min-height: 30px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .pin-editor .pin-icon-grid button[aria-pressed='true'] {
+  background: rgba(235, 180, 50, 0.22) !important;
+  box-shadow: inset 0 0 0 1.5px #fec343 !important;
+  color: #fec343 !important;
+}
+
+/* QR Route Share modal: elevate backdrop above right rail & focus lock, fit mobile width */
+html[data-ui-theme][data-ui-personal-material='true'] .route-dialog-backdrop {
+  z-index: 95 !important;
+  background: rgba(6, 9, 14, 0.58) !important;
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .route-dialog.route-share {
+  width: min(300px, calc(100% - 32px)) !important;
+  padding: 12px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .route-dialog.route-share .route-share-actions .is-primary {
+  background: linear-gradient(180deg, #fecb4e 0%, #e5a928 100%) !important;
+  color: #161a1f !important;
+  font-weight: 700 !important;
+  border-radius: 8px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .route-dialog.route-share .route-share-actions .route-qr-file {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  position: relative !important;
+  overflow: hidden !important;
+  min-height: 36px !important;
+  padding: 0 12px !important;
+  background: rgba(255, 255, 255, 0.09) !important;
+  color: #f5f2eb !important;
+  border-radius: 8px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .route-dialog.route-share .route-share-actions .route-qr-file > input[type='file'] {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  opacity: 0 !important;
+  cursor: pointer !important;
+}
+
+/* ==========================================================================
+   Restrained Fluid Motion & Tabular Telemetry (Shantu DESIGN.md v1)
+   ========================================================================== */
+
+html[data-ui-theme] .observatory.home-map :is(
+  .focus-live-data,
+  .record-console-status,
+  .position-zoom-readout,
+  .maplibregl-ctrl-scale,
+  .home-route-card,
+  .track-elevation-summary
+) {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes neo-rec-breath {
+  0%, 100% {
+    box-shadow: var(--neo-shadow), 0 0 0 0 rgba(255, 126, 112, 0.36);
+  }
+  50% {
+    box-shadow: var(--neo-shadow), 0 0 0 5px rgba(255, 126, 112, 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-recording .home-recording-toggle[data-recording='true'][class] {
+    animation: neo-rec-breath 2.2s ease-in-out infinite;
+  }
+
+  @keyframes neo-dock-swap {
+    0% {
+      opacity: 0.35;
+      translate: 0 5px;
+    }
+    100% {
+      opacity: 1;
+      translate: 0 0;
+    }
+  }
+
+  html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel > .dock-content {
+    animation: neo-dock-swap 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+/* Subpage surface, transition & tabular telemetry unification */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] :is(
+  .quick-add-card,
+  .area-drawing-tools,
+  .map-box-tools,
+  .pin-confirm-card,
+  .area-delete-confirm
+)[class] {
+  background: var(--neo-surface);
+  color: var(--neo-ink);
+  border-radius: var(--neo-radius-card);
+  box-shadow: var(--neo-shadow);
+  -webkit-backdrop-filter: var(--neo-blur);
+  backdrop-filter: var(--neo-blur);
+  border-color: transparent;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] :is(
+  .tool-grid > button,
+  .route-modes button,
+  .industry-mode-tabs > button,
+  .collection-workbench .workbench-tree-folder,
+  .collections-panel .collection-row,
+  .pin-icon-grid button,
+  .pin-color-grid button,
+  .layer-row
+) {
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+html[data-ui-theme] .observatory.home-map :is(
+  .route-stats,
+  .route-metrics,
+  .home-route-metrics,
+  .recording-summary,
+  .navigation-statistics,
+  .measurement-panel,
+  .section-panel
+) {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+   Stitch-Aligned Route Planning Card (路线规划 / 起点→终点)
+   ========================================================================== */
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'].control-popover:has(.route-panel) {
+  background: rgba(15, 19, 25, 0.86) !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+  padding: 10px 11px 9px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] > .dock-content {
+  padding: 0 !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel {
+  gap: 8px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] > .dock-heading:not(.map-panel-header) {
+  height: auto !important;
+  min-height: 28px !important;
+  padding: 0 0 6px !important;
+  margin: 0 !important;
+  border-bottom: 0 !important;
+  align-items: center;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] > .dock-heading h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px !important;
+  font-weight: 650 !important;
+  line-height: 1.3 !important;
+  color: #f7f4ec !important;
+  letter-spacing: 0.01em;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] > .dock-heading h2::before {
+  content: '';
+  width: 3px;
+  height: 13px;
+  border-radius: 2px;
+  background: var(--neo-accent);
+  flex: 0 0 3px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] > .dock-heading .icon-button.ui-panel-close {
+  background: transparent !important;
+  color: var(--neo-heading) !important;
+  border: 0 !important;
+  opacity: 0.88;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel :is(.route-modes, .route-summary-modes) {
+  display: grid !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  align-items: stretch;
+  gap: 3px !important;
+  padding: 3px !important;
+  margin: 0 !important;
+  background: rgba(8, 11, 15, 0.56) !important;
+  border: 1px solid rgba(255, 255, 255, 0.06) !important;
+  border-radius: 10px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel :is(.route-modes, .route-summary-modes) button {
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  border-radius: 7px !important;
+  color: rgba(226, 232, 240, 0.66) !important;
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  line-height: 1.2 !important;
+  min-height: 34px !important;
+  height: auto !important;
+  padding: 4px 2px !important;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  white-space: normal;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel :is(.route-modes, .route-summary-modes) button[aria-pressed='true'] {
+  background: rgba(235, 180, 50, 0.16) !important;
+  border: 1px solid rgba(235, 180, 50, 0.52) !important;
+  color: #fec343 !important;
+  font-weight: 650 !important;
+  box-shadow: inset 0 1px 0 rgba(254, 195, 67, 0.14) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-next-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 18px !important;
+  padding: 0 2px !important;
+  margin: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  color: rgba(226, 232, 240, 0.64) !important;
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  line-height: 1.35 !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-next-step::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--neo-accent);
+  flex: 0 0 5px;
+  opacity: 0.9;
+}
+
+@keyframes neo-position-flash {
+  0% {
+    background: rgba(254, 195, 67, 0.28);
+    border-color: #fec343;
+    box-shadow: 0 0 0 3px rgba(254, 195, 67, 0.30), 0 4px 16px rgba(254, 195, 67, 0.24);
+    color: #fef08a;
+  }
+  45% {
+    background: rgba(235, 180, 50, 0.16);
+    border-color: rgba(254, 195, 67, 0.72);
+    box-shadow: 0 0 0 1px rgba(254, 195, 67, 0.18);
+    color: #fde68a;
+  }
+  100% {
+    background: rgba(235, 180, 50, 0.10);
+    border-color: rgba(235, 180, 50, 0.34);
+    box-shadow: none;
+    color: #fde68a;
+  }
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-next-step.is-position-flash,
+.route-next-step.is-position-flash {
+  padding: 5px 8px !important;
+  border-radius: 8px !important;
+  border: 1px solid rgba(235, 180, 50, 0.34) !important;
+  background: rgba(235, 180, 50, 0.10) !important;
+  color: #fde68a !important;
+  animation: neo-position-flash 1.1s ease-out;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-stop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0 !important;
+  padding: 3px 4px !important;
+  background: rgba(8, 11, 15, 0.56) !important;
+  border: 1px solid rgba(255, 255, 255, 0.06) !important;
+  border-radius: 11px !important;
+  position: relative;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-stop-block {
+  position: relative;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 8px !important;
+  padding: 2px 3px !important;
+  box-shadow: none !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-stop-block.is-next:not(.is-picking) {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-stop-block:is(.is-active, .is-picking, :focus-within) {
+  background: rgba(235, 180, 50, 0.10) !important;
+  box-shadow: none !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-stop-block:is(.is-active, .is-picking, :focus-within) input {
+  background: transparent !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-stop-block + .route-stop-block::before {
+  content: '';
+  position: absolute;
+  left: 32px;
+  right: 8px;
+  top: 0;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.06);
+  pointer-events: none;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-stop-block:not(:last-of-type)::after {
+  content: '';
+  position: absolute;
+  left: 13px;
+  transform: translateX(-0.5px);
+  top: 30px;
+  bottom: -10px;
+  width: 1px;
+  border-left: 1px dashed rgba(255, 255, 255, 0.22);
+  pointer-events: none;
+  z-index: 0;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-stop-row {
+  min-height: 36px !important;
+  gap: 5px !important;
+  position: relative;
+  z-index: 1;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-stop-row input {
+  height: 36px !important;
+  min-height: 36px !important;
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 4px !important;
+  font-size: 16px !important;
+  color: #f5f2eb !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-stop-row input::placeholder {
+  font-size: 13px;
+  color: rgba(203, 213, 225, 0.50) !important;
+  -webkit-text-fill-color: rgba(203, 213, 225, 0.50);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-dot {
+  position: relative;
+  inset: auto !important;
+  inset-inline: auto !important;
+  z-index: 1;
+  width: 20px !important;
+  height: 20px !important;
+  flex: 0 0 20px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  font-size: 10px !important;
+  line-height: 1 !important;
+  font-weight: 700 !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-dot.start {
+  background: rgba(52, 211, 153, 0.18) !important;
+  color: #34d399 !important;
+  box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.42);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-dot.end {
+  background: rgba(235, 180, 50, 0.18) !important;
+  color: #fec343 !important;
+  box-shadow: inset 0 0 0 1px rgba(235, 180, 50, 0.45);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-dot.via {
+  background: rgba(148, 163, 184, 0.18) !important;
+  color: #cbd5e1 !important;
+  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.35);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .stop-pick {
+  height: 26px !important;
+  min-height: 26px !important;
+  width: auto !important;
+  min-width: 46px !important;
+  padding: 0 6px !important;
+  border-radius: 7px !important;
+  background: rgba(235, 180, 50, 0.10) !important;
+  color: #fec343 !important;
+  gap: 3px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .stop-drag {
+  width: 24px !important;
+  min-width: 24px !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  color: rgba(255, 255, 255, 0.32) !important;
+  background: transparent !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-edit-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px !important;
+  overflow: visible !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-edit-actions button {
+  flex: 1 1 auto;
+  min-width: 0 !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  border-radius: 9px !important;
+  padding: 0 5px !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid rgba(255, 255, 255, 0.07) !important;
+  color: rgba(240, 243, 246, 0.88) !important;
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  white-space: nowrap !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-edit-actions .route-current-position {
+  background: rgba(235, 180, 50, 0.14) !important;
+  border: 1px solid rgba(235, 180, 50, 0.34) !important;
+  color: #fec343 !important;
+  font-weight: 600 !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-primary,
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-summary button.is-primary {
+  width: 100%;
+  height: 40px !important;
+  min-height: 40px !important;
+  border-radius: 10px !important;
+  background: linear-gradient(180deg, #f6c94c 0%, #e0a626 100%) !important;
+  color: #14181c !important;
+  border: 0 !important;
+  font-size: 13.5px !important;
+  font-weight: 700 !important;
+  box-shadow: 0 6px 16px rgba(235, 180, 50, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.32) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-provider-note {
+  margin: 0 !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-provider-note summary {
+  min-height: 22px !important;
+  padding: 0 2px !important;
+  font-size: 11px !important;
+  color: rgba(203, 213, 225, 0.52) !important;
+  background: transparent !important;
+  border: 0 !important;
+}
+
+/* ==========================================================================
+   Right Rail Sculpted Instrument Accents
+   ========================================================================== */
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-map-actions[class],
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-position-dock::before {
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.07) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-position-dock .position-direction-button {
+  position: relative;
+  margin-top: 2px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-position-dock .position-direction-button::before {
+  content: '';
+  position: absolute;
+  left: 9px;
+  right: 9px;
+  top: -2px;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.09);
+  pointer-events: none;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-position-dock .position-locate-button {
+  position: relative;
+  margin-top: 3px;
+  border-radius: 12px !important;
+  background: radial-gradient(circle at 50% 42%, rgba(235, 180, 50, 0.14) 0%, rgba(7, 10, 14, 0.72) 72%) !important;
+  border: 1px solid rgba(235, 180, 50, 0.34) !important;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.52), 0 0 10px rgba(235, 180, 50, 0.14) !important;
+  color: #fec343 !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-position-dock .position-locate-button svg {
+  color: #fec343;
+  filter: drop-shadow(0 0 5px rgba(235, 180, 50, 0.36));
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-position-dock .position-locate-button small {
+  color: #f6d57a;
+  font-weight: 600;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-position-dock .position-locate-button[aria-pressed='true'] {
+  background: linear-gradient(180deg, #f6c94c 0%, #dda222 100%) !important;
+  border: 1px solid rgba(255, 232, 163, 0.55) !important;
+  color: #14181c !important;
+  box-shadow: 0 0 0 2px rgba(10, 13, 18, 0.72), 0 4px 14px rgba(235, 180, 50, 0.34) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-position-dock .position-locate-button[aria-pressed='true'] svg,
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .home-position-dock .position-locate-button[aria-pressed='true'] small {
+  color: #14181c !important;
+  filter: none !important;
+  font-weight: 700;
+}
+
+/* ==========================================================================
+   Polish: Workbench Tags, Layer Window Padding & Grouped Map Sources
+   ========================================================================== */
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tags {
+  gap: 4px !important;
+  padding: 2px 6px !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tags > button,
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tags > button:hover,
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tags > button:active,
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tags > button[aria-pressed='true'] {
+  background: transparent !important;
+  border: 0 !important;
+  border-right: 0 !important;
+  box-shadow: none !important;
+  color: rgba(226, 232, 240, 0.78);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tags > button[aria-pressed='true'] {
+  color: #fec343 !important;
+  font-weight: 650;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tags > button[aria-pressed='true']::after {
+  content: none !important;
+  display: none !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tags > button::before {
+  inset: 4px 0 !important;
+  border-radius: 8px !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid transparent !important;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+@media (hover: hover) {
+  html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tags > button:hover:not(:disabled)::before {
+    background: rgba(255, 255, 255, 0.12) !important;
+  }
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tags > button:active:not(:disabled)::before {
+  background: rgba(255, 255, 255, 0.16) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tags > button[aria-pressed='true']::before {
+  background: rgba(235, 180, 50, 0.16) !important;
+  border: 1px solid rgba(235, 180, 50, 0.48) !important;
+  box-shadow: inset 0 1px 0 rgba(254, 195, 67, 0.14) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .map-layer-control .layer-window.control-popover {
+  --map-panel-max-height: min(580px, calc(100dvh - 132px)) !important;
+  max-height: min(580px, calc(100dvh - 132px)) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .map-layer-control .layer-window.control-popover .dock-content {
+  padding: 2px 10px 14px 2px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .map-layer-control .layer-window .map-status {
+  margin: 6px 0 0 !important;
+  padding: 7px 9px !important;
+  border-radius: 9px;
+  background: rgba(8, 11, 15, 0.50);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  color: rgba(203, 213, 225, 0.72);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='sources'] > .dock-content {
+  padding-right: 10px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .saved-map-sources__group {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 2px 0 6px !important;
+  gap: 6px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .saved-map-sources__group h4 {
+  color: rgba(203, 213, 225, 0.62) !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  padding: 0 2px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .saved-map-sources__group .saved-map-sources__list {
+  gap: 8px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .saved-map-sources__item {
+  background: rgba(8, 11, 15, 0.56) !important;
+  border: 1px solid rgba(255, 255, 255, 0.07) !important;
+  border-radius: 10px !important;
+  padding: 6px !important;
+  gap: 5px 4px !important;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .saved-map-sources__item:has(.saved-map-sources__choice[aria-pressed='true']) {
+  background: rgba(235, 180, 50, 0.08) !important;
+  border-color: rgba(235, 180, 50, 0.45) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .saved-map-sources__choice {
+  background: rgba(255, 255, 255, 0.05) !important;
+  border: 0 !important;
+  border-radius: 7px !important;
+  padding: 4px 8px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .saved-map-sources__choice[aria-pressed='true'] {
+  background: rgba(235, 180, 50, 0.16) !important;
+  color: #fec343 !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .saved-map-sources__favorite {
+  background: rgba(255, 255, 255, 0.05) !important;
+  border: 0 !important;
+  border-radius: 7px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .saved-map-sources__favorite[aria-pressed='true'] {
+  background: rgba(235, 180, 50, 0.16) !important;
+  border: 1px solid rgba(235, 180, 50, 0.45) !important;
+  color: #fec343 !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .saved-map-sources__remove {
+  background: rgba(239, 83, 71, 0.10) !important;
+  border: 0 !important;
+  border-radius: 7px !important;
+  padding: 0 7px !important;
+  font-size: 11px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .saved-map-sources__health-actions {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  padding: 5px 0 0 !important;
+  gap: 5px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .saved-map-sources__health-actions button {
+  flex: 1 1 auto;
+  min-height: 28px !important;
+  height: 28px !important;
+  padding: 0 7px !important;
+  border-radius: 7px !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  border: 1px solid rgba(255, 255, 255, 0.06) !important;
+  color: rgba(226, 232, 240, 0.80) !important;
+  font-size: 11px !important;
+}
+
+/* ===== B2: Route Result Summary Cabin & Warm-Gold Primary CTA ===== */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel .route-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel .route-summary .route-summary-modes {
+  background: rgba(8, 11, 16, 0.72) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  border-radius: 10px !important;
+  padding: 3px !important;
+  gap: 3px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel .route-summary .route-summary-modes > button {
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  border-radius: 7px !important;
+  color: rgba(240, 236, 228, 0.72) !important;
+  min-height: 34px !important;
+  font-weight: 500;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel .route-summary .route-summary-modes > button[aria-pressed='true'] {
+  background: rgba(235, 180, 50, 0.16) !important;
+  border: 1px solid rgba(235, 180, 50, 0.48) !important;
+  color: #fec343 !important;
+  font-weight: 700 !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel .route-summary .route-summary-metrics {
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  align-items: center;
+  background: rgba(8, 11, 16, 0.62) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  border-radius: 10px !important;
+  padding: 8px 4px !important;
+  gap: 0 !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel .route-summary .route-summary-metric {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 0 4px;
+  text-align: center;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel .route-summary .route-summary-metric + .route-summary-metric {
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel .route-summary .route-summary-metric > strong,
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel .route-summary .route-summary-metric > span {
+  color: #f6f3ec !important;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel .route-summary .route-summary-metric > small {
+  color: rgba(203, 213, 225, 0.62) !important;
+  font-size: 10px;
+  line-height: 12px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel .route-summary button.is-primary {
+  background: linear-gradient(180deg, #fecb4e 0%, #e5a928 100%) !important;
+  border: 1px solid rgba(255, 228, 152, 0.65) !important;
+  color: #161a1f !important;
+  font-weight: 700 !important;
+  border-radius: 10px !important;
+  box-shadow: 0 4px 14px rgba(235, 180, 50, 0.28) !important;
+}
+
+/* ===== B3: Collections Workbench Folder Card Hierarchy ===== */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tree-list {
+  display: block;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  padding: 6px 8px 12px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tree-content {
+  display: block;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tree-folder {
+  position: relative;
+  background: rgba(16, 20, 27, 0.86) !important;
+  color: #f5f2eb !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  border-radius: 10px !important;
+  overflow: hidden;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.24);
+  margin-bottom: 6px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tree-folder:has(> .workbench-tree-folder, > .workbench-tree-item)::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: 40px;
+  bottom: 8px;
+  width: 1.5px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--folder-background, #ebb432) 48%, rgba(255, 255, 255, 0.14));
+  pointer-events: none;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tree-folder .workbench-tree-folder {
+  margin: 5px 6px 5px 18px !important;
+  border-radius: 8px !important;
+  border: 1px solid rgba(255, 255, 255, 0.07) !important;
+  background: rgba(11, 14, 20, 0.78) !important;
+  box-shadow: none !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tree-folder .workbench-tree-folder:has(> .workbench-tree-folder, > .workbench-tree-item)::after {
+  left: 7px;
+  top: 37px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tree-folder .workbench-tree-folder > .workbench-folder-heading {
+  min-height: 33px !important;
+  border-left: 0 !important;
+  background: color-mix(in srgb, var(--folder-background, #ebb432) 13%, rgba(20, 25, 33, 0.88)) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tree-content > .workbench-tree-item {
+  margin-bottom: 6px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tree-content > :last-child {
+  margin-bottom: 0;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-folder-heading {
+  height: auto !important;
+  min-height: 36px !important;
+  padding-inline: 6px;
+  background: color-mix(in srgb, var(--folder-background, #ebb432) 16%, rgba(22, 27, 35, 0.92)) !important;
+  color: #f6f3ec !important;
+  border-left: 0 !important;
+  box-shadow: inset 0 -1px rgba(255, 255, 255, 0.06) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-folder-heading .workbench-item-open > svg {
+  color: var(--folder-background, #fec343) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-folder-label {
+  width: 100%;
+  min-width: 0;
+  align-items: center !important;
+  gap: 6px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-folder-label > small {
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.10);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: rgba(245, 242, 235, 0.88);
+  font-size: 10px;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tree-folder > .workbench-tree-item {
+  position: relative;
+  height: auto !important;
+  min-height: 34px !important;
+  margin: 0 6px 4px 18px !important;
+  padding-left: 8px !important;
+  border-radius: 7px !important;
+  background: rgba(11, 14, 20, 0.54) !important;
+  color: #e9e4da !important;
+  box-shadow: inset 0 -1px rgba(255, 255, 255, 0.05) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench .workbench-tree-folder > .workbench-tree-item:last-child {
+  margin-bottom: 6px !important;
+  box-shadow: none !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .collection-workbench :is(.workbench-folder-heading, .workbench-tree-item).is-active {
+  background: rgba(235, 180, 50, 0.14) !important;
+  box-shadow: inset 0 0 0 1px rgba(235, 180, 50, 0.28) !important;
+}
+
+/* ===== N1: Obsidian Navigation Guidance Card + Turn Cabin ===== */
+@keyframes neo-offroute-bar-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.48; }
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card {
+  border-radius: 14px !important;
+  padding: 6px 8px 7px 11px !important;
+  background: rgba(14, 18, 24, 0.88) !important;
+  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.07) !important;
+  backdrop-filter: blur(14px) saturate(120%);
+  -webkit-backdrop-filter: blur(14px) saturate(120%);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card[data-expanded='true'] {
+  max-height: min(440px, calc(100dvh - var(--home-top) - var(--home-header-height) - var(--home-footer) - var(--safe-bottom, 0px) - 20px)) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3.5px;
+  border-radius: 0 4px 4px 0;
+  background: #fec343;
+  pointer-events: none;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card[data-status='off-route']::before {
+  background: #ffb052;
+  animation: neo-offroute-bar-pulse 1.5s ease-in-out infinite;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card[data-status='waiting']::before {
+  background: rgba(148, 163, 184, 0.72);
+}
+
+/* Tactical Azimuth Compass Tape (Option B) */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-compass-tape {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  height: 28px;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: rgba(10, 14, 20, 0.78);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card .guidance-compass-tape {
+  margin: -6px -8px 4px -11px;
+  z-index: 1;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-compass-tape.route-preview-compass-tape {
+  position: absolute;
+  z-index: 9;
+  top: calc(var(--home-top) + var(--home-header-height) + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(210px, calc(100vw - 140px));
+  margin: 0;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  pointer-events: none;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-compass-readout {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -44%);
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 15px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgba(14, 18, 24, 0.94);
+  border: 1px solid rgba(254, 195, 67, 0.42);
+  color: #fec343;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-compass-notch {
+  color: #fec343;
+  font-size: 8px;
+  line-height: 1;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-compass-viewport {
+  position: relative;
+  width: 100%;
+  height: 22px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-compass-ticks {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  color: rgba(226, 232, 240, 0.78);
+  font-size: 9px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-compass-tick {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  pointer-events: none;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-compass-tick-mark {
+  display: block;
+  width: 1px;
+  height: 4px;
+  background: rgba(203, 213, 225, 0.36);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-compass-tick[data-tick='medium'] .guidance-compass-tick-mark {
+  height: 5px;
+  background: rgba(226, 232, 240, 0.56);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-compass-tick[data-tick='cardinal'] .guidance-compass-tick-mark {
+  width: 1.5px;
+  height: 5px;
+  background: rgba(246, 243, 236, 0.85);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-compass-tick-label {
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  color: rgba(226, 232, 240, 0.78);
+  white-space: nowrap;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-compass-tick[data-north='true'] .guidance-compass-tick-mark {
+  background: #fec343;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-compass-tick[data-north='true'] .guidance-compass-tick-label,
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-compass-ticks [data-north='true'] {
+  color: #fec343;
+  font-weight: 700;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-compact-primary {
+  gap: 8px !important;
+  padding: 2px 2px 4px !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-maneuver-icon {
+  flex: 0 0 40px !important;
+  width: 40px !important;
+  height: 40px !important;
+  border-radius: 11px !important;
+  background: rgba(235, 180, 50, 0.16) !important;
+  border: 1px solid rgba(235, 180, 50, 0.48) !important;
+  color: #fec343 !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card[data-status='off-route'] .guidance-maneuver-icon {
+  background: rgba(255, 176, 82, 0.18) !important;
+  border-color: rgba(255, 176, 82, 0.56) !important;
+  color: #ffb052 !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-maneuver-distance {
+  color: #ffffff !important;
+  font-size: 22px !important;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-maneuver-text {
+  color: rgba(245, 242, 235, 0.90) !important;
+  font-weight: 500;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-remaining-line {
+  color: rgba(203, 213, 225, 0.72) !important;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card .navigation-telemetry--compact {
+  background: rgba(7, 10, 14, 0.58) !important;
+  border: 1px solid rgba(255, 255, 255, 0.07) !important;
+  border-radius: 8px !important;
+  padding: 4px 6px !important;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card .guidance-status-pill {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: rgba(235, 180, 50, 0.12);
+  border: 1px solid rgba(235, 180, 50, 0.28);
+  color: #fde68a;
+  font-size: 11px;
+  line-height: 1.25;
+  margin-bottom: 4px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card .guidance-metrics-strip,
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card .guidance-content dl {
+  background: rgba(7, 10, 14, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 8px;
+  padding: 5px 8px;
+  margin: 4px 0;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card .guidance-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 6px;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card .guidance-actions button {
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #f6f3ec;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card .guidance-actions button svg {
+  flex: 0 0 auto;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card .guidance-actions button .guidance-action-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.15;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card .guidance-actions button .guidance-action-copy strong {
+  font-size: 12px;
+  color: #f6f3ec;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card .guidance-actions button .guidance-action-copy small {
+  font-size: 10px;
+  color: rgba(203, 213, 225, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card .guidance-actions button.guidance-action-accent {
+  background: rgba(235, 180, 50, 0.14);
+  border-color: rgba(235, 180, 50, 0.34);
+  color: #fde68a;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card .guidance-actions button.guidance-action-accent .guidance-action-copy strong {
+  color: #fde68a;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card .guidance-actions button.guidance-action-danger {
+  background: rgba(220, 38, 38, 0.14);
+  border-color: rgba(248, 113, 113, 0.34);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card .guidance-actions button.guidance-action-danger .guidance-action-copy strong {
+  color: #fca5a5;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card .guidance-actions button.guidance-action-danger .guidance-action-copy small {
+  color: rgba(252, 165, 165, 0.78);
+}
+
+/* ===== N2: Frosted Obsidian Left Navigation Progress Rail ===== */
+@keyframes neo-progress-thumb-glow {
+  0%, 100% {
+    box-shadow: 0 0 0 2px rgba(254, 195, 67, 0.30), 0 2px 6px rgba(0, 0, 0, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(254, 195, 67, 0.16), 0 2px 8px rgba(254, 195, 67, 0.35);
+  }
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-progress-rail {
+  width: 40px !important;
+  padding: 7px 4px !important;
+  gap: 4px !important;
+  border-radius: 18px !important;
+  background: rgba(14, 18, 24, 0.88) !important;
+  border: 1px solid rgba(255, 255, 255, 0.10) !important;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+  backdrop-filter: blur(12px) saturate(120%);
+  -webkit-backdrop-filter: blur(12px) saturate(120%);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-progress-end > span {
+  color: #34d399 !important;
+  font-weight: 700;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-progress-track {
+  width: 4px !important;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.14) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-progress-fill {
+  border-radius: 999px !important;
+  background: linear-gradient(to top, #c88d18, #fec343) !important;
+  opacity: 1 !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-progress-thumb {
+  width: 10px !important;
+  height: 10px !important;
+  background: #fec343 !important;
+  border: 2px solid #ffffff !important;
+  box-shadow: 0 0 0 3px rgba(254, 195, 67, 0.28), 0 2px 6px rgba(0, 0, 0, 0.55);
+  animation: neo-progress-thumb-glow 2.2s ease-in-out infinite;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-progress-distance {
+  color: rgba(245, 242, 235, 0.86) !important;
+  font-size: 8.5px !important;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ===== N3: Immersive Forward Navigation Cockpit HUD (Option B) ===== */
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'][data-nav-cockpit='forward']:not(:has(.guidance-card[data-expanded='true']))::before {
+  content: none !important;
+  display: none !important;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'][data-nav-cockpit='forward']:not(:has(.guidance-card[data-expanded='true'])) :is(
+  .home-topbar,
+  .map-layer-control,
+  .weather-summary,
+  .control-dock > .map-toolbar,
+  .home-bottom-nav,
+  .home-map-actions,
+  .map-canvas .maplibregl-ctrl-scale,
+  .map-canvas .native-map-scale,
+  .home-position-dock,
+  .home-camera-control,
+  .home-recording,
+  .position-status,
+  .navigation-elevation
+) {
+  display: none !important;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'][data-nav-cockpit='forward']:not(:has(.guidance-card[data-expanded='true'])) .global-focus-lock {
+  left: 12px !important;
+  bottom: calc(76px + var(--safe-bottom, 0px)) !important;
+  width: auto !important;
+  min-width: 44px !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 9px !important;
+  flex-direction: row !important;
+  gap: 4px !important;
+  border-radius: 999px !important;
+  background: rgba(14, 18, 24, 0.78) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  color: #f6f3ec !important;
+  font-size: 11px !important;
+  line-height: 1 !important;
+  opacity: 0.78;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36) !important;
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'][data-nav-cockpit='forward']:not(:has(.guidance-card[data-expanded='true'])) .global-focus-lock[aria-pressed='true'] {
+  opacity: 0.94;
+  color: #fec343 !important;
+  border-color: rgba(254, 195, 67, 0.42) !important;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'][data-nav-cockpit='forward']:not(:has(.guidance-card[data-expanded='true'])) .global-focus-lock small {
+  font-size: 10px;
+  color: rgba(226, 232, 240, 0.78);
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'][data-nav-cockpit='forward'] .guidance-card[data-cockpit='forward'] {
+  top: 10px !important;
+  left: 12px !important;
+  right: 12px !important;
+  width: auto !important;
+  max-width: none !important;
+  padding: 0 !important;
+  gap: 0 !important;
+  border-radius: 14px !important;
+  overflow: hidden !important;
+  background: rgba(14, 18, 24, 0.84) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.46) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(130%);
+  backdrop-filter: blur(16px) saturate(130%);
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'][data-nav-cockpit='forward'] .guidance-card[data-cockpit='forward']::before {
+  display: none !important;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'][data-nav-cockpit='forward'] .guidance-card[data-cockpit='forward'] .guidance-cockpit-top {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  min-height: 36px;
+  padding: 6px 38px 4px;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'][data-nav-cockpit='forward'] .guidance-card[data-cockpit='forward'] .guidance-cockpit-headline {
+  color: #f6f3ec;
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'][data-nav-cockpit='forward'] .guidance-card[data-cockpit='forward'] .guidance-cockpit-headline em {
+  font-style: normal;
+  color: #fec343;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'][data-nav-cockpit='forward'] .guidance-card[data-cockpit='forward'] .guidance-cockpit-top .guidance-expand {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  border: 0;
+  background: transparent;
+  color: rgba(246, 243, 236, 0.72);
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'][data-nav-cockpit='forward'] .guidance-card[data-cockpit='forward'] .guidance-compass-tape {
+  margin: 0 !important;
+  width: 100%;
+  height: 36px;
+  justify-content: center;
+  background: rgba(7, 10, 14, 0.44);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 0;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'][data-nav-cockpit='forward'] .guidance-card[data-cockpit='forward'] .guidance-compass-readout {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -44%);
+  z-index: 3;
+  height: auto;
+  background: rgba(14, 18, 24, 0.94);
+  border: 1px solid rgba(254, 195, 67, 0.44);
+  padding: 2px 7px;
+  border-radius: 5px;
+  color: #fec343;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.15;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.52);
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'][data-nav-cockpit='forward'] .guidance-card[data-cockpit='forward'] .guidance-compass-viewport {
+  height: 24px;
+  margin-top: 1px;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .guidance-cockpit-waypoint {
+  position: absolute;
+  z-index: 8;
+  top: 96px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 120px);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(14, 18, 24, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+  color: #f6f3ec;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .guidance-cockpit-waypoint span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .guidance-cockpit-waypoint em {
+  font-style: normal;
+  color: #fec343;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .guidance-cockpit-waypoint::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 1.5px;
+  height: 14px;
+  background: linear-gradient(to bottom, rgba(254, 195, 67, 0.78), transparent);
+  pointer-events: none;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'][data-nav-cockpit='forward']:not(:has(.guidance-card[data-expanded='true'])) .guidance-progress-rail {
+  top: 102px !important;
+  bottom: calc(112px + var(--safe-bottom, 0px)) !important;
+  left: 10px !important;
+  height: auto !important;
+  width: 34px !important;
+  border-radius: 18px !important;
+  background: rgba(14, 18, 24, 0.76) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  padding: 10px 4px !important;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42) !important;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .guidance-cockpit-dock {
+  position: absolute;
+  z-index: 10;
+  left: 12px;
+  right: 12px;
+  bottom: calc(14px + var(--safe-bottom, 0px));
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: none;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .guidance-cockpit-telemetry {
+  pointer-events: auto;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: center;
+  padding: 10px 10px;
+  border-radius: 22px;
+  background: rgba(14, 18, 24, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .guidance-cockpit-telemetry > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 0 4px;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .guidance-cockpit-telemetry > div + div {
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .guidance-cockpit-telemetry small {
+  font-size: 11px;
+  line-height: 1.2;
+  color: rgba(203, 213, 225, 0.72);
+  white-space: nowrap;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .guidance-cockpit-telemetry strong {
+  max-width: 100%;
+  font-size: 16px;
+  line-height: 1.2;
+  font-weight: 700;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .guidance-cockpit-actions {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .guidance-cockpit-mode {
+  min-width: 84px;
+  height: 42px;
+  padding: 0 14px;
+  border-radius: 21px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: rgba(14, 18, 24, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f6f3ec;
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.44);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  cursor: pointer;
+}
+
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .guidance-cockpit-stop {
+  min-width: 84px;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 22px;
+  background: rgba(34, 15, 18, 0.88);
+  border: 1.5px solid rgba(239, 68, 68, 0.48);
+  color: #f87171;
+  font-size: 15px;
+  font-weight: 700;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.44), inset 0 0 0 1px rgba(248, 113, 113, 0.16);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  cursor: pointer;
+}
+
+/* ===== N4: Selected Route Bottom Obsidian Card & Elevation Chart ===== */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .selected-route-info {
+  background: rgba(14, 18, 24, 0.90) !important;
+  border: 1px solid rgba(255, 255, 255, 0.10) !important;
+  border-radius: 14px !important;
+  color: #f5f2eb !important;
+  gap: 5px !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+  backdrop-filter: blur(14px) saturate(120%);
+  -webkit-backdrop-filter: blur(14px) saturate(120%);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .route-elevation-profile svg text {
+  fill: rgba(235, 230, 220, 0.78) !important;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .selected-route-point {
+  border-top: 0 !important;
+  border: 1px solid rgba(235, 180, 50, 0.28) !important;
+  border-radius: 8px !important;
+  background: rgba(235, 180, 50, 0.10) !important;
+  padding: 4px 8px !important;
+  color: #f6f3ec !important;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .selected-route-point b {
+  color: #fec343 !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .selected-route-info dl {
+  background: rgba(7, 10, 14, 0.56) !important;
+  border: 1px solid rgba(255, 255, 255, 0.07) !important;
+  border-radius: 8px !important;
+  padding: 5px 6px !important;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .selected-route-info dt {
+  color: rgba(203, 213, 225, 0.65) !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .selected-route-info dd {
+  color: #f6f3ec !important;
+}
+
+/* ===== N5: Minimalist Grounded Pin Bubbles (Tight-fit Obsidian Pill + Thin Stem + Ellipse Halo) ===== */
+@keyframes neo-pin-body-pop {
+  0% {
+    transform: translateY(3px) scale(0.92);
+  }
+  55% {
+    transform: translateY(-6px) scale(1.06);
+  }
+  100% {
+    transform: translateY(-4px) scale(1.03);
+  }
+}
+
+@keyframes neo-pin-body-float {
+  0%, 100% {
+    transform: translateY(-4px) scale(1.03);
+  }
+  50% {
+    transform: translateY(-6.5px) scale(1.04);
+  }
+}
+
+@keyframes neo-pin-stem-pop {
+  0% {
+    height: 10px;
+  }
+  55% {
+    height: 19px;
+  }
+  100% {
+    height: 17px;
+  }
+}
+
+@keyframes neo-pin-stem-float {
+  0%, 100% {
+    height: 17px;
+  }
+  50% {
+    height: 19.5px;
+  }
+}
+
+@keyframes neo-marker-sonar-ellipse {
+  0% {
+    transform: translate(-50%, 50%) scale(0.75);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(-50%, 50%) scale(2.15);
+    opacity: 0;
+  }
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .annotation-marker.is-point[data-presentation='label']:not(.is-teammate) {
+  min-width: 0 !important;
+  min-height: 0 !important;
+  overflow: visible !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .annotation-marker.is-point[data-presentation='label']:not(.is-teammate)::before {
+  display: none;
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translate(-50%, 50%);
+  width: 28px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--marker-color, #ebb432) 68%, transparent);
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.56) 0%, rgba(0, 0, 0, 0.16) 65%, transparent 100%);
+  pointer-events: none;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .annotation-marker.is-point[data-presentation='label']:not(.is-teammate)::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translate(-50%, 50%);
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--marker-color, #ebb432);
+  border: 1px solid #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+  z-index: 1;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .annotation-marker.is-point[data-presentation='label']:not(.is-teammate) .annotation-marker-visual {
+  display: flex !important;
+  flex-direction: column;
+  align-items: center;
+  padding-bottom: 12px !important;
+  transform: none !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .annotation-marker.is-point[data-presentation='label']:not(.is-teammate) .annotation-marker-visual::after {
+  width: 1.5px !important;
+  height: 13px !important;
+  border: 0 !important;
+  background: var(--marker-color, #ebb432) !important;
+  bottom: 0 !important;
+  left: 50%;
+  transform: translateX(-50%);
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
+  z-index: 0;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .annotation-marker.is-point[data-presentation='label']:not(.is-teammate) .annotation-marker-body {
+  position: relative;
+  z-index: 1;
+  width: max-content !important;
+  min-width: 0 !important;
+  max-width: 150px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px !important;
+  min-height: 24px !important;
+  padding: 2px 9px 2px 2px !important;
+  border-radius: 999px !important;
+  background: rgba(13, 17, 23, 0.88) !important;
+  border: 1.5px solid var(--marker-color, #ebb432) !important;
+  color: #f6f3ec !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  line-height: 16px !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .annotation-marker.is-point[data-presentation='label']:not(.is-teammate):active .annotation-marker-body {
+  transform: scale(0.93);
+  transition: transform 90ms ease;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .annotation-marker.is-point[data-presentation='label']:not(.is-teammate) .annotation-marker-body > svg {
+  width: 18px !important;
+  height: 18px !important;
+  flex: 0 0 18px;
+  padding: 3px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--marker-color, #ebb432) 34%, rgba(255, 255, 255, 0.08)) !important;
+  color: color-mix(in srgb, var(--marker-color, #ebb432) 55%, #ffffff) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--marker-color, #ebb432) 58%, transparent);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .annotation-marker.is-point.is-selected[data-presentation='label']:not(.is-teammate) {
+  z-index: 6 !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .annotation-marker.is-point.is-selected[data-presentation='label']:not(.is-teammate) .annotation-marker-visual {
+  transform: none !important;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .annotation-marker.is-point.is-selected[data-presentation='label']:not(.is-teammate) .annotation-marker-visual::after {
+  width: 1.8px !important;
+  height: 17px !important;
+  background: var(--marker-color, #ebb432) !important;
+  box-shadow: 0 0 6px color-mix(in srgb, var(--marker-color, #ebb432) 70%, transparent);
+  animation:
+    neo-pin-stem-pop 360ms cubic-bezier(0.22, 1.35, 0.36, 1) forwards,
+    neo-pin-stem-float 2.4s ease-in-out 360ms infinite;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .annotation-marker.is-point.is-selected[data-presentation='label']:not(.is-teammate) .annotation-marker-body {
+  background: color-mix(in srgb, var(--marker-color, #ebb432) 16%, rgba(13, 17, 23, 0.92)) !important;
+  border-color: var(--marker-color, #ebb432) !important;
+  color: #ffffff !important;
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.56),
+    0 0 0 2px color-mix(in srgb, var(--marker-color, #ebb432) 48%, transparent),
+    0 0 14px color-mix(in srgb, var(--marker-color, #ebb432) 34%, transparent) !important;
+  animation:
+    neo-pin-body-pop 360ms cubic-bezier(0.22, 1.35, 0.36, 1) forwards,
+    neo-pin-body-float 2.4s ease-in-out 360ms infinite;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .annotation-marker.is-point.is-selected[data-presentation='label']:not(.is-teammate) .annotation-marker-body > svg {
+  background: var(--marker-color, #ebb432) !important;
+  color: var(--marker-ink, #14181f) !important;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .annotation-marker.is-point.is-selected[data-presentation='label']:not(.is-teammate)::before {
+  display: block;
+  width: 30px;
+  height: 11px;
+  border: 1.5px solid var(--marker-color, #ebb432);
+  background: radial-gradient(ellipse at center, color-mix(in srgb, var(--marker-color, #ebb432) 34%, transparent) 0%, transparent 72%);
+  animation: neo-marker-sonar-ellipse 1.5s cubic-bezier(0.18, 0.85, 0.35, 1) infinite;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .annotation-marker.is-point.is-selected[data-presentation='label']:not(.is-teammate)::after {
+  width: 5px;
+  height: 5px;
+  border: 1.25px solid #ffffff;
+  background: var(--marker-color, #ebb432);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--marker-color, #ebb432) 45%, transparent), 0 2px 6px rgba(0, 0, 0, 0.72);
+}
+
+/* ===== C1: Restrained Fluid Micro-Interactions ===== */
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] :is(.navigation-telemetry, .guidance-maneuver-distance, .route-summary-metrics, .selected-route-info dl) {
+  font-variant-numeric: tabular-nums;
+}
+
+:where(html[data-ui-theme]) :where(.observatory.home-map[data-ui-style='outdoor']) button {
+  touch-action: manipulation;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] :is(
+    .home-topbar button,
+    .home-bottom-nav button,
+    .home-map-actions button,
+    .route-panel button,
+    .route-summary button,
+    .guidance-card button,
+    .saved-map-sources button,
+    .layer-window button,
+    .friends-popover button,
+    .workbench-heading button,
+    .workbench-tags button
+  ) {
+    transition:
+      background-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+      color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+/* ===== Unified Sliding Active Pill (.neo-sliding-pill) ===== */
+html[data-ui-theme] [data-neo-sliding-track='true'] {
+  position: relative;
+}
+
+html[data-ui-theme] [data-neo-sliding-track='true'] > button {
+  position: relative;
+  z-index: 1;
+}
+
+html[data-ui-theme] [data-neo-sliding-track='true'] > .neo-sliding-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  pointer-events: none;
+  z-index: 0;
+  border-radius: var(--neo-radius-control, 8px);
+  background: var(--neo-toggle-bg, var(--ui-selected));
+  border: 1px solid color-mix(in srgb, var(--neo-accent, var(--ui-accent, #ebb432)) 48%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  opacity: 0;
+  scale: 0.92;
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] [data-neo-sliding-track='true'] > .neo-sliding-pill {
+  background: rgba(235, 180, 50, 0.16);
+  border: 1px solid rgba(235, 180, 50, 0.48);
+  box-shadow: inset 0 1px 0 rgba(254, 195, 67, 0.14);
+}
+
+html[data-ui-theme] :is(
+  .route-modes,
+  .route-summary-modes,
+  .industry-mode-tabs,
+  .floating-navigation-controls__modes,
+  .friends-tabs
+)[data-neo-sliding-track='true'] > .neo-sliding-pill {
+  border-radius: 7px;
+}
+
+html[data-ui-theme] .sky-mode[data-neo-sliding-track='true'] > .neo-sliding-pill {
+  border-radius: var(--sky-control-radius, var(--neo-radius-control, 8px));
+}
+
+html[data-ui-theme] .workbench-tags[data-neo-sliding-track='true'] > .neo-sliding-pill {
+  border-radius: 8px;
+}
+
+html[data-ui-theme] [data-neo-sliding-track='true'] > .neo-sliding-pill[data-visible='true'] {
+  opacity: 1;
+  scale: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-ui-theme] [data-neo-sliding-track='true'] > .neo-sliding-pill {
+    transition:
+      opacity 160ms ease,
+      scale 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  html[data-ui-theme] [data-neo-sliding-track='true'] > .neo-sliding-pill[data-glide='true'] {
+    transition:
+      transform 300ms cubic-bezier(0.22, 1.18, 0.36, 1),
+      width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+      height 240ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 160ms ease,
+      scale 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+/* Suppress static active backdrop/border/shadow on pill-tracked tabs while keeping text/icon color */
+html[data-ui-theme] :is(
+  .observatory.home-map,
+  .collection-workbench,
+  .route-dialog,
+  .friends-panel,
+  .map-comparison-ui,
+  .sky-viewer
+) [data-neo-sliding-track='true'][data-neo-sliding-active='true'] > button:is([aria-pressed='true'], [aria-selected='true'], [data-active='true'], [aria-current='true'], [aria-current='page'], .active):not([data-collection-tab='region']):not([data-collection-tab='regions']),
+html[data-ui-theme] .observatory.home-map #map-control-panel.control-popover :is(
+  .route-panel .route-modes,
+  .route-panel .route-summary-modes,
+  .route-summary .route-summary-modes,
+  .industry-mode-tabs,
+  .floating-navigation-controls__modes,
+  .favorites-import .favorites-import-tabs,
+  .map-source-tabs
+)[data-neo-sliding-track='true'][data-neo-sliding-active='true'] > button:is([aria-pressed='true'], [aria-selected='true'], [data-active='true'], [aria-current='true'], [aria-current='page'], .active):not([data-collection-tab='region']):not([data-collection-tab='regions']) {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+html[data-ui-theme] .collection-workbench .workbench-tags[data-neo-sliding-track='true'][data-neo-sliding-active='true'] > button[aria-pressed='true']:not([data-collection-tab='region']):not([data-collection-tab='regions'])::before,
+html[data-ui-theme] .observatory.home-map .collection-workbench .workbench-tags[data-neo-sliding-track='true'][data-neo-sliding-active='true'] > button[aria-pressed='true']:not([data-collection-tab='region']):not([data-collection-tab='regions'])::before,
+html[data-ui-theme] .observatory.home-map .measurement-tabs[data-neo-sliding-track='true'][data-neo-sliding-active='true'] > button[aria-pressed='true']::after {
+  content: none !important;
+  display: none !important;
+}
+
+@keyframes neo-native-pin-sonar {
+  0% {
+    transform: translate(-50%, -50%) scale(0.42);
+    opacity: 0.92;
+  }
+  70% {
+    transform: translate(-50%, -50%) scale(1.18);
+    opacity: 0.28;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.42);
+    opacity: 0;
+  }
+}
+
+.native-pin-selected-pulse {
+  position: absolute;
+  width: 32px;
+  height: 11px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%) scale(0.42);
+  transform-origin: center center;
+  pointer-events: none;
+  border: 1.75px solid var(--marker-color, #ebb432);
+  background: radial-gradient(ellipse at center, color-mix(in srgb, var(--marker-color, #ebb432) 32%, transparent) 0%, transparent 74%);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--marker-color, #ebb432) 48%, transparent);
+  animation: neo-native-pin-sonar 1.5s cubic-bezier(0.18, 0.85, 0.35, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.native-selected-pin-overlay .native-selected-pin-marker {
+  position: absolute !important;
+  left: 0;
+  top: 0;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  pointer-events: none !important;
+  will-change: transform;
+}
+
+.native-selected-pin-overlay .native-selected-pin-marker .annotation-marker-body {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: color-mix(in srgb, var(--marker-color, #ebb432) 18%, rgba(13, 17, 23, 0.94)) !important;
+  will-change: transform;
+}
+
+.native-selected-pin-overlay .native-selected-pin-marker.is-selected .annotation-marker-body,
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .native-selected-pin-overlay .native-selected-pin-marker.annotation-marker.is-point.is-selected[data-presentation='label']:not(.is-teammate) .annotation-marker-body {
+  background: color-mix(in srgb, var(--marker-color, #ebb432) 18%, rgba(13, 17, 23, 0.94)) !important;
+}
+
+.native-selected-pin-overlay .native-selected-pin-marker:not(.is-selected) .annotation-marker-body,
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .native-selected-pin-overlay .native-selected-pin-marker.annotation-marker.is-point[data-presentation='label']:not(.is-teammate):not(.is-selected) .annotation-marker-body {
+  background: rgba(13, 17, 23, 0.94) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-card[data-status='off-route']::before,
+  html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .guidance-progress-thumb,
+  html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] #map-control-panel[data-panel-kind='route'] .route-panel .route-next-step.is-position-flash,
+  .route-next-step.is-position-flash,
+  html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .annotation-marker.is-point.is-selected[data-presentation='label']:not(.is-teammate) .annotation-marker-body,
+  html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .annotation-marker.is-point.is-selected[data-presentation='label']:not(.is-teammate) .annotation-marker-visual::after,
+  html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .annotation-marker.is-point.is-selected[data-presentation='label']:not(.is-teammate)::before {
+    animation: none !important;
+  }
+
+  .native-pin-selected-pulse {
+    animation: none !important;
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0.72;
+  }
+
+  html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .annotation-marker.is-point.is-selected[data-presentation='label']:not(.is-teammate) .annotation-marker-body {
+    transform: translateY(-4px) scale(1.03);
+  }
+
+  html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .annotation-marker.is-point.is-selected[data-presentation='label']:not(.is-teammate) .annotation-marker-visual::after {
+    height: 17px !important;
+  }
+
+  html[data-ui-theme] [data-neo-sliding-track='true'] > .neo-sliding-pill,
+  html[data-ui-theme] [data-neo-sliding-track='true'] > .neo-sliding-pill[data-glide='true'] {
+    transition: none;
+  }
+}

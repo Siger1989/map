@@ -102,6 +102,7 @@ test('progress rail stays a narrow vertical line and no longer auto-switches to 
   assert.match(cardCss, /:has\(\.guidance-card\[data-expanded='true'\]\) \.guidance-progress-rail\s*\{\s*display:none/s);
   const component = await readFile('modules/guidance/GuidanceProgressRail.tsx', 'utf8');
   assert.doesNotMatch(component, /ResizeObserver|isCompact|is-compact/);
+  assert.match(component, /<span>走 \{shortDistance\(progress\)\}<\/span>\s*<span>余 \{shortDistance\(remaining\)\}<\/span>/);
 });
 
 test('navigation display settings replace card data and return to expanded navigation', async t => {
@@ -159,24 +160,32 @@ test('navigation display settings replace card data and return to expanded navig
   let cameraCalls = 0;
   for (const cameraMode of ['top', 'forward']) {
     await render({ guidance: waiting, cameraWaiting: true, cameraMode, onFirstPerson: () => { cameraCalls++; }, motionNotice: '等待新定位，运动方向保持不变' });
-    const visibleState = host.querySelector(cameraMode === 'top' ? '.guidance-compact-context [role="status"]' : '.guidance-compact-primary [role="status"]');
-    assert.equal(visibleState?.textContent, waiting.departureMessage, 'collapsed navigation retains the specific departure failure in both views');
+    if (cameraMode === 'top') {
+      assert.equal(host.querySelector('.guidance-compact-context [role="status"]')?.textContent, waiting.departureMessage, 'collapsed top navigation retains the specific departure failure');
+    } else {
+      assert.equal(host.querySelector('.guidance-card')?.getAttribute('data-cockpit'), 'forward');
+      assert.equal(host.querySelector('.guidance-cockpit-headline')?.textContent, '距终点 880 米 · 等待GPS');
+    }
     assert.equal(host.querySelector('[data-testid="compact-telemetry"]'), null, 'waiting replaces empty speed placeholders');
     assert.equal(host.querySelector('.guidance-expand')?.getAttribute('aria-expanded'), 'false', 'the reason is visible without opening details');
     assert.equal(host.querySelector('.guidance-maneuver-icon'), null, 'waiting must not invent a direction arrow');
     const camera = host.querySelector('.guidance-first-person');
-    assert.equal(camera.textContent, cameraMode === 'forward' ? '前视' : '俯视');
+    assert.equal(camera.textContent, '俯视');
     assert.match(camera.title, /定位就绪后跟随/);
     await act(async () => camera.click());
   }
   assert.equal(cameraCalls, 2, 'both labeled views still use the real camera callback');
   const turning = makeGuidance();
   turning.instruction = { text: '前方右转', distance: 80 };
-  await render({ guidance: turning, cameraMode: 'forward' });
-  assert.ok(host.querySelector('.guidance-maneuver-icon .lucide-corner-up-right'), 'a known turn retains its maneuver arrow');
+  await render({ guidance: turning, cameraMode: 'forward', bearing: 18 });
+  assert.equal(host.querySelector('.guidance-cockpit-headline')?.textContent, '前方 80米 · 前方右转 · 距终点 880 米', 'forward cockpit shows maneuver distance, instruction and target distance in one line');
+  assert.equal(host.querySelector('.guidance-compass-readout')?.textContent, '018°');
+  assert.equal(host.querySelector('.guidance-compass-notch')?.textContent, '▾');
+  assert.equal(host.querySelector('[data-north="true"] .guidance-compass-tick-label')?.textContent, 'N');
   turning.instruction = { text: '前往道路接入点', distance: 80 };
-  await render({ guidance: turning, cameraMode: 'forward' });
-  assert.equal(host.querySelector('.guidance-maneuver-icon'), null, 'unknown instructions do not get a default heading arrow');
+  await render({ guidance: turning, cameraMode: 'forward', bearing: 5 });
+  assert.equal(host.querySelector('.guidance-maneuver-icon'), null, 'cockpit does not render oversized maneuver icons');
+  assert.equal(host.querySelector('[data-north="true"] .guidance-compass-tick-label'), null, 'cardinal label within 13 degrees of center readout is suppressed');
   waiting.session.departurePending = false;
   await render({ guidance: waiting, cameraWaiting: true, motionNotice: '等待新定位，运动方向保持不变' });
   assert.equal(host.querySelector('.guidance-compact-context [role="status"]')?.textContent, '等待当前位置…', 'camera waiting must not suppress the generic location reason either');
@@ -247,11 +256,11 @@ test('navigation display settings replace card data and return to expanded navig
   let retryCalls = 0;
   departure.retry = () => { retryCalls++; };
   await render({ guidance: departure });
-  const originPlan = [...host.querySelectorAll('.guidance-actions button')].find(button => button.textContent.includes('先去路线起点'));
+  const originPlan = [...host.querySelectorAll('.guidance-actions button')].find(button => button.textContent.includes('前往起点'));
   assert.ok(originPlan, 'pending departure exposes a route-to-origin action');
   assert.equal(originPlan.title, '当前位置 → 原路线起点；不会改写原路线');
-  assert.match(host.querySelector('.guidance-departure-note')?.textContent, /先去起点.*保留途经点/);
-  assert.equal([...host.querySelectorAll('.guidance-actions button')].find(button => button.textContent.includes('从当前位置重算'))?.disabled, false,
+  assert.equal(host.querySelector('.guidance-departure-note'), null);
+  assert.equal([...host.querySelectorAll('.guidance-actions button')].find(button => button.textContent.includes('重算路线'))?.disabled, false,
     'planning to the destination remains available while access to the original start is pending');
   await act(async () => originPlan.click());
   assert.equal(retryCalls, 1, 'planning to the original start uses the existing retry function');
@@ -259,7 +268,7 @@ test('navigation display settings replace card data and return to expanded navig
   let replanCalls = 0;
   destinationPlan.replan = () => { replanCalls++; };
   await render({ guidance: destinationPlan });
-  const toDestination = [...host.querySelectorAll('.guidance-actions button')].find(button => button.textContent.includes('从当前位置重算'));
+  const toDestination = [...host.querySelectorAll('.guidance-actions button')].find(button => button.textContent.includes('重算路线'));
   assert.equal(toDestination.title, '从当前位置重新规划，保留未到途经点和原终点，不改写原路线');
   await act(async () => toDestination.click());
   assert.equal(replanCalls, 1, 'destination replanning keeps the existing replan function');
@@ -269,6 +278,7 @@ test('navigation display settings replace card data and return to expanded navig
   assert.equal(host.querySelector('[data-testid="compact-telemetry"]'), null, 'expanded details use the original telemetry slot without duplicating compact data');
   assert.ok(host.querySelector('[data-testid="guidance-travelled"]'), 'ordinary expansion shows route data');
   assert.ok(host.querySelector('.guidance-actions button[aria-label="导航路线显示设置"]'), 'expanded actions remain directly in the card without a separate scroll gate');
+  assert.equal(host.querySelector('.guidance-actions button[aria-label="导航路线显示设置"] small')?.textContent, '颜色 · 粗细 · 坡度');
 
   await act(async () => host.querySelector('[aria-label="导航路线显示设置"]').click());
   assert.equal(displayCalls, 1, 'the display action asks the parent to provide the embedded panel');

@@ -47,11 +47,11 @@ internal object NativeContourVectorGeometry {
     const val SOURCE_MAX_ZOOM = 13
     const val SOURCE_TILE_SIZE = 256
     const val TILE_CACHE_SIZE = 40
-    const val NETWORK_CONCURRENCY = 4
+    const val NETWORK_CONCURRENCY = 6
     val CONTENT_CACHE_BYTES: Long
         get() = NativeRenderMemoryBudget.contourCapacityBytes(Runtime.getRuntime().maxMemory())
-    const val MAX_PREPARED_TILES = 2
-    const val ADMIT_BYTES_PER_FRAME = 2 * 1024 * 1024
+    const val MAX_PREPARED_TILES = 4
+    const val ADMIT_BYTES_PER_FRAME = 6 * 1024 * 1024
     const val MINOR_WIDTH = 0.45f
     const val MAJOR_WIDTH = 1.05f
     const val LINE_OPACITY = 0.8f
@@ -416,7 +416,7 @@ internal class NativeContourLayer(
         if (generationQueue.activeCount >= NativeContourVectorGeometry.MAX_PREPARED_TILES) return
         // All SDK jobs from this cut must register before any generation slot is awarded.
         // Otherwise the first edge coroutine could win before the centre job even registers.
-        if (generationQueue.registeredCount < pendingTileCount) return
+        if (generationQueue.activeCount == 0 && generationQueue.registeredCount < pendingTileCount) return
         val focus = viewStyle.focusPx ?: TileScreenPoint(rc.viewport.width / 2.0, rc.viewport.height / 2.0)
         var deferredByBudget = 0
         generationQueue.dispatch { tile ->

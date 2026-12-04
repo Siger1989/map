@@ -1,5 +1,6 @@
 import { metresBetween, type PlannedRoute } from "../navigation/types.ts";
 import type { ManualTrack } from "../tracks/drawing.ts";
+import { normalizeTrackStyle } from "../tracks/style.ts";
 import { interpolateJourneyCoordinates, journeyBearing, journeyDestination, JOURNEY_CAMERA_NORTH_DEG, JOURNEY_CAMERA_HEIGHT_M, JOURNEY_CAMERA_LAG_M, limitCameraOffset, normalizeJourneyCameraDistance } from "./journeyCamera.ts";
 import { createJourneyGimbal, JOURNEY_GIMBAL_RADIUS_SECONDS } from "./journeyGimbal.ts";
 import { indexJourneyTurns, journeyCameraHeading, type JourneyTurn } from "./journeyHeadingProfile.ts";
@@ -13,12 +14,14 @@ export interface SkyJourneyPoint {
   coordinates: SkyJourneyCoordinate;
   elevationM?: number | null;
   timeMs?: number | null;
+  edgeColor?: string | null;
 }
 
 export interface SkyJourney {
   name: string;
   segments: readonly (readonly SkyJourneyPoint[])[];
   durationSeconds?: number;
+  defaultColor?: string | null;
 }
 
 interface JourneyPlaybackPoint extends SkyJourneyPoint {
@@ -87,23 +90,64 @@ export function requestSkyJourney(journey: SkyJourney) {
 }
 
 
+function normalizeHexColor(color: string | null | undefined): string | null {
+  return typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : null;
+}
+
+export function journeyEdgeColorAt(segment: JourneyPlaybackSegment, stationM: number): string | null {
+  const { points } = segment;
+  if (!points.length) return null;
+  if (points.length === 1) return points[0].edgeColor ?? null;
+  if (stationM <= segment.startDistanceM) return points[0].edgeColor ?? null;
+  if (stationM >= segment.endDistanceM) return points[points.length - 2].edgeColor ?? null;
+  let lo = 0;
+  let hi = points.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >>> 1;
+    if (points[mid].distanceM <= stationM) lo = mid;
+    else hi = mid - 1;
+  }
+  const index = Math.min(lo, points.length - 2);
+  return points[index].edgeColor ?? null;
+}
+
 export function savedTrackSkyJourney(track: ManualTrack): SkyJourney {
+  const hasStyleColor = !!normalizeHexColor(track.style?.color);
+  const hasEdgeColors = Array.isArray(track.edgeColors) &&
+    track.edgeColors.some(row => Array.isArray(row) && row.some(c => normalizeHexColor(c) !== null));
+  const defaultColor = hasStyleColor || hasEdgeColors
+    ? normalizeTrackStyle(track.style).color
+    : null;
   return {
     name: track.name,
-    segments: track.segments.map((segment, part) => segment.map((coordinates, index) => ({
-      coordinates,
-      elevationM: track.samples?.[part]?.[index]?.altitude ?? null,
-      timeMs: track.samples?.[part]?.[index]?.time ?? null,
-    }))),
+    ...(defaultColor ? { defaultColor } : {}),
+    segments: track.segments.map((segment, part) => segment.map((coordinates, index) => {
+      const edgeColor = defaultColor
+        ? (index < segment.length - 1
+            ? normalizeHexColor(track.edgeColors?.[part]?.[index]) ?? defaultColor
+            : index > 0
+              ? normalizeHexColor(track.edgeColors?.[part]?.[index - 1]) ?? defaultColor
+              : defaultColor)
+        : null;
+      return {
+        coordinates,
+        elevationM: track.samples?.[part]?.[index]?.altitude ?? null,
+        timeMs: track.samples?.[part]?.[index]?.time ?? null,
+        ...(edgeColor ? { edgeColor } : {}),
+      };
+    })),
   };
 }
 
 export function plannedRouteSkyJourney(route: PlannedRoute, name: string): SkyJourney {
+  const defaultColor = normalizeHexColor(route.style?.color);
   const segments: SkyJourneyPoint[][] = [];
   const sources = route.segments?.length
     ? route.segments
     : (route.roadLegs?.length ? route.roadLegs : [route.coordinates]).map(coordinates => ({ kind: "road", coordinates }));
   let previous: SkyJourneyPoint[] | undefined;
+  const toPoint = (coordinates: SkyJourneyCoordinate): SkyJourneyPoint =>
+    defaultColor ? { coordinates, edgeColor: defaultColor } : { coordinates };
   for (const source of sources) {
     // Temporary direct connections between disconnected saved tracks are not traversed.
     if (route.geometryKind === "track" && source.kind === "access") {
@@ -114,13 +158,18 @@ export function plannedRouteSkyJourney(route: PlannedRoute, name: string): SkyJo
     if (!first) continue;
     const last = previous?.at(-1)?.coordinates;
     if (previous && last && first[0] === last[0] && first[1] === last[1]) {
-      previous.push(...source.coordinates.slice(1).map(coordinates => ({ coordinates })));
+      previous.push(...source.coordinates.slice(1).map(toPoint));
     } else {
-      previous = source.coordinates.map(coordinates => ({ coordinates }));
+      previous = source.coordinates.map(toPoint);
       segments.push(previous);
     }
   }
-  return { name: route.name?.trim() || name, segments, durationSeconds: route.duration };
+  return {
+    name: route.name?.trim() || name,
+    segments,
+    durationSeconds: route.duration,
+    ...(defaultColor ? { defaultColor } : {}),
+  };
 }
 
 function isValidPoint(point: SkyJourneyPoint): boolean {

@@ -483,6 +483,7 @@ export function SkyViewer({
             observer={observer}
             terrain={terrain}
             events={solarDay.data?.value.events ?? []}
+            currentSky={sky}
             timeZone={zone}
             width={size.width}
             height={size.height}

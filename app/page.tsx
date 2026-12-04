@@ -79,6 +79,7 @@ import { usesSentinel, usesTianditu, SENTINEL_MAXZOOM, SENTINEL_NAME } from '@/m
 import { tiandituBase, TIANDITU_LAYERS } from '@/modules/cartography/tianditu';
 import { ControlDock, type ControlPanel } from '@/modules/controls/ControlDock';
 import { FriendsPanel } from '@/modules/social/FriendsPanel';
+import { SocialRailButton } from '@/modules/social/SocialRailButton';
 import { chatNotifications, useHomeInbox } from '@/modules/social/useHomeInbox';
 import { readSocialProfile, SOCIAL_IDENTITY_CHANGED } from '@/modules/social/client';
 import { TeamMapIndicators } from '@/modules/social/TeamMapIndicators';
@@ -101,18 +102,22 @@ import { useFloatingNavigation } from '@/modules/guidance/useFloatingNavigation'
 import { FloatingNavigationControls } from '@/modules/guidance/FloatingNavigationControls';
 import { navigationStartPlace } from '@/modules/guidance/routeStart';
 import { RouteDisconnectedError, RouteEndpointRequiredError, trackNavigation } from '@/modules/guidance/savedRoute';
-import { useGuidanceWorkflow } from '@/modules/workbench/useGuidanceWorkflow';
+import {
+  shouldClearRouteDiagnostic,
+  useGuidanceWorkflow,
+} from '@/modules/workbench/useGuidanceWorkflow';
 import { RouteShare } from '@/modules/routeShare/RouteShare';
 import { RouteQrReader } from '@/modules/routeShare/RouteQrReader';
 import type { DirectionMode, PositionFix } from '@/modules/position/types';
-import type { RoutePlace } from '@/modules/navigation/types';
-import { estimatedPlanningPosition, planningFix, planningFixIssue } from '@/modules/position/planningFix';
+import type { Endpoint, RoutePlace } from '@/modules/navigation/types';
+import { estimatedPlanningPosition, planningFix } from '@/modules/position/planningFix';
 import { reliableGpsFix } from '@/modules/guidance/session';
 import {
   sharePlanned,
   shareTrack,
   type ShareRoute,
 } from '@/modules/routeShare/data';
+import { CompassTape } from '@/modules/guidance/CompassTape';
 import { GuidanceCard } from '@/modules/guidance/GuidanceCard';
 import { GuidanceProgressRail } from '@/modules/guidance/GuidanceProgressRail';
 import { navigationCloseZoom, OUTDOOR_CONTOUR_PITCH } from '@/modules/guidance/forwardCamera';
@@ -762,25 +767,12 @@ export default function Home() {
   const chatWithTeammate = useCallback((person: {id: string; name: string}) => {
     if (person.id !== team.self) openSocialChat({ peer: person.id, name: person.name, teamId: team.membership?.teamId ?? undefined });
   }, [team.self, team.membership?.teamId, openSocialChat]);
-  const teamPins = useMemo(() => {
-    const pins = team.snapshot.locations.map(point => ({
-      ...newAnnotation('pin', [point.lng, point.lat], null, 'teammate-' + point.id),
-      teamAvatar: point.avatar ?? '', teamName: point.name,
-      name: point.name + ' · ' + (Date.now() - point.time > TEAM_FIX_FRESH_MS ? '最后位置 ' : '') + fixTime(point.time),
-      color: teammateColors.get(point.id) ?? '#55caba',
-    }));
-    // The local avatar is independent of both team membership and GPS sharing.
-    if (socialProfile && canFollow(teamGps) && teamGps.provider !== 'ip') {
-      const approximate = teamGps.source === 'network';
-      pins.push({
-        ...newAnnotation('pin', teamGps.coordinates, null, 'social-self-position'),
-        teamAvatar: socialProfile.avatar ?? '', teamName: socialProfile.name,
-        name: approximate ? '我的大致位置 · 仅本机' : '我的位置',
-        color: teammateColors.get(socialProfile.id) ?? (approximate ? '#68cfff' : '#55caba'),
-      });
-    }
-    return pins;
-  }, [team.snapshot.locations, teamGps, socialProfile, teammateColors]);
+  const teamPins = useMemo(() => team.snapshot.locations.map(point => ({
+    ...newAnnotation('pin', [point.lng, point.lat], null, 'teammate-' + point.id),
+    teamAvatar: point.avatar ?? '', teamName: point.name,
+    name: point.name + ' · ' + (Date.now() - point.time > TEAM_FIX_FRESH_MS ? '最后位置 ' : '') + fixTime(point.time),
+    color: teammateColors.get(point.id) ?? '#55caba',
+  })), [team.snapshot.locations, teammateColors]);
   const sharedPin = useMemo(() => sharedPoint ? [{
     ...newAnnotation('pin', [sharedPoint.lng, sharedPoint.lat], null, 'social-received-point'),
     name: sharedPoint.name,
@@ -1011,7 +1003,25 @@ export default function Home() {
       // Measure blockers after the new camera mode has rendered its controls.
       requestAnimationFrame(() => followGuidanceCamera(cameraFix.coordinates, true, mode, true));
     } else {
-      setNavigationViewNotice('正在重新获取准确定位，恢复后继续跟随');
+      const forwardPreviewPath = navigationPath?.length
+        ? navigationPath
+        : navigationSession?.path.points ?? navigationSession?.route.coordinates ?? navigation.route?.coordinates;
+      if (mode === 'forward') {
+        if (forwardPreviewPath && forwardPreviewPath.length >= 2) {
+          map.current?.previewNavigation(
+            forwardPreviewPath[0],
+            forwardPreviewPath,
+            true,
+            navigationCloseZoom(guidance.session?.route.mode ?? navigation.route?.mode ?? 'auto'),
+          );
+        } else {
+          map.current?.view(68, view.bearing, true);
+        }
+        setNavigationViewNotice('已切换前视视角 · 等待真实GPS定位后自动跟随');
+      } else {
+        map.current?.view(0, 0, true);
+        setNavigationViewNotice('已切换俯视视角 · 等待真实GPS定位后自动跟随');
+      }
       position.locate();
     }
   };
@@ -1066,18 +1076,34 @@ export default function Home() {
   );
   const navigationCues = useMemo<NavigationCueInput | null>(() => {
     if (guidance.active) {
-      if ((navigationCameraMode === 'forward' && (!follow.following || follow.waiting)) ||
-          navigationSession?.arrived || !canFollow(cameraFix) || cameraFix.provider === 'ip' ||
-          cameraFix.source === 'network' || cameraFix.accuracy > 50 || !navigationPath) return null;
+      if (navigationSession?.arrived) return null;
+      const forwardFallbackPath = navigationPath?.length
+        ? navigationPath
+        : navigationSession?.path.points ?? navigationSession?.route.coordinates;
+      if (!canFollow(cameraFix) || cameraFix.provider === 'ip' ||
+          cameraFix.source === 'network' || cameraFix.accuracy > 50) {
+        if (navigationCameraMode === 'forward' && forwardFallbackPath?.length) {
+          return {
+            coordinates: forwardFallbackPath,
+            position: forwardFallbackPath[0],
+            progress: navigationProgress || 0,
+            cameraMode: 'forward',
+            kind: guidance.rejoin ? 'rejoin' : 'route',
+          };
+        }
+        return null;
+      }
+      if (!navigationPath?.length) return null;
+      if (navigationCameraMode === 'forward' && (!follow.following || follow.waiting)) return null;
       return { coordinates: navigationPath, position: cameraFix.coordinates, progress: navigationProgress,
         accuracy: cameraFix.accuracy, referenceAllowed: navigationSession?.positionAssessment?.allowReference,
         cameraMode: navigationCameraMode, kind: guidance.rejoin ? 'rejoin' : 'route' };
     }
     const route = navigation.route;
     return routePreviewMode === 'forward' && panel === 'route' && route?.coordinates.length
-      ? { coordinates: route.coordinates, position: route.coordinates[0], progress: 0, kind: 'route' } : null;
+      ? { coordinates: route.coordinates, position: route.coordinates[0], progress: 0, cameraMode: 'forward', kind: 'route' } : null;
   }, [guidance.active, guidance.rejoin, navigationCameraMode, follow.following, follow.waiting,
-    navigationSession?.arrived, navigationSession?.positionAssessment, cameraFix, navigationPath, navigationProgress, routePreviewMode, panel, navigation.route]);
+    navigationSession?.arrived, navigationSession?.positionAssessment, navigationSession?.path.points, navigationSession?.route.coordinates, cameraFix, navigationPath, navigationProgress, routePreviewMode, panel, navigation.route]);
   const navigationDisplayJoin = useMemo(() => navigationSession && !navigationSession.offRoute && !navigationSession.departurePending
     ? navigationReferenceJoinProgress(navigationCues, navigationSession.path) : undefined,
   [navigationCues, navigationSession]);
@@ -1163,6 +1189,15 @@ export default function Home() {
   };
   const toggleSection = () => {
     if (!sectionReady) return;
+    if (
+      !sectionListOpen &&
+      !survey.active &&
+      !sectionEditing &&
+      sections.items.length === 0
+    ) {
+      createSection();
+      return;
+    }
     if (!prepareFeatureSwitch(false)) return;
     survey.close();
     measurement.close();
@@ -1356,7 +1391,8 @@ export default function Home() {
   };
   const openRoute = (id: string) => {
     setSavedNavigationError('');
-    map.current?.clearRouteIssue();
+    clearRouteIssue();
+    clearRouteGap();
     const track = tracks.saved.find((t) => t.id === id);
     if (!track) return;
     survey.close();
@@ -1479,8 +1515,8 @@ export default function Home() {
   };
   const beginRouteEdit = (track: ManualTrack) => {
     setSavedNavigationError('');
-    map.current?.clearRouteGap();
-    map.current?.clearRouteIssue();
+    clearRouteGap();
+    clearRouteIssue();
     routeReturnPoint.current = trackLinePoint;
     tracks.select(track.id);
     tracks.finish();
@@ -1597,6 +1633,10 @@ export default function Home() {
     savedNavigationGap,
     setSavedNavigationError,
     setDisconnectedNavigationError,
+    clearRouteIssue,
+    clearRouteGap,
+    focusRouteIssue,
+    focusRouteGap,
     navigationTarget,
     setNavigationTarget,
     startGuidance,
@@ -1636,7 +1676,8 @@ export default function Home() {
       setPanel(null);
     },
   });
-  const [routePositionStatus, setRoutePositionStatus] = useState<{ message: string; place: RoutePlace | null } | null>(null);
+  const [routePositionStatus, setRoutePositionStatus] = useState<{ message: string; place: RoutePlace | null; forced?: boolean } | null>(null);
+  const [routePositionNonce, setRoutePositionNonce] = useState(0);
   const quickSearchNavigation = useSearchQuickNavigation({
     navigation,
     fix: position.fix,
@@ -1728,6 +1769,52 @@ export default function Home() {
   useEffect(() => {
     if (routePreviewMode && panel !== 'route') endRoutePreview();
   }, [panel, routePreviewMode, guidance.active]);
+  useEffect(() => {
+    if (!trackLinePoint) return;
+    if (trackLinePoint.trackId === DRAFT_ID) {
+      if (!tracks.draft.some((line) => line.length > 0)) setTrackLinePoint(null);
+      return;
+    }
+    if (editor.session?.track.id === trackLinePoint.trackId && editor.session.sources.length === 0) {
+      return;
+    }
+    if (shouldClearRouteDiagnostic(trackLinePoint.trackId, tracks.saved)) {
+      setTrackLinePoint(null);
+    }
+  }, [trackLinePoint, tracks.saved, tracks.draft, editor.session]);
+  useEffect(() => {
+    if (routeWindow !== 'card' && (!railTrack || railTrack.hidden)) {
+      setRouteWindow('card');
+    }
+  }, [routeWindow, railTrack?.id, railTrack?.hidden]);
+  useEffect(() => {
+    const session = editor.session;
+    if (!session || session.original.id === DRAFT_ID) return;
+    if (!session.sources.some((source) => source.id === session.original.id)) return;
+    if (!tracks.saved.some((track) => track.id === session.original.id)) {
+      routeReturnPoint.current = null;
+      closeEditor();
+    }
+  }, [editor.session, tracks.saved]);
+  useEffect(() => {
+    if (areas.drawing) return;
+    const selectedArea = areas.selected
+      ? areas.items.find((area) => area.id === areas.selected)
+      : undefined;
+    if (areaEditing && (!selectedArea || selectedArea.visible === false)) {
+      setAreaEditing(false);
+    }
+    if (areas.selected && !selectedArea) {
+      areas.select(null);
+    }
+  }, [areas.drawing, areas.selected, areas.items, areaEditing]);
+  const hasPlannedStops = navigation.stops.some((stop) => !!stop.place);
+  useEffect(() => {
+    if (!hasPlannedStops && !navigation.route) {
+      map.current?.previewRoute(null);
+      if (routePreviewMode) endRoutePreview(false);
+    }
+  }, [hasPlannedStops, navigation.route, routePreviewMode]);
   const stopNavigation = () => {
     // A restored favorite is an independent map overlay. Hide the matching copy
     // as well as clearing the transient plan; its saved geometry remains intact.
@@ -1907,6 +1994,29 @@ export default function Home() {
     },
   });
   const branchEditing = !!editor.session && editor.session.branch !== null;
+  const positionStatusText = position.locationError ||
+    position.directionError ||
+    (position.locating ? '正在获取当前位置…' : displayedFix?.provider === 'ip' ? `${position.fallbackReason || '定位不可用'} · IP估计，可能偏离${position.direction === 'motion' ? '；IP定位无运动朝向' : ''}` :
+      displayedFix?.source === 'network' ? `系统网络定位 · 约 ±${Math.round(displayedFix.accuracy)} 米 · 仅本机显示` :
+      position.direction === 'motion' ? motionHeading.status : '');
+  const positionStatusWanted = !guidance.active && (
+    !!position.directionError ||
+    (position.direction === 'motion' && !!motionHeading.status) ||
+    (position.showStatus && displayedFix?.source === 'network') ||
+    !!position.locationError ||
+    position.locating
+  ) && !panel && !measurement.active && !selectedAnnotation && !tracks.drawing && !branchEditing && !!positionStatusText;
+  const [autoHiddenPositionStatus, setAutoHiddenPositionStatus] = useState<string | null>(null);
+  useEffect(() => {
+    if (!positionStatusWanted || position.locating) {
+      if (position.locating) setAutoHiddenPositionStatus(null);
+      return;
+    }
+    setAutoHiddenPositionStatus(null);
+    const timer = window.setTimeout(() => setAutoHiddenPositionStatus(positionStatusText), 4500);
+    return () => window.clearTimeout(timer);
+  }, [positionStatusWanted, positionStatusText, position.locating]);
+  const showPositionStatus = positionStatusWanted && (position.locating || autoHiddenPositionStatus !== positionStatusText);
   const branchTip = branchEditing
     ? (editor.session!.track.segments[editor.session!.branch!].at(-1) ?? null)
     : null;
@@ -2202,6 +2312,37 @@ export default function Home() {
     {!comparison && routeEditorDialog}
   </> : null;
 
+  const navForwardCockpit =
+    guidance.active &&
+    navigationCameraMode === 'forward' &&
+    !panel &&
+    !navigationDisplayOpen &&
+    !quickAdd &&
+    !tracks.editing &&
+    !guidance.session?.arrived;
+  const fixAltitude =
+    position.fix?.mslAltitudeMeters ??
+    (position.fix as { altitude?: number } | null)?.altitude;
+  const viewWithElevation = view as { elevation?: number; renderedElevation?: number };
+  const cockpitAltitudeMetres = Number.isFinite(fixAltitude)
+    ? Math.round(fixAltitude!)
+    : Number.isFinite(viewWithElevation.renderedElevation)
+      ? Math.round(viewWithElevation.renderedElevation!)
+      : Number.isFinite(viewWithElevation.elevation)
+        ? Math.round(viewWithElevation.elevation!)
+        : null;
+  const cockpitSpeedKmh =
+    Number.isFinite(position.fix?.speed) && (position.fix!.speed ?? 0) >= 0
+      ? Math.round(position.fix!.speed! * 3.6)
+      : null;
+  const cockpitRemainingDurationSec =
+    guidance.session?.route.duration && guidance.session.route.distance > 0
+      ? Math.round(
+          guidance.session.route.duration *
+            Math.max(0, Math.min(1, guidance.remaining / guidance.session.route.distance)),
+        )
+      : null;
+
   return (
     <TextSuggestions.Provider value={suggestionValues}>
       <OpenMarkerSky.Provider value={setSkyOrigin}>
@@ -2213,6 +2354,7 @@ export default function Home() {
         data-comparing={comparison !== null}
         data-ui-style="outdoor"
         data-guiding={guidance.active}
+        data-nav-cockpit={navForwardCockpit ? 'forward' : undefined}
         data-focus-locked={focusLock.locked}
         data-focus-lock-blockers={focusLockControl.reasons.join(' ')}
         data-measuring={measurement.active}
@@ -2463,6 +2605,9 @@ export default function Home() {
           onDeleteSelectedTrack: () => {
             const track = tracks.saved.find(item => item.id === tracks.selectedId);
             if (!track || !tracks.remove(track.id)) return false;
+            clearRouteIssue();
+            clearRouteGap();
+            setSavedNavigationError('');
             setTrackLinePoint(null);
             return true;
           },
@@ -2694,7 +2839,7 @@ export default function Home() {
               if (person && !pointPicker && !focusLock.locked && !comparison && !measurement.active && !survey.active) chatWithTeammate(person);
               return;
             }
-            if (id === 'social-received-point' || id === 'social-self-position') return;
+            if (id === 'social-received-point') return;
             if (!annotations.items.some(item => item.id === id && item.visible)) return;
             if (survey.active && survey.picking) {
               const item = annotations.items.find(
@@ -2840,16 +2985,16 @@ export default function Home() {
                   error={savedNavigationError || tracks.error}
                   onLocateGap={savedNavigationGap ? () => {
                     userBrowse();
-                    map.current?.focusRouteGap(savedNavigationGap);
+                    focusRouteGap(savedNavigationGap, railTrack.id);
                   } : undefined}
                   onClearError={() => {
                     setSavedNavigationError('');
-                    map.current?.clearRouteGap();
-                    map.current?.clearRouteIssue();
+                    clearRouteGap();
+                    clearRouteIssue();
                   }}
                   onBack={() => {
-                    map.current?.clearRouteGap();
-                    map.current?.clearRouteIssue();
+                    clearRouteGap();
+                    clearRouteIssue();
                     setSavedNavigationError('');
                     tracks.select(null);
                     setTrackLinePoint(null);
@@ -2859,7 +3004,8 @@ export default function Home() {
                       navigateTrack(railTrack.id, routeReversed);
                       return;
                     }
-                    map.current?.clearRouteIssue();
+                    clearRouteIssue();
+                    clearRouteGap();
                     const id = tracks.saveForMarker();
                     if (!id) return;
                     try {
@@ -2876,18 +3022,19 @@ export default function Home() {
                       );
                     } catch (e) {
                       if (e instanceof RouteEndpointRequiredError) {
-                        map.current?.focusRouteIssue(e.target, e.targetKind);
+                        focusRouteIssue(e.target, e.targetKind, id);
                         setSavedNavigationError(e.targetKind === 'fork'
                           ? '已定位一处分叉点。请在线路编辑中选择目标终点并设为终点。'
-                          : '路线终点未指定，已定位末端候选节点。请进入线路编辑，点选节点并设为终点。');
+                          : '路线终点未指定，已定位末端候选节点。请进入线路编辑，点选节点并设为终点。', id);
                         return;
                       }
                       if (e instanceof RouteDisconnectedError) {
-                        setDisconnectedNavigationError(e);
+                        setDisconnectedNavigationError(e, id);
                         return;
                       }
                       setSavedNavigationError(
                         e instanceof Error ? e.message : '无法导航',
+                        id,
                       );
                     }
                   }}
@@ -2903,6 +3050,9 @@ export default function Home() {
                   onDisplay={() => { routeDisplay.choose(railTrack.id); setRouteWindow('display'); }}
                   onDelete={railTrack.id === DRAFT_ID ? undefined : () => {
                     if (!tracks.remove(railTrack.id)) return false;
+                    clearRouteIssue();
+                    clearRouteGap();
+                    setSavedNavigationError('');
                     setTrackLinePoint(null);
                     return true;
                   }}
@@ -2936,13 +3086,21 @@ export default function Home() {
                   photos={photos.items}
                   onBack={() => setRouteWindow('card')}
                   onHide={() => {
-                    tracks.showTrack(railTrack.id, !!railTrack.hidden);
+                    const hiding = !railTrack.hidden;
+                    if (tracks.showTrack(railTrack.id, !!railTrack.hidden) && hiding) {
+                      clearRouteIssue();
+                      clearRouteGap();
+                      setSavedNavigationError('');
+                    }
                   }}
                   onShare={(routeForShare) => shareTrackById(railTrack.id, routeForShare)}
                   onPointShare={(place) => openPlaceShareDialog({ place })}
                   deleteError={tracks.error}
                   onDelete={() => {
                     if (!tracks.remove(railTrack.id)) return false;
+                    clearRouteIssue();
+                    clearRouteGap();
+                    setSavedNavigationError('');
                     setTrackLinePoint(null);
                     setRouteWindow('card');
                     return true;
@@ -3398,6 +3556,10 @@ export default function Home() {
           <>
           {guidance.session && <GuidanceProgressRail session={guidance.session} />}
           <GuidanceCard
+              bearing={view.bearing}
+              altitudeMetres={cockpitAltitudeMetres}
+              speedKmh={cockpitSpeedKmh}
+              remainingDurationSec={cockpitRemainingDurationSec}
               positionAssessment={guidance.session?.positionAssessment}
               displayPanel={navigationDisplayOpen && !panel && !quickAdd && !measurement.active
                 ? <RouteDisplaySettings display={routeDisplay} embedded navigating onClose={() => setNavigationDisplayOpen(false)} /> : undefined}
@@ -3430,26 +3592,24 @@ export default function Home() {
             />
           </>
           )}
+        {!guidance.active &&
+          routePreviewMode === 'forward' &&
+          panel === 'route' &&
+          !quickAdd &&
+          !tracks.editing && (
+            <CompassTape bearing={view.bearing} compact className="route-preview-compass-tape" />
+          )}
         {guidance.session && !panel && !measurement.active && !sectionEditing && <NavigationTelemetry session={guidance.session} fix={displayedFix} elevation display={routeDisplay} />}
-        {!guidance.active && (position.directionError || (position.direction === 'motion' && motionHeading.status) || (position.showStatus && displayedFix?.source === 'network') ||
-          (!guidance.active &&
-            (position.locationError || position.locating))) &&
-          !panel && !measurement.active && !selectedAnnotation && !tracks.drawing && !branchEditing && (
+        {showPositionStatus && (
             <div className="position-status glass" role="status" data-error={!!position.locationError || !!position.directionError}>
-              <span>
-                {position.locationError ||
-                  position.directionError ||
-                  (position.locating ? '正在获取当前位置…' : displayedFix?.provider === 'ip' ? `${position.fallbackReason || '定位不可用'} · IP估计，可能偏离${position.direction === 'motion' ? '；IP定位无运动朝向' : ''}` :
-                    displayedFix?.source === 'network' ? `系统网络定位 · 约 ±${Math.round(displayedFix.accuracy)} 米 · 仅本机显示` :
-                    position.direction === 'motion' ? motionHeading.status : '')}
-              </span>
+              <span>{positionStatusText}</span>
               <button
                 aria-label="收起定位提示"
-                onClick={() =>
-                  position.locating
-                    ? position.stopLocation()
-                    : position.clearError()
-                }
+                onClick={() => {
+                  setAutoHiddenPositionStatus(positionStatusText);
+                  if (position.locating) position.stopLocation();
+                  else position.clearError();
+                }}
               >
                 ×
               </button>
@@ -3518,8 +3678,19 @@ export default function Home() {
         )}
         <MapActions
           boxSelecting={boxSelecting}
+          socialControl={!comparison && !focusLock.locked && !terrainPrint.open && !pointPicker && !measurement.active && !survey.active && !tracks.drawing && !areas.drawing && !editor.session && !annotations.picking && navigation.picking === null ? (
+            <SocialRailButton
+              open={panel === 'friends'}
+              unreadCount={inbox.unread.length}
+              inTeam={!!team.membership?.teamId}
+              onToggle={() => {
+                if (panel === 'friends') setPanel(null);
+                else openSocialView(team.membership?.teamId ? 'team' : 'friends');
+              }}
+            />
+          ) : undefined}
           favoriteControl={!comparison && !focusLock.locked && !editor.session && !featureMove && !areas.drawing && !(areas.selected && areaEditing) && !measurement.active && !sectionEditing ? <FavoriteSourceSwitcher
-            choices={sourceChoices} currentId={favoriteSourceId} onOpenChange={setFavoriteSourceOpen}
+            choices={sourceChoices} currentId={favoriteSourceId} onOpenChange={(open) => { setFavoriteSourceOpen(open); if (open) setPanel(null); }}
             onSelect={id => {
               const choice = sourceChoices.find(item => item.id === id);
               if (!choice) return;
@@ -3553,7 +3724,7 @@ export default function Home() {
             }
           }} />}
           elevationControl={layers.elevationColors && !layers.outdoorContours ? <ElevationLegend interval={layers.contourInterval ?? 30} /> : undefined}
-          layerControl={<RasterLevelControl name={rasterName} level={layers.rasterLevel ?? null} minLevel={Math.max(1, mapSources.source?.minzoom ?? 1)} maxLevel={rasterMaxLevel} availableLevel={Math.min(rasterMaxLevel, Math.round(view.zoom + Math.log2(512 / (mapSources.source?.tileSize ?? 256)) + ((layers.rasterQuality ?? 'high') === 'high' ? 1 : 0)))} onLevel={rasterLevel => update({ rasterLevel })} quality={layers.rasterQuality ?? 'high'} onQuality={rasterQuality => update({ rasterQuality })} onSources={() => { setSourcesParent('layers'); setPanel('sources'); }} opacity={layers.roadsOpacity ?? 1} onOpacity={roadsOpacity => update({ roadsOpacity })} />}
+          layerControl={<RasterLevelControl name={rasterName} level={layers.rasterLevel ?? null} minLevel={Math.max(1, mapSources.source?.minzoom ?? 1)} maxLevel={rasterMaxLevel} availableLevel={Math.min(rasterMaxLevel, Math.round(view.zoom + Math.log2(512 / (mapSources.source?.tileSize ?? 256)) + ((layers.rasterQuality ?? 'high') === 'high' ? 1 : 0)))} onLevel={rasterLevel => update({ rasterLevel })} quality={layers.rasterQuality ?? 'high'} onQuality={rasterQuality => update({ rasterQuality })} onSources={() => { setSourcesParent('layers'); setPanel('sources'); }} opacity={layers.roadsOpacity ?? 1} onOpacity={roadsOpacity => update({ roadsOpacity })} onOpenChange={(open) => { if (open) setPanel(null); }} />}
           viewControl={
             <CameraGizmo
               view={view}
@@ -3669,6 +3840,7 @@ export default function Home() {
           !annotations.picking &&
           !areas.drawing &&
           !areas.selected &&
+          !boxSelecting &&
           navigation.picking === null && (
             <RecordingQuickAction
               recorder={recorder}
@@ -3692,13 +3864,6 @@ export default function Home() {
           <NetworkAccuracyOverlay map={map} mapReady={mapReadyEpoch} fix={displayedFix} />}
         {!focusLock.locked && !comparison && !pointPicker && !terrainPrint.open && !measurement.active && !survey.active && !editor.session &&
           <TeamMapIndicators map={map} mapReady={mapReadyEpoch} points={team.snapshot.locations} colors={teammateColors} onChat={chatWithTeammate} />}
-        {panel === null && !focusLock.locked && !comparison && !terrainPrint.open && !pointPicker &&
-          !measurement.active && !survey.active && !tracks.drawing && !areas.drawing && !editor.session &&
-          !annotations.picking && navigation.picking === null && !sharedPoint && !sharedRoute &&
-          <nav className="social-home-entry" aria-label="好友与队伍" data-native-map-ui>
-            <button type="button" className="glass" onClick={() => openSocialView('friends')}>好友</button>
-            <button type="button" className="glass" onClick={() => openSocialView('team')}>队伍</button>
-          </nav>}
         {pointPicker && <div className="social-map-prompt" data-native-map-ui role="group" aria-label="聊天地图选点">
           <span>点地图选择标记位置</span><button type="button" onClick={() => setPointPicker(null)}>取消</button>
         </div>}
@@ -3722,33 +3887,35 @@ export default function Home() {
           <button type="button" className="social-inbox-alert" data-native-map-ui onClick={() => {
             openSocialChat(inbox.unread[0]);
           }}><span>新消息 · {inbox.unread[0].name}</span>{inbox.unread.length > 1 && <small>{inbox.unread.length} 个会话</small>}</button>}
-        {(panel === 'friends' || chatCompact) && <FriendsPanel key={friendsVisit}
-          onReady={onSocialReady} markers={shareableMarkers} routes={socialRoutes}
-          requestedChat={requestedChat} requestedView={requestedView} onConversationRead={inbox.markRead}
-          activeTeam={team.membership?.teamId ? {teamId: team.membership.teamId, name: '队伍聊天', members: team.membership.members} : undefined}
-          recents={inbox.recents}
-          onPickMapPoint={accept => { userBrowse(); setPointPicker({ accept }); }}
-          onViewRoute={route => {
-            setSharedPoint(null);
-            setSharedRoute(route);
-            userBrowse();
-            map.current?.fitCollection(route.coordinates, { top: 100, right: 64, bottom: 240, left: 28 });
-          }}
-          onCompactChange={compact => { setChatCompact(compact); setPanel(compact ? null : 'friends'); }}
-          onClose={() => { setChatCompact(false); setSharedPoint(null); setPanel(null); }}
-          onViewPoint={point => {
-            setSharedRoute(null);
-            setSharedPointStatus('');
-            setSharedPoint(point);
-            userBrowse();
-            follow.pause();
-            recenterCoordinates([[point.lng, point.lat]], 'marker');
-          }}
-          teamPanel={friends => <TeamPanel friends={friends} team={team} colors={teammateColors}
-            onChat={chatWithTeammate} onTeamChat={peer => openSocialChat({ peer, name: '队伍聊天', scope: 'team' })}
-            onView={point => { userBrowse(); recenterCoordinates([[point.lng, point.lat]], 'marker'); }} />}
-          locationControl={peer => <TeamLocationControl peer={peer} team={team} showError
-            onView={point => { userBrowse(); recenterCoordinates([[point.lng, point.lat]], 'marker'); }} />} />}
+        <SpringPresence open={panel === 'friends' || chatCompact}>
+          <FriendsPanel key={friendsVisit}
+            onReady={onSocialReady} markers={shareableMarkers} routes={socialRoutes}
+            requestedChat={requestedChat} requestedView={requestedView} onConversationRead={inbox.markRead}
+            activeTeam={team.membership?.teamId ? {teamId: team.membership.teamId, name: '队伍聊天', members: team.membership.members} : undefined}
+            recents={inbox.recents}
+            onPickMapPoint={accept => { userBrowse(); setPointPicker({ accept }); }}
+            onViewRoute={route => {
+              setSharedPoint(null);
+              setSharedRoute(route);
+              userBrowse();
+              map.current?.fitCollection(route.coordinates, { top: 100, right: 64, bottom: 240, left: 28 });
+            }}
+            onCompactChange={compact => { setChatCompact(compact); setPanel(compact ? null : 'friends'); }}
+            onClose={() => { setChatCompact(false); setSharedPoint(null); setPanel(null); }}
+            onViewPoint={point => {
+              setSharedRoute(null);
+              setSharedPointStatus('');
+              setSharedPoint(point);
+              userBrowse();
+              follow.pause();
+              recenterCoordinates([[point.lng, point.lat]], 'marker');
+            }}
+            teamPanel={friends => <TeamPanel friends={friends} team={team} colors={teammateColors}
+              onChat={chatWithTeammate} onTeamChat={peer => openSocialChat({ peer, name: '队伍聊天', scope: 'team' })}
+              onView={point => { userBrowse(); recenterCoordinates([[point.lng, point.lat]], 'marker'); }} />}
+            locationControl={peer => <TeamLocationControl peer={peer} team={team} showError
+              onView={point => { userBrowse(); recenterCoordinates([[point.lng, point.lat]], 'marker'); }} />} />
+        </SpringPresence>
         <ControlDock
           floatingNavigation={floatingNavigation.supported || process.env.NEXT_PUBLIC_SHANTU_APK_PREVIEW === '1' ? <FloatingNavigationControls controls={floatingNavigation} preview={process.env.NEXT_PUBLIC_SHANTU_APK_PREVIEW === '1'} /> : undefined}
           industryEnabled={showIndustryToolsEntry(INDUSTRY_TOOLS_ENABLED)}
@@ -4233,7 +4400,27 @@ export default function Home() {
               }
               onShareTrack={shareTrackById}
               favorites={favorites}
-              tracks={tracks}
+              tracks={{
+                ...tracks,
+                remove: (id) => {
+                  const removed = tracks.remove(id);
+                  if (removed) {
+                    clearRouteIssue();
+                    clearRouteGap();
+                    setSavedNavigationError('');
+                  }
+                  return removed;
+                },
+                showTrack: (id, show = true) => {
+                  const updated = tracks.showTrack(id, show);
+                  if (updated && !show) {
+                    clearRouteIssue();
+                    clearRouteGap();
+                    setSavedNavigationError('');
+                  }
+                  return updated;
+                },
+              }}
               onNavigateRoute={navigateFavorite}
               onNavigateTrack={navigateTrack}
               navigationError={savedNavigationError}
@@ -4269,7 +4456,27 @@ export default function Home() {
                 setPanel('outdoor');
               }}
               onShare={shareTrackById}
-              tracks={tracks}
+              tracks={{
+                ...tracks,
+                remove: (id) => {
+                  const removed = tracks.remove(id);
+                  if (removed) {
+                    clearRouteIssue();
+                    clearRouteGap();
+                    setSavedNavigationError('');
+                  }
+                  return removed;
+                },
+                showTrack: (id, show = true) => {
+                  const updated = tracks.showTrack(id, show);
+                  if (updated && !show) {
+                    clearRouteIssue();
+                    clearRouteGap();
+                    setSavedNavigationError('');
+                  }
+                  return updated;
+                },
+              }}
               onNavigate={navigateTrack}
               navigationError={savedNavigationError}
               onEditNodes={(id) => {
@@ -4340,24 +4547,36 @@ export default function Home() {
               waitingForPosition={quickSearchNavigation.waitingForPosition}
               planningPositionStatus={quickSearchNavigation.appliedPositionMessage || (quickSearchNavigation.waitingForPosition
                 ? quickSearchNavigation.positionMessage
-                : routePositionStatus && navigation.start === routePositionStatus.place
+                : routePositionStatus && (routePositionStatus.forced || navigation.start === routePositionStatus.place)
                   ? routePositionStatus.message
                   : '')}
-              onCurrentPosition={() => {
-                const selectOrigin = (fix: PositionFix) => {
+              planningPositionNonce={routePositionNonce}
+              onCurrentPosition={(slot: Endpoint = 'start') => {
+                const slotName = slot === 'end' ? '终点' : typeof slot === 'number' && slot > 0 ? '途经点' : '起点';
+                const selectTarget = (fix: PositionFix) => {
                   if (!planningFix(fix)) {
-                    setRoutePositionStatus({ message: planningFixIssue(fix), place: navigation.start });
+                    setRoutePositionNonce((n) => n + 1);
+                    setRoutePositionStatus({
+                      message: `当前仅有 IP 估算位置，无法直接设为${slotName}；请等待 GPS 定位或点右侧「选点」`,
+                      place: navigation.start,
+                      forced: true,
+                    });
                     return;
                   }
                   const place = { name: '当前位置', coordinates: fix.coordinates };
                   setRoutePositionStatus(reliableGpsFix(fix) ? null : { message: estimatedPlanningPosition(fix), place });
-                  navigation.place('start', place);
+                  navigation.place(slot, place);
                   map.current?.focusPoint(fix.coordinates);
                 };
-                if (planningFix(position.fix) && !position.locationError) selectOrigin(position.fix);
+                if (planningFix(position.fix) && !position.locationError) selectTarget(position.fix);
                 else {
-                  setRoutePositionStatus({ message: position.locationError || planningFixIssue(position.fix), place: navigation.start });
-                  position.locate(selectOrigin);
+                  setRoutePositionNonce((n) => n + 1);
+                  setRoutePositionStatus({
+                    message: position.locationError || `当前仅有 IP 估算位置，无法直接设为${slotName}；已重试 GPS，也可点右侧「选点」`,
+                    place: navigation.start,
+                    forced: true,
+                  });
+                  position.locate(selectTarget);
                 }
               }}
               onPick={(slot) => {

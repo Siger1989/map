@@ -73,7 +73,8 @@
 .observatory.home-map .map-toolbar, .observatory.home-map[data-route-window='true']:not([data-route-edit='true']) .control-dock > .map-toolbar {
   position: absolute; display: flex; left: 0; right: 0; bottom: 0; height: var(--home-footer); padding: 4px max(8px,env(safe-area-inset-right)) calc(4px + var(--home-bottom)) max(8px,env(safe-area-inset-left)); border-top: 1px solid var(--home-line); border-radius: 5px 5px 0 0; background: white; box-sizing: border-box;
 }
-.observatory.home-map .home-bottom-nav { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 4px; width: 100%; height: 48px; color: var(--home-ink); }
+.observatory.home-map .home-bottom-nav { position: relative; display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 4px; width: 100%; height: 48px; color: var(--home-ink); }
+.observatory.home-map .home-bottom-nav-indicator { display: none; position: absolute; pointer-events: none; z-index: 0; }
 .observatory.home-map .home-bottom-nav button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 44px; font-size: 13px; }
 .observatory.home-map .home-bottom-nav svg { width: 23px; height: 23px; }
 .observatory.home-map .home-bottom-nav button[data-home-selected='true'] { color: var(--home-green); background: var(--home-active); }

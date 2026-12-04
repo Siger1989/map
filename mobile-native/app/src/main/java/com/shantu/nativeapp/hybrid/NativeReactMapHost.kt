@@ -453,6 +453,13 @@ class NativeReactMapHost(
                 "focusRouteIssue", "clearRouteIssue", "highlightOffline" ->
                     cameraCommand(requireMapId(mapId), command, payload, requestId)
                 "refreshSatellite" -> { requireEntry(requireMapId(mapId)).controller.retrySatellite(); send("result", mapId, requestId, JSONObject().put("requested", true)) }
+                "setMarkerSelection" -> {
+                    val entry = requireEntry(requireMapId(mapId))
+                    val selectedId = payload.optString("selectedId").takeIf { it.isNotBlank() && it != "null" }
+                    entry.renderState.put("annotationSelected", selectedId ?: JSONObject.NULL)
+                    entry.controller.setBridgeMarkerPresentation(cameraJson(entry).optDouble("zoom", Double.NaN), selectedId)
+                    send("result", mapId, requestId, JSONObject().put("applied", true))
+                }
                 "probeMapSource" -> probeMapSource(requireEntry(requireMapId(mapId)), payload, requestId)
                 "refreshGeology" -> { requireEntry(requireMapId(mapId)).controller.retryGeology(); send("result", mapId, requestId, JSONObject().put("requested", true)) }
                 "refreshSection" -> { val e = requireEntry(requireMapId(mapId)); e.sectionInput = null; applySection(e, e.renderState); send("result", mapId, requestId, JSONObject().put("requested", true)) }

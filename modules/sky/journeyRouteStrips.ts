@@ -1,6 +1,6 @@
 import { metresBetween } from '../navigation/types.ts';
 import { interpolateJourneyCoordinates } from './journeyCamera.ts';
-import type { JourneyPlaybackSegment, SkyJourneyCoordinate } from './journeyPlayback.ts';
+import { journeyEdgeColorAt, type JourneyPlaybackSegment, type SkyJourneyCoordinate } from './journeyPlayback.ts';
 import type { JourneyTerrainRoute } from './journeyRouteOverlay.ts';
 
 export const journeyRouteHorizonM = 3200;
@@ -80,7 +80,7 @@ export function upcomingRouteFocus(route: JourneyTerrainRoute): SkyJourneyCoordi
   return focus;
 }
 
-interface LineSample { distance: number; coordinate: SkyJourneyCoordinate; segmentIndex: number }
+export interface LineSample { distance: number; coordinate: SkyJourneyCoordinate; segmentIndex: number; color?: string | null }
 
 export function visibleRouteSamples(route: JourneyTerrainRoute): LineSample[] {
   const windows = routeWindows(route, historyM, journeyRouteHorizonM);
@@ -104,10 +104,19 @@ export function visibleRouteSamples(route: JourneyTerrainRoute): LineSample[] {
       const station = segment.points[i].distanceM;
       if (station >= low && station <= high) distances.add(station);
     }
+    for (let i = Math.max(1, first); i <= last; i++) {
+      if ((segment.points[i].edgeColor ?? null) !== (segment.points[i - 1].edgeColor ?? null)) {
+        const station = segment.points[i].distanceM;
+        if (station >= low && station <= high) distances.add(station);
+      }
+    }
+    let previousDistance: number | null = null;
     for (const distance of [...distances].sort((a,b) => a-b)) {
       const coordinate = w.index === route.frame.segmentIndex && distance === route.frame.distanceM
         ? route.frame.coordinates : coordinateAt(segment, distance);
-      result.push({ distance, coordinate, segmentIndex: w.index });
+      const color = previousDistance === null ? null : journeyEdgeColorAt(segment, (previousDistance + distance) / 2);
+      result.push({ distance, coordinate, segmentIndex: w.index, ...(color ? { color } : {}) });
+      previousDistance = distance;
     }
   }
   return result;

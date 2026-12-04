@@ -2,6 +2,19 @@ import type { Coordinate } from '../navigation/types';
 
 const colors = ['#55caba', '#ffad68', '#9dbbff', '#e4a1fc', '#f4d86a', '#97d87c', '#ff8d9a', '#65d6ff', '#d8ab88', '#a3a1f2', '#e789ba', '#c3df86'];
 export const TEAM_FIX_FRESH_MS = 90_000;
+const clock = new Intl.DateTimeFormat('zh-CN', {
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+const day = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit' });
+
+export function teamFixClock(time: number, now: number) {
+  const fix = new Date(time);
+  const current = new Date(now);
+  const last = now - time > TEAM_FIX_FRESH_MS;
+  const stamp = clock.format(fix);
+  const text = fix.toDateString() === current.toDateString() ? stamp : `${day.format(fix)} ${stamp}`;
+  return { last, text: last ? `最后 ${text}` : text };
+}
 
 export function teamColors(ids: readonly string[]) {
   return new Map([...new Set(ids)].sort().map((id, index) => [id, colors[index % colors.length]]));

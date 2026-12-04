@@ -1,6 +1,8 @@
 package com.shantu.nativeapp.map
 
 import earth.worldwind.geom.AltitudeMode
+import earth.worldwind.geom.Offset
+import earth.worldwind.geom.OffsetMode
 import earth.worldwind.geom.Vec3
 import earth.worldwind.render.RenderContext
 import earth.worldwind.render.image.ImageSource
@@ -33,6 +35,19 @@ internal class NativeMarkerPlacemark(
     private var fallbackDensity: Int? = fallback?.density
     private var mode = mode
     private var density = density
+    private var baseImageScale: Double = attributes.imageScale
+    private var liftLogical: Double = 0.0
+    private var motionScale: Double = 1.0
+
+    private fun applyMotionLocked() {
+        if (mode == "dot") {
+            attributes.imageScale = baseImageScale
+            attributes.imageOffset = Offset.center()
+        } else {
+            attributes.imageScale = baseImageScale * motionScale
+            attributes.imageOffset = Offset(OffsetMode.FRACTION, 0.5, OffsetMode.FRACTION, (2.0 - liftLogical) / 64.0)
+        }
+    }
 
     @Synchronized
     fun updateImagePresentation(
@@ -47,17 +62,27 @@ internal class NativeMarkerPlacemark(
             fallbackDensity = density
             fallbackAttributes?.imageScale = fallbackScale
         }
+        baseImageScale = next.imageScale
         attributes = next
         mode = nextMode
         density = nextDensity
+        applyMotionLocked()
     }
 
     @Synchronized
     fun updateImageScale(zoom: Double, cssScale: Double, imageScale: Double) {
-        attributes.imageScale = imageScale
+        baseImageScale = imageScale
         fallbackAttributes?.imageScale = NativeMarkerPresentation.imageScale(
             zoom, cssScale, fallbackDensity ?: density, fallbackMode ?: mode,
         )
+        applyMotionLocked()
+    }
+
+    @Synchronized
+    fun setSelectedMotion(liftLogical: Double, scaleMultiplier: Double) {
+        this.liftLogical = if (liftLogical.isFinite()) liftLogical else 0.0
+        this.motionScale = if (scaleMultiplier.isFinite() && scaleMultiplier > 0.0) scaleMultiplier else 1.0
+        applyMotionLocked()
     }
 
     @Synchronized

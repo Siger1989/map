@@ -16,11 +16,11 @@ internal object NativeOverlayStyle {
         0.0 to 0.12, 6.0 to 0.12, 10.0 to 0.3, 14.0 to 0.7, 16.0 to 1.0,
     )
     private val routeOpacityZoomStops = listOf(
-        0.0 to 0.35, 6.0 to 0.35, 10.0 to 0.55, 14.0 to 0.85, 16.0 to 1.0,
+        0.0 to 0.72, 6.0 to 0.78, 10.0 to 0.94, 14.0 to 1.0, 16.0 to 1.0,
     )
     private val zoomScaledLineRoles = setOf(
-        "routePath", "routeOutline", "routeAccess", "track", "trackHalo", "selectedEdge",
-        "guidance", "ribbon", "offset-reference",
+        "routePath", "routeOutline", "routeGlow", "routeAccess", "track", "trackHalo", "selectedEdge",
+        "guidance", "ribbon", "ribbonGlow", "ribbonOutline", "ribbonCore", "offset-reference",
     )
 
     private fun scaleAtZoom(zoom: Double, stops: List<Pair<Double, Double>>): Double {
@@ -48,7 +48,7 @@ internal object NativeOverlayStyle {
     /** Keep the user's selected stroke color stable; only auxiliary halos fade with zoom. */
     fun routeStrokeOpacity(baseOpacity: Double, zoomOpacityScale: Double, role: String): Double {
         val safeOpacity = baseOpacity.takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 1.0
-        val selectedColor = role in setOf("routePath", "track", "selectedEdge", "guidance", "ribbon")
+        val selectedColor = role in setOf("routePath", "track", "selectedEdge", "guidance", "ribbon", "ribbonCore")
         return safeOpacity * if (selectedColor) 1.0 else zoomOpacityScale.coerceIn(0.0, 1.0)
     }
 

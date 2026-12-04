@@ -38,7 +38,7 @@ test('route style reaches planned route features and MapLibre paint expressions'
   for (const id of ['route-outline', 'route-path', 'route-access']) {
     assert.deepEqual(layers.get(id).paint['line-opacity'], routeLineOpacityExpression(['coalesce', ['get', 'opacity'], 1]));
   }
-  assert.deepEqual(paint['line-color'].at(-1), ['coalesce', ['get', 'color'], ['get', 'routeColor'], '#59dcff']);
+  assert.deepEqual(paint['line-color'].at(-1), ['coalesce', ['get', 'color'], ['get', 'routeColor'], '#f3b63a']);
   } finally {
     if (oldRequestAnimationFrame === undefined) delete globalThis.requestAnimationFrame;
     else globalThis.requestAnimationFrame = oldRequestAnimationFrame;
@@ -62,7 +62,7 @@ test('favorites preserve new route style and remain compatible with routes saved
 
 test('quick controls use the actual route fallback and expose legacy custom values', () => {
   assert.deepEqual(resolveRouteStyle(), DEFAULT_ROUTE_STYLE);
-  assert.deepEqual(DEFAULT_ROUTE_STYLE, { color: '#59dcff', width: 4 });
+  assert.deepEqual(DEFAULT_ROUTE_STYLE, { color: '#f3b63a', width: 4 });
   assert.deepEqual(resolveRouteStyle({ color: '#abcdef', width: 2.25 }), { color: '#abcdef', width: 2.25 });
   assert.ok(routeColorOptions('#abcdef').includes('#abcdef'));
   assert.ok(routeWidthOptions(2.25).includes(2.25));

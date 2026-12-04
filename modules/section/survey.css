@@ -594,7 +594,7 @@
 .observatory.home-map .survey-action-row button { min-height: 36px; min-width: 36px; flex: 0 0 auto; padding: 4px 8px; }
 .observatory.home-map .survey-action-row .survey-primary { min-height: 44px; }
 .observatory.home-map .survey-pick-hint p { margin: 2px 0; font-size: 11px; }
-.observatory.home-map[data-survey='true'] .home-position-dock { bottom: calc(var(--survey-reserved) + 80px); }
+.observatory.home-map[data-survey='true'] .home-position-dock { bottom: calc(var(--home-footer, 56px) + 76px); }
 .observatory.home-map[data-survey='true'] .navigation-elevation { display: none; }
 .observatory.home-map[data-survey='true']:has(.survey-dock[data-view='point-info']) { --survey-dock-height: 200px; }
 .observatory.home-map[data-survey='true']:has(.survey-dock[data-view='moving']) { --survey-dock-height: 144px; }

@@ -21,7 +21,7 @@ export type NativeMapCommand =
   | 'camera' | 'applyCamera' | 'restoreCamera'
   | 'zoom' | 'north' | 'reset' | 'view' | 'fitRoute' | 'fitCollection' | 'focusPoint'
   | 'followPosition' | 'followNavigation' | 'previewNavigation' | 'stop' | 'drawingInput'
-  | 'pick' | 'project' | 'unproject' | 'getElevation' | 'capture' | 'setTerrainMode'
+  | 'pick' | 'project' | 'unproject' | 'getElevation' | 'capture' | 'setTerrainMode' | 'setMarkerSelection'
   | 'refreshSection' | 'refreshSatellite' | 'refreshGeology' | 'retrySource' | 'geometryQuery' | 'probeMapSource';
 
 export type NativeMapRequest = {

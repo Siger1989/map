@@ -17,6 +17,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.util.LinkedHashMap
 import kotlin.math.PI
 import kotlin.math.asinh
 import kotlin.math.floor
@@ -49,8 +50,12 @@ internal class NativeTerrariumCoverage(
             ElevationSource.fromUnrecognized("native-terrain:${tileMatrix.ordinal}:$column:$row")
     },
 ) {
+    private data class SourceTileKey(val z: Int, val x: Int, val y: Int)
     private val appContext = context.applicationContext
     private val local = NativeTerrariumAssets(appContext)
+    private val sourceGridCache = object : LinkedHashMap<SourceTileKey, DoubleArray>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<SourceTileKey, DoubleArray>?): Boolean = size > 12
+    }
 
     init {
         displayName = "Regional FABDEM + repairs / public Terrarium"
@@ -73,67 +78,87 @@ internal class NativeTerrariumCoverage(
             val scale = 1 shl (z - sourceZ)
             val sourceX = x / scale
             val sourceY = y / scale
-            val repair = local.readRepair(sourceZ, sourceX, sourceY, tileSize)
-            val fabdem = local.readFabdem(sourceZ, sourceX, sourceY, tileSize)
-            var fallback: Bitmap? = null
-            var fallbackPixels: IntArray? = null
-            try {
-                val repairPixels = repair?.let { bitmap ->
-                    IntArray(tileSize * tileSize).also { pixels -> bitmap.getPixels(pixels, 0, tileSize, 0, 0, tileSize, tileSize) }
-                }
-                val fabdemPixels = fabdem?.let { bitmap ->
-                    IntArray(tileSize * tileSize).also { pixels -> bitmap.getPixels(pixels, 0, tileSize, 0, 0, tileSize, tileSize) }
-                }
-                var needsFallback = false
-                for (pixelY in 0 until tileSize) {
-                    ensureTerrainRasterActive()
-                    for (pixelX in 0 until tileSize) {
-                        if ((pixelX and 15) == 0) ensureTerrainRasterActive()
-                        val index = pixelY * tileSize + pixelX
-                        if (readTerrariumPixel(repairPixels, index) == null &&
-                            readTerrariumPixel(fabdemPixels, index) == null) {
-                            needsFallback = true
-                            break
+            val sourceKey = SourceTileKey(sourceZ, sourceX, sourceY)
+            val cachedGrid = synchronized(sourceGridCache) { sourceGridCache[sourceKey]?.copyOf() }
+            val sourceGrid = cachedGrid ?: run {
+                val repair = local.readRepair(sourceZ, sourceX, sourceY, tileSize)
+                val fabdem = local.readFabdem(sourceZ, sourceX, sourceY, tileSize)
+                var fallback: Bitmap? = null
+                var fallbackPixels: IntArray? = null
+                try {
+                    val repairPixels = repair?.let { bitmap ->
+                        IntArray(tileSize * tileSize).also { pixels -> bitmap.getPixels(pixels, 0, tileSize, 0, 0, tileSize, tileSize) }
+                    }
+                    val fabdemPixels = fabdem?.let { bitmap ->
+                        IntArray(tileSize * tileSize).also { pixels -> bitmap.getPixels(pixels, 0, tileSize, 0, 0, tileSize, tileSize) }
+                    }
+                    var needsFallback = false
+                    for (pixelY in 0 until tileSize) {
+                        ensureTerrainRasterActive()
+                        for (pixelX in 0 until tileSize) {
+                            if ((pixelX and 15) == 0) ensureTerrainRasterActive()
+                            val index = pixelY * tileSize + pixelX
+                            if (readTerrariumPixel(repairPixels, index) == null &&
+                                readTerrariumPixel(fabdemPixels, index) == null) {
+                                needsFallback = true
+                                break
+                            }
+                        }
+                        if (needsFallback) break
+                    }
+                    if (needsFallback) {
+                        val loadedFallback = fetchPublic(sourceZ, sourceX, sourceY, tileSize) ?: return@withContext null
+                        fallback = loadedFallback
+                        fallbackPixels = IntArray(tileSize * tileSize).also {
+                            loadedFallback.getPixels(it, 0, tileSize, 0, 0, tileSize, tileSize)
                         }
                     }
-                    if (needsFallback) break
-                }
-                if (needsFallback) {
-                    val loadedFallback = fetchPublic(sourceZ, sourceX, sourceY, tileSize) ?: return@withContext null
-                    fallback = loadedFallback
-                    fallbackPixels = IntArray(tileSize * tileSize).also {
-                        loadedFallback.getPixels(it, 0, tileSize, 0, 0, tileSize, tileSize)
+                    val decoded = DoubleArray(tileSize * tileSize) { Double.NaN }
+                    for (pixelY in 0 until tileSize) {
+                        ensureTerrainRasterActive()
+                        val rowOffset = pixelY * tileSize
+                        for (pixelX in 0 until tileSize) {
+                            if ((pixelX and 15) == 0) ensureTerrainRasterActive()
+                            val index = rowOffset + pixelX
+                            decoded[index] = sampleTerrainPixel(repairPixels, fabdemPixels, fallbackPixels, index) ?: Double.NaN
+                        }
                     }
-                }
-                val values = DoubleArray(outputSize * outputSize) { Double.NaN }
-                val subTileX = x % scale
-                val subTileY = y % scale
-                fun at(px: Int, py: Int): Double? =
-                    sampleTerrainPixel(repairPixels, fabdemPixels, fallbackPixels,
-                        py.coerceIn(0, tileSize - 1) * tileSize + px.coerceIn(0, tileSize - 1))
-                for (pixelY in 0 until outputSize) {
-                    ensureTerrainRasterActive()
-                    val sy = ((subTileY + (pixelY + 0.5) / outputSize) * (tileSize / scale.toDouble()) - 0.5)
-                        .coerceIn(0.0, tileSize - 1.0)
-                    val y0 = kotlin.math.floor(sy).toInt().coerceIn(0, tileSize - 1)
-                    val y1 = (y0 + 1).coerceIn(0, tileSize - 1)
-                    val fy = (sy - kotlin.math.floor(sy)).coerceIn(0.0, 1.0)
-                    for (pixelX in 0 until outputSize) {
-                        if ((pixelX and 15) == 0) ensureTerrainRasterActive()
-                        val sx = ((subTileX + (pixelX + 0.5) / outputSize) * (tileSize / scale.toDouble()) - 0.5)
-                            .coerceIn(0.0, tileSize - 1.0)
-                        val x0 = kotlin.math.floor(sx).toInt().coerceIn(0, tileSize - 1)
-                        val x1 = (x0 + 1).coerceIn(0, tileSize - 1)
-                        val fx = (sx - kotlin.math.floor(sx)).coerceIn(0.0, 1.0)
-                        values[pixelY * outputSize + pixelX] = bilinearElevation(
-                            at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1), fx, fy,
-                        )
+                    synchronized(sourceGridCache) {
+                        sourceGridCache[sourceKey] = decoded.copyOf()
                     }
+                    decoded
+                } finally {
+                    recycleAll(listOf(repair, fabdem, fallback))
                 }
-                values
-            } finally {
-                recycleAll(listOf(repair, fabdem, fallback))
             }
+            if (scale == 1 && outputSize == tileSize) {
+                return@withContext sourceGrid
+            }
+            val values = DoubleArray(outputSize * outputSize) { Double.NaN }
+            val subTileX = x % scale
+            val subTileY = y % scale
+            fun at(px: Int, py: Int): Double =
+                sourceGrid[py.coerceIn(0, tileSize - 1) * tileSize + px.coerceIn(0, tileSize - 1)]
+            for (pixelY in 0 until outputSize) {
+                ensureTerrainRasterActive()
+                val sy = ((subTileY + (pixelY + 0.5) / outputSize) * (tileSize / scale.toDouble()) - 0.5)
+                    .coerceIn(0.0, tileSize - 1.0)
+                val y0 = kotlin.math.floor(sy).toInt().coerceIn(0, tileSize - 1)
+                val y1 = (y0 + 1).coerceIn(0, tileSize - 1)
+                val fy = (sy - kotlin.math.floor(sy)).coerceIn(0.0, 1.0)
+                for (pixelX in 0 until outputSize) {
+                    if ((pixelX and 15) == 0) ensureTerrainRasterActive()
+                    val sx = ((subTileX + (pixelX + 0.5) / outputSize) * (tileSize / scale.toDouble()) - 0.5)
+                        .coerceIn(0.0, tileSize - 1.0)
+                    val x0 = kotlin.math.floor(sx).toInt().coerceIn(0, tileSize - 1)
+                    val x1 = (x0 + 1).coerceIn(0, tileSize - 1)
+                    val fx = (sx - kotlin.math.floor(sx)).coerceIn(0.0, 1.0)
+                    values[pixelY * outputSize + pixelX] = bilinearElevation(
+                        at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1), fx, fy,
+                    )
+                }
+            }
+            values
         }
     }
 
@@ -287,6 +312,19 @@ internal fun bilinearElevation(v00: Double?, v10: Double?, v11: Double?, v01: Do
     if (w10 > 1e-12) { if (v10?.isFinite() != true) return Double.NaN; result += v10 * w10 }
     if (w11 > 1e-12) { if (v11?.isFinite() != true) return Double.NaN; result += v11 * w11 }
     if (w01 > 1e-12) { if (v01?.isFinite() != true) return Double.NaN; result += v01 * w01 }
+    return result
+}
+
+internal fun bilinearElevation(v00: Double, v10: Double, v11: Double, v01: Double, fx: Double, fy: Double): Double {
+    val w00 = (1.0 - fx) * (1.0 - fy)
+    val w10 = fx * (1.0 - fy)
+    val w11 = fx * fy
+    val w01 = (1.0 - fx) * fy
+    var result = 0.0
+    if (w00 > 1e-12) { if (!v00.isFinite()) return Double.NaN; result += v00 * w00 }
+    if (w10 > 1e-12) { if (!v10.isFinite()) return Double.NaN; result += v10 * w10 }
+    if (w11 > 1e-12) { if (!v11.isFinite()) return Double.NaN; result += v11 * w11 }
+    if (w01 > 1e-12) { if (!v01.isFinite()) return Double.NaN; result += v01 * w01 }
     return result
 }
 

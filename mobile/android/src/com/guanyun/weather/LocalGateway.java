@@ -77,9 +77,22 @@ final class LocalGateway {
             if ("/api/satellite".equals(path)) return json(200, "{\"date\":\"" + satelliteDate() + "\"}");
             if ("/api/radar".equals(path)) return text(410, "Radar removed");
             if ("/api/location/ip".equals(path)) {
-                JSONObject estimate = new JSONObject(new String(DataTransport.get("https://ipwho.is/", 16384), StandardCharsets.UTF_8));
-                double longitude = estimate.optDouble("longitude", Double.NaN), latitude = estimate.optDouble("latitude", Double.NaN);
-                if (!estimate.optBoolean("success") || !Double.isFinite(longitude) || !Double.isFinite(latitude) || Math.abs(longitude) > 180 || Math.abs(latitude) > 90)
+                double longitude = Double.NaN, latitude = Double.NaN;
+                try {
+                    JSONObject estimate = new JSONObject(new String(DataTransport.get("https://ipwho.is/", 16384), StandardCharsets.UTF_8));
+                    if (estimate.optBoolean("success")) {
+                        longitude = estimate.optDouble("longitude", Double.NaN);
+                        latitude = estimate.optDouble("latitude", Double.NaN);
+                    }
+                } catch (Exception ignored) { }
+                if (!Double.isFinite(longitude) || !Double.isFinite(latitude) || Math.abs(longitude) > 180 || Math.abs(latitude) > 90) {
+                    JSONObject fallback = new JSONObject(new String(DataTransport.get("http://ip-api.com/json/?fields=status,lat,lon", 16384), StandardCharsets.UTF_8));
+                    if ("success".equals(fallback.optString("status"))) {
+                        longitude = fallback.optDouble("lon", Double.NaN);
+                        latitude = fallback.optDouble("lat", Double.NaN);
+                    }
+                }
+                if (!Double.isFinite(longitude) || !Double.isFinite(latitude) || Math.abs(longitude) > 180 || Math.abs(latitude) > 90)
                     return json(502, "{\"error\":\"IP定位结果无效，请重试\"}");
                 JSONObject fix = new JSONObject().put("coordinates", new JSONArray().put(longitude).put(latitude))
                     .put("accuracy", 50000).put("timestamp", System.currentTimeMillis()).put("source", "network").put("provider", "ip");

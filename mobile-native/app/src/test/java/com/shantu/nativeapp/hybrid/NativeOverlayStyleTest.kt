@@ -12,7 +12,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class NativeOverlayStyleTest {
     @Test fun selectedRouteColorDoesNotFadeWithZoomButExplicitOpacityAndHaloArePreserved() {
-        for (role in listOf("routePath", "track", "selectedEdge", "guidance", "ribbon")) {
+        for (role in listOf("routePath", "track", "selectedEdge", "guidance", "ribbon", "ribbonCore")) {
             assertEquals(1.0, NativeOverlayStyle.routeStrokeOpacity(1.0, .55, role), .0001)
             assertEquals(.4, NativeOverlayStyle.routeStrokeOpacity(.4, .85, role), .0001)
             val actual = NativeOverlayStyle.color("#ffbb00", NativeOverlayStyle.routeStrokeOpacity(1.0, .85, role))
@@ -21,6 +21,10 @@ class NativeOverlayStyleTest {
             assertEquals(0f, actual.blue, .0001f)
             assertEquals(1f, actual.alpha, .0001f)
         }
+        assertEquals(.92, NativeOverlayStyle.routeStrokeOpacity(.92, .78, "ribbonCore"), .0001)
+        assertEquals(.24, NativeOverlayStyle.routeStrokeOpacity(.24, 1.0, "ribbonGlow"), .0001)
+        assertEquals(.48, NativeOverlayStyle.routeStrokeOpacity(.48, 1.0, "ribbonOutline"), .0001)
+        assertEquals(.24 * .78, NativeOverlayStyle.routeStrokeOpacity(.24, .78, "routeGlow"), .0001)
         assertEquals(.85, NativeOverlayStyle.routeStrokeOpacity(1.0, .85, "routeOutline"), .0001)
     }
     @Test fun cssWidthIsConvertedFromCssPixelsToNativePhysicalPixels() {
@@ -38,22 +42,22 @@ class NativeOverlayStyleTest {
     }
 
     @Test fun routeOpacityCurveMatchesWebStopsAndComposesFromOriginalAlphaOnZoomRoundTrips() {
-        val stops = listOf(0.0 to 0.35, 6.0 to 0.35, 10.0 to 0.55, 14.0 to 0.85, 16.0 to 1.0)
+        val stops = listOf(0.0 to 0.72, 6.0 to 0.78, 10.0 to 0.94, 14.0 to 1.0, 16.0 to 1.0)
         stops.forEach { (zoom, scale) -> assertEquals(scale, NativeOverlayStyle.routeOpacityScale(zoom), 0.0001) }
-        assertEquals(0.45, NativeOverlayStyle.routeOpacityScale(8.0), 0.0001)
-        assertEquals(0.925, NativeOverlayStyle.routeOpacityScale(15.0), 0.0001)
+        assertEquals(0.86, NativeOverlayStyle.routeOpacityScale(8.0), 0.0001)
+        assertEquals(1.0, NativeOverlayStyle.routeOpacityScale(15.0), 0.0001)
         val zoomSequence = listOf(6.0, 10.0, 14.0, 16.0, 6.0, 16.0)
         zoomSequence.forEach { zoom ->
             assertEquals(0.4 * NativeOverlayStyle.routeOpacityScale(zoom), NativeOverlayStyle.routeFeatureOpacity(0.4, zoom), 0.0001)
         }
         assertEquals(0.4, NativeOverlayStyle.routeFeatureOpacity(0.4, 16.0), 0.0001)
-        assertEquals(0.14, NativeOverlayStyle.routeFeatureOpacity(0.4, 6.0), 0.0001)
-        assertEquals(0.35, NativeOverlayStyle.routeFeatureOpacity(Double.NaN, 6.0), 0.0001)
+        assertEquals(0.312, NativeOverlayStyle.routeFeatureOpacity(0.4, 6.0), 0.0001)
+        assertEquals(0.78, NativeOverlayStyle.routeFeatureOpacity(Double.NaN, 6.0), 0.0001)
     }
 
     @Test fun zoomScalingOnlyTargetsRouteTrackAndGuidanceStrokeRoles() {
-        listOf("routePath", "routeOutline", "routeAccess", "track", "trackHalo", "selectedEdge",
-            "guidance", "ribbon", "offset-reference").forEach { role ->
+        listOf("routePath", "routeOutline", "routeGlow", "routeAccess", "track", "trackHalo", "selectedEdge",
+            "guidance", "ribbon", "ribbonGlow", "ribbonOutline", "ribbonCore", "offset-reference").forEach { role ->
             assertEquals(role, true, NativeOverlayStyle.scalesRouteAppearance(role))
         }
         listOf("routePoint", "trackNode", "guidanceTarget", "chevron", "note", "warning", "linePoint")
@@ -109,7 +113,7 @@ class NativeOverlayStyleTest {
         val far = NativeOverlayStyle.color(cssColor, NativeOverlayStyle.routeFeatureOpacity(baseOpacity, 6.0))
         val nearAgain = NativeOverlayStyle.color(cssColor, NativeOverlayStyle.routeFeatureOpacity(baseOpacity, 16.0))
         assertEquals(0.3f, near.alpha, 0.001f)
-        assertEquals(0.105f, far.alpha, 0.001f)
+        assertEquals(0.234f, far.alpha, 0.001f)
         assertEquals(near.alpha, nearAgain.alpha, 0.001f)
     }
 

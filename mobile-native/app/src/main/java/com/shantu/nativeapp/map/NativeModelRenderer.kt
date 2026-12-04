@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.TextUtils
 import android.text.TextPaint
@@ -70,10 +71,19 @@ private data class MarkerGlyphPresentation(
     val density: Int,
     val attributes: PlacemarkAttributes,
     val teamAvatar: String? = null,
+    val selected: Boolean = false,
 )
 
 /** Builds truthful WorldWind renderables from the complete Web annotation record. */
 internal object NativeModelRenderer {
+    internal data class MarkerSelectionTarget(
+        val position: Position,
+        val color: Int,
+        val mode: String,
+        val density: Int,
+        val isTeammate: Boolean,
+    )
+
     private const val EARTH_RADIUS_METERS = 6_371_008.8
     private const val MAX_VERTICES = 65_536
     // A bounded descriptor cache prevents arbitrary names/custom colors from
@@ -89,19 +99,26 @@ internal object NativeModelRenderer {
         synchronized(markerGlyphs) { markerGlyphs.getOrPut(key, create) }
 
     /** Update one placemark in place; it keeps its last ready image during async texture retrieval. */
-    internal fun updateMarkerPresentation(renderables: List<Renderable>, zoom: Double, cssScale: Double, resolvedMode: String): Boolean {
+    internal fun updateMarkerPresentation(
+        renderables: List<Renderable>,
+        zoom: Double,
+        cssScale: Double,
+        resolvedMode: String,
+        selected: Boolean = false,
+    ): Boolean {
         val density = NativeMarkerPresentation.densityBucket(cssScale)
         renderables.filterIsInstance<Placemark>().forEach { placemark ->
             val presentation = synchronized(placemarkPresentation) { placemarkPresentation[placemark] } ?: return@forEach
             val mode = if (presentation.teamAvatar == null) NativeMarkerPresentation.resolvedMode(zoom, resolvedMode) else "team"
+            val effectiveSelected = selected && mode != "dot" && presentation.teamAvatar == null
             val imageScale = NativeMarkerPresentation.imageScale(zoom, cssScale, density, mode)
-            if (presentation.mode == mode && presentation.density == density) {
+            if (presentation.mode == mode && presentation.density == density && presentation.selected == effectiveSelected) {
                 val nativePlacemark = placemark as? NativeMarkerPlacemark ?: return false
                 nativePlacemark.updateImageScale(zoom, cssScale, imageScale)
                 return@forEach
             }
             val source = presentation.teamAvatar?.let { teammateImage(it, presentation.title, presentation.color, density) }
-                ?: markerImage(presentation.icon, presentation.color, presentation.title, density, mode)
+                ?: markerImage(presentation.icon, presentation.color, presentation.title, density, mode, effectiveSelected)
             val nextAttributes = PlacemarkAttributes(presentation.attributes).apply {
                 imageSource = source
                 this.imageScale = imageScale
@@ -111,11 +128,106 @@ internal object NativeModelRenderer {
             val fallbackScale = NativeMarkerPresentation.imageScale(zoom, cssScale, presentation.density, presentation.mode)
             nativePlacemark.updateImagePresentation(nextAttributes, mode, density, fallbackScale)
             synchronized(placemarkPresentation) {
-                placemarkPresentation[placemark] = presentation.copy(mode = mode, density = density, attributes = nextAttributes)
+                placemarkPresentation[placemark] = presentation.copy(
+                    mode = mode,
+                    density = density,
+                    attributes = nextAttributes,
+                    selected = effectiveSelected,
+                )
             }
         }
         return true
     }
+
+    internal fun markerPresentationMeta(renderables: List<Renderable>): MarkerSelectionTarget? {
+        val placemark = renderables.filterIsInstance<Placemark>().firstOrNull() ?: return null
+        val presentation = synchronized(placemarkPresentation) { placemarkPresentation[placemark] } ?: return null
+        return MarkerSelectionTarget(
+            position = placemark.position,
+            color = presentation.color,
+            mode = presentation.mode,
+            density = presentation.density,
+            isTeammate = presentation.teamAvatar != null,
+        )
+    }
+
+    internal fun updateMarkerSelectionMotion(
+        renderables: List<Renderable>,
+        liftLogical: Double,
+        scaleMultiplier: Double,
+    ) {
+        renderables.filterIsInstance<NativeMarkerPlacemark>().forEach {
+            it.setSelectedMotion(liftLogical, scaleMultiplier)
+        }
+    }
+
+    internal fun selectedGroundAnchorImage(
+        color: Int,
+        density: Int,
+        mode: String,
+    ): earth.worldwind.render.image.ImageSource =
+        markerGlyph("sel-anchor:$mode:$color:$density") {
+            val key = "sel-anchor:$mode:$color:$density"
+            markerImageSource(key) {
+                val logicalWidth = 32
+                val logicalHeight = 64
+                val widthPx = logicalWidth * density
+                val heightPx = logicalHeight * density
+                val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap).apply { scale(density.toFloat(), density.toFloat()) }
+                val cx = 16f
+                val groundY = 61.5f
+                val topY = if (mode == "icon") 44.0f else 29.0f
+                val solidColor = withAlpha(color, 255)
+                val stemPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 2.8f
+                    strokeCap = Paint.Cap.BUTT
+                    this.color = solidColor
+                }
+                canvas.drawLine(cx, groundY, cx, topY, stemPaint)
+                val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+                fillPaint.color = withAlpha(color, 90)
+                canvas.drawCircle(cx, groundY, 5.6f, fillPaint)
+                fillPaint.color = AndroidColor.WHITE
+                canvas.drawCircle(cx, groundY, 4.4f, fillPaint)
+                fillPaint.color = solidColor
+                canvas.drawCircle(cx, groundY, 2.8f, fillPaint)
+                val pixels = IntArray(widthPx * heightPx)
+                bitmap.getPixels(pixels, 0, widthPx, 0, 0, widthPx, heightPx)
+                bitmap.recycle()
+                ArgbImage(widthPx, heightPx, pixels)
+            }
+        }
+
+    internal fun selectedSonarRingImage(color: Int, density: Int): earth.worldwind.render.image.ImageSource =
+        markerGlyph("sel-sonar:$color:$density") {
+            val key = "sel-sonar:$color:$density"
+            markerImageSource(key) {
+                val logicalWidth = 64
+                val logicalHeight = 32
+                val widthPx = logicalWidth * density
+                val heightPx = logicalHeight * density
+                val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap).apply { scale(density.toFloat(), density.toFloat()) }
+                val oval = RectF(6f, 5f, 58f, 27f)
+                val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL
+                    this.color = withAlpha(color, 68)
+                }
+                val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 2.6f
+                    this.color = withAlpha(color, 235)
+                }
+                canvas.drawOval(oval, fillPaint)
+                canvas.drawOval(oval, strokePaint)
+                val pixels = IntArray(widthPx * heightPx)
+                bitmap.getPixels(pixels, 0, widthPx, 0, 0, widthPx, heightPx)
+                bitmap.recycle()
+                ArgbImage(widthPx, heightPx, pixels)
+            }
+        }
 
     fun render(
         marker: JSONObject,
@@ -322,8 +434,9 @@ internal object NativeModelRenderer {
         val icon = marker.optString("icon", "pin").takeIf { it in MARKER_IDS } ?: "pin"
         val cssScale = safeCssScale(marker.optDouble("_cssScale", 1.0))
         val density = NativeMarkerPresentation.densityBucket(cssScale)
+        val selected = marker.optBoolean("_selected", false) && mode != "dot" && teamAvatar == null
         val attrs = PlacemarkAttributes().apply {
-            imageSource = teamAvatar?.let { teammateImage(it, title, color, density) } ?: markerImage(icon, color, title, density, mode)
+            imageSource = teamAvatar?.let { teammateImage(it, title, color, density) } ?: markerImage(icon, color, title, density, mode, selected)
             imageScale = NativeMarkerPresentation.imageScale(marker.optDouble("_mapZoom", Double.NaN), cssScale, density, mode)
             // WorldWind defaults to center anchoring. Pin/icon/badge art reaches y=62,
             // so its bottom-center remains tied to the ground. The distance dot is centered.
@@ -341,7 +454,7 @@ internal object NativeModelRenderer {
             altitudeMode = AltitudeMode.CLAMP_TO_GROUND
             isAlwaysOnTop = false
             synchronized(placemarkPresentation) {
-                placemarkPresentation[this] = MarkerGlyphPresentation(icon, color, title, mode, density, attrs, teamAvatar)
+                placemarkPresentation[this] = MarkerGlyphPresentation(icon, color, title, mode, density, attrs, teamAvatar, selected)
             }
         }
         val renderables=mutableListOf<Renderable>(placemark)
@@ -424,10 +537,17 @@ internal object NativeModelRenderer {
         }
     }
 
-    private fun markerImage(icon:String,color:Int,title:String,density:Int,mode:String):earth.worldwind.render.image.ImageSource = when (mode) {
-        "label" -> markerBadgeImage(icon,color,title,density)
-        "dot" -> markerDotImage(color,density)
-        else -> markerIconImage(icon,color,density)
+    private fun markerImage(
+        icon: String,
+        color: Int,
+        title: String,
+        density: Int,
+        mode: String,
+        selected: Boolean = false,
+    ): earth.worldwind.render.image.ImageSource = when (mode) {
+        "label" -> markerBadgeImage(icon, color, title, density, selected)
+        "dot" -> markerDotImage(color, density)
+        else -> markerIconImage(icon, color, density, selected)
     }
 
     private const val TEAM_AVATAR_PREFIX = "data:image/jpeg;base64,"
@@ -495,63 +615,203 @@ internal object NativeModelRenderer {
         }
     }
 
-    private fun markerIconImage(icon:String,color:Int,density:Int):earth.worldwind.render.image.ImageSource = markerGlyph("icon:$icon:$color:$density") {
-        val key = "icon:$icon:$color:$density"
+    private fun blendRgb(baseColor: Int, baseWeight: Float, targetColor: Int): Int {
+        val w = baseWeight.coerceIn(0f, 1f)
+        val inv = 1f - w
+        val r = kotlin.math.round(AndroidColor.red(baseColor) * w + AndroidColor.red(targetColor) * inv).toInt().coerceIn(0, 255)
+        val g = kotlin.math.round(AndroidColor.green(baseColor) * w + AndroidColor.green(targetColor) * inv).toInt().coerceIn(0, 255)
+        val b = kotlin.math.round(AndroidColor.blue(baseColor) * w + AndroidColor.blue(targetColor) * inv).toInt().coerceIn(0, 255)
+        return AndroidColor.rgb(r, g, b)
+    }
+
+    private fun withAlpha(color: Int, alpha: Int): Int =
+        AndroidColor.argb(alpha.coerceIn(0, 255), AndroidColor.red(color), AndroidColor.green(color), AndroidColor.blue(color))
+
+    private fun legibleGlyphColorOnDark(color: Int): Int =
+        if (AndroidColor.luminance(color) < 0.16f) blendRgb(color, 0.65f, AndroidColor.WHITE) else withAlpha(color, 255)
+
+    private fun contrastInkForFill(color: Int): Int =
+        if (AndroidColor.luminance(color) > 0.45f) AndroidColor.rgb(17, 22, 31) else AndroidColor.WHITE
+
+    private fun markerIconImage(
+        icon: String,
+        color: Int,
+        density: Int,
+        selected: Boolean = false,
+    ): earth.worldwind.render.image.ImageSource = markerGlyph("icon:$icon:$color:$density:${if (selected) 1 else 0}") {
+        val key = "icon:$icon:$color:$density:${if (selected) 1 else 0}"
         markerImageSource(key) {
-            val bitmap=Bitmap.createBitmap(64*density,64*density,Bitmap.Config.ARGB_8888);val canvas=Canvas(bitmap).apply { scale(density.toFloat(),density.toFloat()) }
-            val fill=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.FILL;this.color=color}
-            val white=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.FILL;this.color=AndroidColor.WHITE}
-            val border=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE;strokeWidth=3f;this.color=AndroidColor.WHITE}
-            val path=android.graphics.Path().apply{moveTo(32f,62f);cubicTo(26f,51f,8f,35f,8f,23f);cubicTo(8f,9f,19f,3f,32f,3f);cubicTo(45f,3f,56f,9f,56f,23f);cubicTo(56f,35f,38f,51f,32f,62f);close()}
-            canvas.drawPath(path,fill);canvas.drawCircle(32f,24f,16f,white);canvas.drawCircle(32f,24f,16f,border)
-            drawMarkerGlyph(canvas,icon,color)
-            val pixels=IntArray(bitmap.width*bitmap.height);bitmap.getPixels(pixels,0,bitmap.width,0,0,bitmap.width,bitmap.height);bitmap.recycle()
-            ArgbImage(64*density,64*density,pixels)
+            val size = 64 * density
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap).apply { scale(density.toFloat(), density.toFloat()) }
+            val cx = 32f
+            val cy = if (selected) 21.0f else 24f
+            val radius = if (selected) 17.0f else 18.5f
+            val solidColor = withAlpha(color, 255)
+            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+            if (selected) {
+                strokePaint.strokeWidth = 6.5f
+                strokePaint.color = withAlpha(color, 52)
+                canvas.drawCircle(cx, cy, radius, strokePaint)
+                strokePaint.strokeWidth = 3.8f
+                strokePaint.color = withAlpha(color, 102)
+                canvas.drawCircle(cx, cy, radius, strokePaint)
+            } else {
+                fillPaint.color = AndroidColor.argb(105, 0, 0, 0)
+                canvas.drawCircle(cx, cy + 1.5f, radius, fillPaint)
+
+                val stemPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 3.2f
+                    strokeCap = Paint.Cap.BUTT
+                    this.color = solidColor
+                }
+                canvas.drawLine(cx, 41.5f, cx, 58.0f, stemPaint)
+            }
+
+            fillPaint.color = if (selected) solidColor else AndroidColor.argb(232, 13, 17, 23)
+            canvas.drawCircle(cx, cy, radius, fillPaint)
+
+            strokePaint.strokeWidth = if (selected) 3.4f else 3.2f
+            strokePaint.color = solidColor
+            canvas.drawCircle(cx, cy, radius, strokePaint)
+            if (selected) {
+                strokePaint.strokeWidth = 1.0f
+                strokePaint.color = AndroidColor.argb(72, 255, 255, 255)
+                canvas.drawCircle(cx, cy, radius - 1.2f, strokePaint)
+            }
+
+            canvas.save()
+            if (selected) canvas.translate(0f, -3.0f)
+            drawMarkerGlyph(canvas, icon, if (selected) contrastInkForFill(color) else legibleGlyphColorOnDark(color))
+            canvas.restore()
+
+            if (!selected) {
+                fillPaint.color = AndroidColor.WHITE
+                canvas.drawCircle(cx, 59.5f, 3.6f, fillPaint)
+                fillPaint.color = solidColor
+                canvas.drawCircle(cx, 59.5f, 2.2f, fillPaint)
+            }
+
+            val pixels = IntArray(bitmap.width * bitmap.height)
+            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            bitmap.recycle()
+            ArgbImage(size, size, pixels)
         }
     }
 
     /** One placemark image contains icon, frame and text, so all three share one screen anchor. */
-    private fun markerBadgeImage(icon: String, color: Int, title: String, density: Int): earth.worldwind.render.image.ImageSource =
-        markerGlyph("badge:$icon:$color:$density:$title") {
-            val key = "badge:$icon:$color:$density:$title"
+    private fun markerBadgeImage(
+        icon: String,
+        color: Int,
+        title: String,
+        density: Int,
+        selected: Boolean = false,
+    ): earth.worldwind.render.image.ImageSource =
+        markerGlyph("badge:$icon:$color:$density:${if (selected) 1 else 0}:$title") {
+            val key = "badge:$icon:$color:$density:${if (selected) 1 else 0}:$title"
             markerImageSource(key) {
-            val logicalHeight = 64
-            val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = 20f
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                this.color = if (AndroidColor.luminance(color) > 0.48f) AndroidColor.rgb(20, 42, 35) else AndroidColor.WHITE
-            }
-            val maxTextWidth = 200f
-            val shownTitle = TextUtils.ellipsize(title, textPaint, maxTextWidth, TextUtils.TruncateAt.END).toString()
-            val textWidth = textPaint.measureText(shownTitle)
-            val logicalWidth = kotlin.math.ceil(40f + textWidth).toInt().coerceIn(64, 240)
-            val bitmap = Bitmap.createBitmap(logicalWidth * density, logicalHeight * density, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap).apply { scale(density.toFloat(), density.toFloat()) }
-            val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; this.color = color }
-            val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f; this.color = AndroidColor.WHITE }
-            val body = android.graphics.RectF(1f, 1f, logicalWidth - 1f, 38f)
-            canvas.drawRoundRect(body, 6.4f, 6.4f, fill)
-            canvas.drawRoundRect(body, 6.4f, 6.4f, border)
-            val tipX = logicalWidth / 2f
-            val pointer = android.graphics.Path().apply {
-                moveTo(tipX - 8f, 37f); lineTo(tipX + 8f, 37f); lineTo(tipX, 62f); close()
-            }
-            canvas.drawPath(pointer, fill)
-            canvas.drawLine(tipX - 8f, 37f, tipX, 62f, border)
-            canvas.drawLine(tipX, 62f, tipX + 8f, 37f, border)
-            canvas.drawCircle(18f, 20f, 11f, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; this.color = AndroidColor.WHITE })
-            canvas.save()
-            canvas.translate(-0.56f, 6.08f)
-            canvas.scale(0.58f, 0.58f)
-            drawMarkerGlyph(canvas, icon, color)
-            canvas.restore()
-            val metrics = textPaint.fontMetrics
-            val baseline = 20f - (metrics.ascent + metrics.descent) / 2f
-            canvas.drawText(shownTitle, 34f, baseline, textPaint)
-            val pixels = IntArray(bitmap.width * bitmap.height)
-            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-            bitmap.recycle()
-            ArgbImage(logicalWidth * density, logicalHeight * density, pixels)
+                val logicalHeight = 64
+                val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    textSize = 19.2f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    this.color = if (selected) AndroidColor.WHITE else AndroidColor.rgb(246, 243, 236)
+                }
+                val bodyLeft = 2.4f
+                val pillHeight = 38.4f
+                val pillRadius = 19.2f
+                val pillBottom = 42.8f
+                val pillTop = pillBottom - pillHeight
+                val pillCenterY = (pillTop + pillBottom) / 2f
+                val discCx = bodyLeft + pillRadius
+                val discRadius = 14.4f
+                val textStartX = discCx + discRadius + 6.4f
+                val shownTitle = TextUtils.ellipsize(title, textPaint, 200f, TextUtils.TruncateAt.END).toString()
+                val textWidth = textPaint.measureText(shownTitle)
+                val logicalWidth = kotlin.math.ceil(textStartX + textWidth + 14.4f).toInt().coerceIn(76, 268)
+                val widthPx = logicalWidth * density
+                val heightPx = logicalHeight * density
+
+                val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap).apply { scale(density.toFloat(), density.toFloat()) }
+
+                val tipX = logicalWidth / 2f
+                val body = RectF(bodyLeft, pillTop, logicalWidth - bodyLeft, pillBottom)
+                val solidColor = withAlpha(color, 255)
+                val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+                val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+                if (selected) {
+                    strokePaint.strokeWidth = 7.2f
+                    strokePaint.color = withAlpha(color, 46)
+                    canvas.drawRoundRect(body, pillRadius, pillRadius, strokePaint)
+                    strokePaint.strokeWidth = 4.2f
+                    strokePaint.color = withAlpha(color, 96)
+                    canvas.drawRoundRect(body, pillRadius, pillRadius, strokePaint)
+                } else {
+                    fillPaint.color = AndroidColor.argb(105, 0, 0, 0)
+                    canvas.drawRoundRect(
+                        RectF(bodyLeft, pillTop + 1.5f, logicalWidth - bodyLeft, pillBottom + 1.5f),
+                        pillRadius, pillRadius, fillPaint,
+                    )
+
+                    val stemPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = 2.4f
+                        strokeCap = Paint.Cap.BUTT
+                        this.color = solidColor
+                    }
+                    canvas.drawLine(tipX, pillBottom - 0.5f, tipX, 61.5f, stemPaint)
+                }
+
+                fillPaint.color = if (selected) {
+                    withAlpha(blendRgb(color, 0.16f, AndroidColor.rgb(13, 17, 23)), 244)
+                } else {
+                    AndroidColor.argb(228, 13, 17, 23)
+                }
+                canvas.drawRoundRect(body, pillRadius, pillRadius, fillPaint)
+
+                strokePaint.strokeWidth = if (selected) 2.6f else 2.4f
+                strokePaint.color = solidColor
+                canvas.drawRoundRect(body, pillRadius, pillRadius, strokePaint)
+
+                if (selected) {
+                    fillPaint.color = solidColor
+                    canvas.drawCircle(discCx, pillCenterY, discRadius, fillPaint)
+                    strokePaint.strokeWidth = 1.2f
+                    strokePaint.color = AndroidColor.argb(72, 255, 255, 255)
+                    canvas.drawCircle(discCx, pillCenterY, discRadius - 1.0f, strokePaint)
+                } else {
+                    fillPaint.color = withAlpha(blendRgb(color, 0.22f, AndroidColor.rgb(18, 23, 31)), 235)
+                    canvas.drawCircle(discCx, pillCenterY, discRadius, fillPaint)
+                    strokePaint.strokeWidth = 1.6f
+                    strokePaint.color = withAlpha(color, 148)
+                    canvas.drawCircle(discCx, pillCenterY, discRadius, strokePaint)
+                }
+
+                canvas.save()
+                canvas.translate(discCx - 32f * 0.58f, pillCenterY - 24f * 0.58f)
+                canvas.scale(0.58f, 0.58f)
+                drawMarkerGlyph(canvas, icon, if (selected) contrastInkForFill(color) else legibleGlyphColorOnDark(color))
+                canvas.restore()
+
+                val metrics = textPaint.fontMetrics
+                val baseline = pillCenterY - (metrics.ascent + metrics.descent) / 2f
+                canvas.drawText(shownTitle, textStartX, baseline, textPaint)
+
+                if (!selected) {
+                    fillPaint.color = AndroidColor.WHITE
+                    canvas.drawCircle(tipX, 61.5f, 4.2f, fillPaint)
+                    fillPaint.color = solidColor
+                    canvas.drawCircle(tipX, 61.5f, 2.8f, fillPaint)
+                }
+
+                val pixels = IntArray(bitmap.width * bitmap.height)
+                bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                bitmap.recycle()
+                ArgbImage(widthPx, heightPx, pixels)
             }
         }
 
@@ -562,7 +822,7 @@ internal object NativeModelRenderer {
         val fill=Paint(Paint.ANTI_ALIAS_FLAG).apply{this.color=color;style=Paint.Style.FILL}
         val p=android.graphics.Path()
         when(icon){
-            "pin"->{canvas.drawCircle(32f,24f,7f,line);canvas.drawCircle(32f,24f,2.5f,fill)}
+            "pin"->{p.fillType=android.graphics.Path.FillType.EVEN_ODD;p.moveTo(24f,21f);p.arcTo(RectF(24f,13f,40f,29f),180f,180f,false);p.cubicTo(40f,26.8f,32f,35f,32f,35f);p.cubicTo(32f,35f,24f,26.8f,24f,21f);p.close();p.addCircle(32f,21f,3.2f,android.graphics.Path.Direction.CW);canvas.drawPath(p,fill)}
             "flag"->{p.moveTo(24f,35f);p.lineTo(24f,13f);p.moveTo(25f,14f);p.lineTo(42f,14f);p.lineTo(38f,20f);p.lineTo(42f,26f);p.lineTo(25f,26f);canvas.drawPath(p,line)}
             "star"->{for(i in 0 until 10){val a=-Math.PI/2+i*Math.PI/5;val r=if(i%2==0)12.0 else 5.5;val x=(32+kotlin.math.cos(a)*r).toFloat();val y=(24+kotlin.math.sin(a)*r).toFloat();if(i==0)p.moveTo(x,y)else p.lineTo(x,y)};p.close();canvas.drawPath(p,fill)}
             "camp"->{p.moveTo(20f,34f);p.lineTo(32f,13f);p.lineTo(44f,34f);p.close();canvas.drawPath(p,line);p.moveTo(28f,34f);p.lineTo(32f,27f);p.lineTo(36f,34f);canvas.drawPath(p,line)}

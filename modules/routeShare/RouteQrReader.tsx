@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { X } from 'lucide-react';
 import { QrCamera } from '../mapSources/QrCamera';
 import { readQr } from '../mapSources/qr';
 import { readRouteQr, qrAccuracy, qrDistance, type RouteQr } from './qrCodec';
@@ -58,7 +59,7 @@ export function RouteQrReader({
       >
         <header>
           <strong>扫码载入路线</strong>
-          <button onClick={onClose}>关闭</button>
+          <button type="button" className="ui-panel-close" aria-label="关闭" onClick={onClose}><X size={18} /></button>
         </header>
         {camera ? (
           <QrCamera
@@ -69,7 +70,7 @@ export function RouteQrReader({
         ) : (
           <>
             <div className="route-share-actions">
-              <button onClick={() => setCamera(true)}>打开相机扫码</button>
+              <button type="button" className="is-primary" onClick={() => setCamera(true)}>打开相机扫码</button>
               <label className="route-qr-file">
                 {busy ? '识别中…' : '从分享图片识别'}
                 <input

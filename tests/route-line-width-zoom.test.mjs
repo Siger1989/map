@@ -61,10 +61,10 @@ test('MapLibre uses the same camera-zoom width curve while scaling the whole bas
 test('MapLibre line opacity expression multiplies original alpha inside top-level zoom interpolation', () => {
   assert.deepEqual(routeLineOpacityExpression(['coalesce', ['get', 'opacity'], 1]), [
     'interpolate', ['linear'], ['zoom'],
-    0, ['*', ['coalesce', ['get', 'opacity'], 1], 0.35],
-    6, ['*', ['coalesce', ['get', 'opacity'], 1], 0.35],
-    10, ['*', ['coalesce', ['get', 'opacity'], 1], 0.55],
-    14, ['*', ['coalesce', ['get', 'opacity'], 1], 0.85],
+    0, ['*', ['coalesce', ['get', 'opacity'], 1], 0.72],
+    6, ['*', ['coalesce', ['get', 'opacity'], 1], 0.78],
+    10, ['*', ['coalesce', ['get', 'opacity'], 1], 0.94],
+    14, ['*', ['coalesce', ['get', 'opacity'], 1], 1],
     16, ['*', ['coalesce', ['get', 'opacity'], 1], 1],
   ]);
 });

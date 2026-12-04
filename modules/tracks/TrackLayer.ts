@@ -4,6 +4,7 @@ import { selectedEdgeData, syncSelectedEdges } from './selectedEdgeLayer';
 import { syncTrackNotes } from './trackNotes';
 import { invalidateOverlayData, syncOverlayData, syncPlaceLabelLayerOrder } from '../map/overlayData';
 import { routeLineOpacityExpression, routeLineWidthExpression } from '../map/zoomLineWidth.ts';
+import { createNavigationCueChevronImage } from '../guidance/navigationCueImage.ts';
 import {
   syncRouteWarnings,
   type RouteWarning,
@@ -318,10 +319,10 @@ export class TrackLayer {
         filter: ['==', ['geometry-type'], 'LineString'],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': ['case', ['get', 'selected'], '#ffffff', '#10212b'],
-          'line-opacity': routeLineOpacityExpression(['*', 0.65, ['get', 'opacity']]),
+          'line-color': ['case', ['get', 'selected'], '#ffffff', '#0a141c'],
+          'line-opacity': routeLineOpacityExpression(['*', 0.88, ['get', 'opacity']]),
           'line-width': routeLineWidthExpression([
-            '+', ['get', 'width'], ['case', ['get', 'selected'], 2, 1],
+            '+', ['get', 'width'], ['case', ['get', 'selected'], 4, 3],
           ]),
         },
       });
@@ -337,6 +338,31 @@ export class TrackLayer {
           'line-width': routeLineWidthExpression(['get', 'width']),
         },
       });
+      if (m.hasImage && m.addImage) {
+        if (!m.hasImage('manual-track-flow-chevron')) {
+          const chevron = createNavigationCueChevronImage('#ffffff');
+          if (chevron) m.addImage('manual-track-flow-chevron', chevron, { pixelRatio: 2, sdf: false });
+        }
+        m.addLayer({
+          id: 'manual-track-chevrons',
+          type: 'symbol',
+          source: 'manual-tracks',
+          filter: ['==', ['geometry-type'], 'LineString'],
+          layout: {
+            'symbol-placement': 'line',
+            'symbol-spacing': 84,
+            'icon-image': 'manual-track-flow-chevron',
+            'icon-size': 0.52,
+            'icon-rotation-alignment': 'map',
+            'icon-pitch-alignment': 'map',
+            'icon-allow-overlap': false,
+            'icon-ignore-placement': true,
+          },
+          paint: {
+            'icon-opacity': routeLineOpacityExpression(['*', ['coalesce', ['get', 'opacity'], 1], 0.82]),
+          },
+        });
+      }
       m.addLayer({
         id: 'manual-track-node',
         type: 'circle',
@@ -346,7 +372,7 @@ export class TrackLayer {
           'circle-radius': ['/', ['coalesce', ['get', 'pointSize'], 8], 2],
           'circle-color': ['get', 'color'],
           'circle-stroke-color': '#ffffff',
-          'circle-stroke-width': 1,
+          'circle-stroke-width': 1.8,
         },
       });
       m.addLayer({
@@ -383,8 +409,8 @@ export class TrackLayer {
         },
         paint: {
           'text-color': '#fff5cf',
-          'text-halo-color': '#163c3c',
-          'text-halo-width': 2,
+          'text-halo-color': '#0e161d',
+          'text-halo-width': 2.4,
         },
       });
     }

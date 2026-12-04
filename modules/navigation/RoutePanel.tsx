@@ -56,6 +56,7 @@ export function RoutePanel({
   onExitPreview,
   waitingForPosition = false,
   planningPositionStatus = '',
+  planningPositionNonce,
   quickRouteControls,
   detailsCovered,
 }: {
@@ -66,7 +67,7 @@ export function RoutePanel({
   onShow: (route: PlannedRoute) => void;
   onSave: () => void;
   saveMessage: string;
-  onCurrentPosition: () => void;
+  onCurrentPosition: (slot?: Endpoint) => void;
   locating: boolean;
   onStartNavigation: () => void;
   navigating: boolean;
@@ -83,6 +84,7 @@ export function RoutePanel({
   onExitPreview?: () => void;
   waitingForPosition?: boolean;
   planningPositionStatus?: string;
+  planningPositionNonce?: number;
   quickRouteControls?: ReactNode;
   detailsCovered?: boolean;
 }) {
@@ -177,6 +179,7 @@ export function RoutePanel({
         : n.picking;
   const missingIndex = n.stops.findIndex((stop) => !stop.place);
   const activeIndex = n.stops.findIndex((stop) => stop.id === active);
+  const targetSlot: Endpoint = activeIndex > 0 ? (activeIndex === n.stops.length - 1 ? 'end' : activeIndex) : 'start';
   const nextIndex = pickingIndex ?? (activeIndex >= 0 ? activeIndex : missingIndex);
   const nextLabel = nextIndex >= 0 ? stopLabel(nextIndex, n.stops.length) : '';
   const draggedIndex = dragging ? n.stops.findIndex((stop) => stop.id === dragging) : -1;
@@ -303,7 +306,15 @@ export function RoutePanel({
           {n.error}
         </p>
       )}
-      {(planningPositionStatus || waitingForPosition) && <p className="route-next-step" role="status">{planningPositionStatus || '正在获取当前位置，定位后自动规划；也可手动选择起点。'}</p>}
+      {(planningPositionStatus || waitingForPosition) && (
+        <p
+          key={planningPositionNonce ? `pos-${planningPositionNonce}` : 'pos-idle'}
+          className={`route-next-step ${planningPositionNonce ? 'is-position-flash' : ''}`}
+          role="status"
+        >
+          {planningPositionStatus || '正在获取当前位置，定位后自动规划；也可手动选择起点。'}
+        </p>
+      )}
       <div className="route-modes" aria-label="出行方式">
         {TRAVEL_MODES.map((m) => (
           <button
@@ -562,7 +573,12 @@ export function RoutePanel({
         {n.loading ? '规划中…' : `规划路线${n.stops.length > 2 ? ` · ${n.stops.length - 2} 个途经点` : ''}`}
       </button>}
       <div className="route-edit-actions">
-        <button className="route-current-position" disabled={locating} onClick={onCurrentPosition}>
+        <button
+          className="route-current-position"
+          disabled={locating}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => onCurrentPosition(targetSlot)}
+        >
           <LocateFixed size={16} aria-hidden="true" />
           {locating ? '定位中…' : '我的位置'}
         </button>

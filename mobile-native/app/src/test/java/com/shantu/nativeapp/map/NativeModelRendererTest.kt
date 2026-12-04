@@ -47,17 +47,61 @@ class NativeModelRendererTest {
     }
 
     @Test fun `repeated terrain and selection redraws retain one icon identity while the borehole depth trace updates`() {
-        var glyph: earth.worldwind.render.image.ImageSource? = null
-        for(i in 0 until 100) {
-            val marker=annotation("pin", "\"icon\":\"drill\",\"borehole\":{\"depth\":80},\"_mapZoom\":12")
-                .put("groundElevation",100.0+i).put("_selected",i%2==0)
-            val rendered=NativeModelRenderer.render(marker)
-            val pin=rendered.renderables.first() as Placemark
-            assertEquals(AltitudeMode.CLAMP_TO_GROUND,pin.altitudeMode)
-            if(glyph==null)glyph=pin.attributes.imageSource else org.junit.Assert.assertSame(glyph,pin.attributes.imageSource)
-            val trace=rendered.renderables[1] as Path
-            assertEquals(100.0+i,trace.positions.first().altitude,0.0)
+        var unselectedGlyph: earth.worldwind.render.image.ImageSource? = null
+        var selectedGlyph: earth.worldwind.render.image.ImageSource? = null
+        for (i in 0 until 100) {
+            val isSelected = i % 2 == 0
+            val marker = annotation("pin", "\"icon\":\"drill\",\"borehole\":{\"depth\":80},\"_mapZoom\":12")
+                .put("groundElevation", 100.0 + i).put("_selected", isSelected)
+            val rendered = NativeModelRenderer.render(marker)
+            val pin = rendered.renderables.first() as Placemark
+            assertEquals(AltitudeMode.CLAMP_TO_GROUND, pin.altitudeMode)
+            if (isSelected) {
+                if (selectedGlyph == null) selectedGlyph = pin.attributes.imageSource
+                else assertSame(selectedGlyph, pin.attributes.imageSource)
+            } else {
+                if (unselectedGlyph == null) unselectedGlyph = pin.attributes.imageSource
+                else assertSame(unselectedGlyph, pin.attributes.imageSource)
+            }
+            val trace = rendered.renderables[1] as Path
+            assertEquals(100.0 + i, trace.positions.first().altitude, 0.0)
         }
+        assertNotNull(unselectedGlyph)
+        assertNotNull(selectedGlyph)
+        assertNotSame(unselectedGlyph, selectedGlyph)
+    }
+
+    @Test fun `selection update swaps label and icon textures while keeping dot mode and bottom anchor unchanged`() {
+        val labelResult = NativeModelRenderer.render(annotation("pin", "\"icon\":\"flag\",\"_mapZoom\":12,\"_markerMode\":\"label\""))
+        val labelPin = labelResult.renderables.single() as Placemark
+        val unselectedLabelSource = labelPin.attributes.imageSource
+        assertTrue(NativeModelRenderer.updateMarkerPresentation(labelResult.renderables, 12.0, 1.0, "label", selected = true))
+        val selectedLabelSource = labelPin.attributes.imageSource
+        assertNotSame(unselectedLabelSource, selectedLabelSource)
+        assertEquals(0.5, labelPin.attributes.imageOffset.x, 0.0)
+        assertEquals(2.0 / 64.0, labelPin.attributes.imageOffset.y, 0.0)
+        assertTrue(NativeModelRenderer.updateMarkerPresentation(labelResult.renderables, 12.0, 1.0, "label", selected = false))
+        assertSame(unselectedLabelSource, labelPin.attributes.imageSource)
+        assertEquals(2.0 / 64.0, labelPin.attributes.imageOffset.y, 0.0)
+
+        val iconResult = NativeModelRenderer.render(annotation("pin", "\"icon\":\"flag\",\"_mapZoom\":8.5,\"_markerMode\":\"icon\""))
+        val iconPin = iconResult.renderables.single() as Placemark
+        val unselectedIconSource = iconPin.attributes.imageSource
+        assertTrue(NativeModelRenderer.updateMarkerPresentation(iconResult.renderables, 8.5, 1.0, "icon", selected = true))
+        val selectedIconSource = iconPin.attributes.imageSource
+        assertNotSame(unselectedIconSource, selectedIconSource)
+        assertEquals(0.5, iconPin.attributes.imageOffset.x, 0.0)
+        assertEquals(2.0 / 64.0, iconPin.attributes.imageOffset.y, 0.0)
+        assertTrue(NativeModelRenderer.updateMarkerPresentation(iconResult.renderables, 8.5, 1.0, "icon", selected = false))
+        assertSame(unselectedIconSource, iconPin.attributes.imageSource)
+
+        val dotResult = NativeModelRenderer.render(annotation("pin", "\"icon\":\"flag\",\"_mapZoom\":3.0,\"_markerMode\":\"dot\""))
+        val dotPin = dotResult.renderables.single() as Placemark
+        val dotSource = dotPin.attributes.imageSource
+        assertTrue(NativeModelRenderer.updateMarkerPresentation(dotResult.renderables, 3.0, 1.0, "dot", selected = true))
+        assertSame(dotSource, dotPin.attributes.imageSource)
+        assertEquals(0.5, dotPin.attributes.imageOffset.x, 0.0)
+        assertEquals(0.5, dotPin.attributes.imageOffset.y, 0.0)
     }
     @Test fun `marker glyph identities include name style and bounded density`() {
         fun marker(icon:String,color:String,zoom:Double=12.0,name:String="Model",cssScale:Double=1.0)=annotation("pin", "\"icon\":\"$icon\",\"_mapZoom\":$zoom,\"_cssScale\":$cssScale,\"name\":\"$name\"").put("color",color)

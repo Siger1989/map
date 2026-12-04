@@ -1,7 +1,7 @@
 import type { RouteStyle } from './types';
 import { TRACK_COLORS } from '../tracks/style.ts';
 
-export const DEFAULT_ROUTE_STYLE: RouteStyle = { color: '#59dcff', width: 4 };
+export const DEFAULT_ROUTE_STYLE: RouteStyle = { color: '#f3b63a', width: 4 };
 
 export function resolveRouteStyle(style?: RouteStyle): RouteStyle {
   return {

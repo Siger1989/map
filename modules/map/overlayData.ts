@@ -16,12 +16,14 @@ const overlayOrder = [
   'area-nodes',
   'route-outline',
   'route-path',
+  'route-chevrons',
   'route-access',
   'route-points',
   'route-point-labels',
   'manual-track-outline',
   'manual-track-selection-edge',
   'manual-track-line',
+  'manual-track-chevrons',
   'manual-track-node',
   'manual-track-endpoint-label',
   'manual-track-notes-line',
@@ -59,11 +61,12 @@ const overlayOrder = [
 ];
 // Routes stay above ordinary icons; immediate guidance and the real position
 // remain legible above the route. DOM markers are handled by routeIconPriority.
-const NAVIGATION_TOP_LAYERS = ['navigation-cue-outline', 'navigation-cue-route-ribbon', 'navigation-cue-arrows', 'navigation-cue-offset-reference-outline', 'navigation-cue-offset-reference', 'navigation-cue-route-projection', 'position-navigation-glow', 'position-navigation-puck', 'position-navigation-close-glow', 'position-navigation-close-puck', 'position-dot', 'position-arrow', 'position-ip-label'];
+const NAVIGATION_TOP_LAYERS = ['route-chevrons', 'manual-track-chevrons', 'navigation-cue-outline', 'navigation-cue-route-ribbon', 'navigation-cue-arrows', 'navigation-cue-offset-reference-outline', 'navigation-cue-offset-reference', 'navigation-cue-route-projection', 'position-navigation-glow', 'position-navigation-puck', 'position-navigation-close-glow', 'position-navigation-close-puck', 'position-dot', 'position-arrow', 'position-ip-label'];
 const NAVIGATION_RIBBON_LAYERS = ['navigation-cue-outline', 'navigation-cue-route-ribbon', 'navigation-cue-offset-reference-outline', 'navigation-cue-offset-reference'];
 const ROUTE_STROKE_LAYERS = [
   'route-outline',
   'route-path',
+  'route-chevrons',
   'route-access',
   'manual-track-outline',
   'manual-track-selection-edge',

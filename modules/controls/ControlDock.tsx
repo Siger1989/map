@@ -1,7 +1,7 @@
 import { isLayoutInteraction } from '../uiLayout/events';
 import { useDockClearance } from '../tracks/useDockClearance';
 import { FullscreenButton } from './FullscreenButton';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Route,
   MapPinPlus,
@@ -104,6 +104,14 @@ export function ControlDock({
   const panelBack: typeof back = floatingSubview ? { label: '返回工具', onClick: () => setFloatingOpen(false) } : back;
   useEffect(() => { setFloatingOpen(false); }, [active]);
   const root = useRef<HTMLElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const [indicator, setIndicator] = useState<{ x: number; width: number; visible: boolean; glide: boolean }>({
+    x: 0,
+    width: 0,
+    visible: false,
+    glide: false,
+  });
+  const prevVisibleRef = useRef(false);
   const panelDock = useDockClearance('--operation-info-clearance', active);
   const closeButton = useRef<HTMLButtonElement>(null);
   const changePanel = useRef(onActive);
@@ -133,6 +141,29 @@ export function ControlDock({
     document.addEventListener('pointerdown', dismiss, true);
     return () => document.removeEventListener('pointerdown', dismiss, true);
   }, [active]);
+  useLayoutEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+    const syncIndicator = () => {
+      const selected = nav.querySelector<HTMLButtonElement>('button[data-home-selected="true"]');
+      if (!selected) {
+        prevVisibleRef.current = false;
+        setIndicator((prev) => (prev.visible ? { ...prev, visible: false, glide: false } : prev));
+        return;
+      }
+      const width = Math.min(52, Math.max(24, selected.offsetWidth - 8));
+      const x = selected.offsetLeft + (selected.offsetWidth - width) / 2;
+      const glide = prevVisibleRef.current;
+      prevVisibleRef.current = true;
+      setIndicator({ x, width, visible: true, glide });
+    };
+    syncIndicator();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(syncIndicator);
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, [active, drawingActive, showRecordingEntry]);
+
   return (
     <section
       ref={root}
@@ -229,7 +260,17 @@ export function ControlDock({
         </section>
       </SpringPresence>
       <div className="map-toolbar">
-        <nav className="home-bottom-nav" aria-label="地图功能">
+        <nav ref={navRef} className="home-bottom-nav" aria-label="地图功能">
+          <span
+            className="home-bottom-nav-indicator"
+            aria-hidden="true"
+            data-visible={indicator.visible ? 'true' : 'false'}
+            data-glide={indicator.glide ? 'true' : 'false'}
+            style={{
+              width: `${indicator.width}px`,
+              transform: `translateX(${indicator.x}px)`,
+            }}
+          />
           {[
             ...(showRecordingEntry ? [PANELS[0]] : []),
             PANELS.find((p) => p.id === 'route')!,

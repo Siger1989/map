@@ -876,7 +876,8 @@ html[data-ui-theme] .observatory .route-details .route-detail-profile-group :is(
 .observatory .route-edit-dock[data-view='selection'] .route-selection-fields {
   display: grid;
   box-sizing: border-box;
-  grid-template-columns: 36px minmax(0,1fr) auto;
+  grid-template-columns: 34px minmax(0,1fr) auto;
+  align-items: center;
   gap: 4px;
   width: 100%;
   min-width: 0;
@@ -886,23 +887,30 @@ html[data-ui-theme] .observatory .route-details .route-detail-profile-group :is(
   border-radius: 4px;
   background: var(--ui-raised, #fff);
 }
-.observatory .route-edit-dock[data-view='selection'] .route-selection-fields > label {
+.observatory .route-edit-dock[data-view='selection'] .route-selection-fields > label.track-color-picker,
+.observatory .route-edit-dock[data-view='selection'] .route-selection-fields > .track-color-picker.route-selection-color {
+  position: relative;
   box-sizing: border-box;
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  overflow: hidden;
   border: 1px solid var(--ui-line, #c9d5d0);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--ui-field, #fff);
 }
-.observatory .route-edit-dock[data-view='selection'] .route-selection-fields > .track-color-picker {
-  padding: 0;
-}
 .observatory .route-edit-dock[data-view='selection'] .route-selection-fields > .track-color-picker > i {
-  flex-basis: 22px;
+  flex: 0 0 auto;
   width: 22px;
   height: 22px;
+  border-radius: 5px;
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.28);
 }
 .observatory .route-edit-dock[data-view='selection'] .route-selection-fields > .track-color-picker > span {
   position: absolute;
@@ -912,11 +920,18 @@ html[data-ui-theme] .observatory .route-details .route-detail-profile-group :is(
   clip-path: inset(50%);
 }
 .observatory .route-edit-dock[data-view='selection'] .route-selection-fields > .track-color-picker > input[type='color'] {
+  position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  padding: 0;
+  min-height: 0;
+  opacity: 0;
   border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
   background: transparent;
 }
 .observatory .route-edit-dock[data-view='selection'] .route-selection-fields > input {
@@ -926,14 +941,6 @@ html[data-ui-theme] .observatory .route-details .route-detail-profile-group :is(
   height: 36px;
   padding: 4px 6px;
   font-size: 16px;
-  border-radius: 4px;
-}
-.observatory .route-edit-dock[data-view='selection'] .route-selection-fields input[type='color'] {
-  box-sizing: border-box;
-  width: 28px;
-  height: 28px;
-  min-height: 28px;
-  padding: 1px;
   border-radius: 4px;
 }
 .observatory .route-edit-dock[data-view='selection'] .route-selection-fields > button {
@@ -1151,7 +1158,7 @@ html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .route-edit-d
 }
 html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-selection-fields > label {
   border-color: var(--ui-line);
-  border-radius: var(--ui-radius-control,4px);
+  border-radius: 6px;
   background: var(--ui-field);
 }
 html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock[data-view] .route-edit-status {

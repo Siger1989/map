@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { panelMotion } from './panelMotion';
 import { trackPanelMotion } from './panelMotionEvents';
+import { installSlidingPillIndicators } from './slidingPill';
 
 /** Cosmetic feedback only: never cancels input or changes business state. */
 export function useSpringInteractions() {
@@ -8,7 +9,7 @@ export function useSpringInteractions() {
     const media = matchMedia('(prefers-reduced-motion: reduce)');
     const animations = new Map<HTMLElement, Animation>();
     const pressed = new Map<number, HTMLElement>();
-    const panels = '.control-popover,.route-dialog,.route-surface,.measurement-panel,.section-panel,.pin-editor,.marker-workspace,.photo-lightbox,.home-route-card,.home-map-popup,.track-tools,.track-draw-hint,.position-status,.raster-level-panel,.direction-menu,.geology-panel,[role="dialog"]';
+    const panels = '.control-popover,.route-dialog,.route-surface,.measurement-panel,.section-panel,.pin-editor,.marker-workspace,.photo-lightbox,.home-route-card,.home-map-popup,.track-tools,.track-draw-hint,.position-status,.raster-level-panel,.direction-menu,.geology-panel,.friends-panel,.quick-add-card,.area-drawing-tools,.map-box-tools,.selection-tools,.pin-confirm-card,.area-delete-confirm,[role="dialog"],[role="alertdialog"]';
     const eligible = (target: EventTarget | null) => {
       if (!(target instanceof Element) || target.closest('[inert],[data-layout-editing="true"]')) return null;
       const button = target.closest<HTMLElement>('button,summary');
@@ -82,7 +83,8 @@ export function useSpringInteractions() {
     document.addEventListener('pointerup', up, true);
     document.addEventListener('pointercancel', cancel, true);
     document.addEventListener('click', click, true);
+    const stopSlidingPills = installSlidingPillIndicators(document);
     window.addEventListener('blur', stop); media.addEventListener('change', stop);
-    return () => { observer.disconnect(); stop(); document.removeEventListener('pointerdown',down,true); document.removeEventListener('pointerup',up,true); document.removeEventListener('pointercancel',cancel,true); document.removeEventListener('click',click,true); window.removeEventListener('blur',stop); media.removeEventListener('change',stop); };
+    return () => { observer.disconnect(); stopSlidingPills(); stop(); document.removeEventListener('pointerdown',down,true); document.removeEventListener('pointerup',up,true); document.removeEventListener('pointercancel',cancel,true); document.removeEventListener('click',click,true); window.removeEventListener('blur',stop); media.removeEventListener('change',stop); };
   }, []);
 }

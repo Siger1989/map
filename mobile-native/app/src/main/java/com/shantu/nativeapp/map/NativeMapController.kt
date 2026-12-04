@@ -16,6 +16,7 @@ import earth.worldwind.geom.AltitudeMode
 import earth.worldwind.geom.Angle.Companion.degrees
 import earth.worldwind.geom.Position
 import earth.worldwind.geom.LookAt
+import earth.worldwind.geom.Offset
 import earth.worldwind.geom.Vec2
 import earth.worldwind.layer.BackgroundLayer
 import earth.worldwind.layer.Layer
@@ -209,6 +210,7 @@ class NativeMapController internal constructor(
     private val terrainBasemapLayer: RenderableLayer = RenderableLayer("Native DEM terrain base")
     private val terrainOverlayLayer: RenderableLayer = RenderableLayer("Terrain overlays")
     private val labelLayer: RenderableLayer = RenderableLayer("Tianditu labels")
+    private val selectedMarkerBaseLayer = RenderableLayer("Selected marker ground").apply { isPickEnabled = false }
     private val markerLayer: RenderableLayer = RenderableLayer("Markers")
     private val terrainCutLayer=NativeTerrainCutLayer().apply { isEnabled = false }
     private val markerDocuments=linkedMapOf<String,org.json.JSONObject>()
@@ -218,6 +220,212 @@ class NativeMapController internal constructor(
     private var bridgeMarkerCssScale = 1.0
     private val markerPresentation = NativeMarkerPresentationState()
     private var bridgeMarkerMode: String? = null
+    private var hostResumed = true
+    private var selectedAnimId: String? = null
+    private var selectedAnimStartMs = 0L
+    private var selectedAnimLastTickMs = 0L
+    private var selectedAnimScheduled = false
+    private var selectedAnchorPlacemark: Placemark? = null
+    private var selectedSonarPlacemark: Placemark? = null
+    private var selectedAnimDensity = 1
+    private var selectedAnimColor = 0
+    private var selectedAnimMode = ""
+
+    private fun selectedAnimationsEnabled(): Boolean {
+        return runCatching {
+            android.provider.Settings.Global.getFloat(
+                worldWindow.context.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1.0f,
+            ) > 0f
+        }.getOrDefault(true)
+    }
+
+    private val selectedAnimFrameCallback = android.view.Choreographer.FrameCallback { frameTimeNanos ->
+        selectedAnimScheduled = false
+        if (disposed || !hostResumed || selectedAnimId == null) return@FrameCallback
+        val nowMs = frameTimeNanos / 1_000_000L
+        val elapsed = (nowMs - selectedAnimStartMs).coerceAtLeast(0L)
+        val targetIntervalMs = if (elapsed < 420L) 16L else 33L
+        if (selectedAnimLastTickMs == 0L || nowMs - selectedAnimLastTickMs >= targetIntervalMs) {
+            selectedAnimLastTickMs = nowMs
+            if (applySelectedPinAnimationFrame(nowMs)) {
+                worldWindow.requestRedraw()
+            }
+        }
+        scheduleSelectedPinFrame()
+    }
+
+    private fun scheduleSelectedPinFrame() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { scheduleSelectedPinFrame() }
+            return
+        }
+        if (!selectedAnimScheduled && hostResumed && !disposed && selectedAnimId != null && selectedAnimationsEnabled()) {
+            selectedAnimScheduled = true
+            android.view.Choreographer.getInstance().postFrameCallback(selectedAnimFrameCallback)
+        }
+    }
+
+    private fun stopSelectedPinAnimation() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            selectedAnimScheduled = false
+            mainHandler.post {
+                selectedAnimScheduled = false
+                android.view.Choreographer.getInstance().removeFrameCallback(selectedAnimFrameCallback)
+            }
+            return
+        }
+        selectedAnimScheduled = false
+        android.view.Choreographer.getInstance().removeFrameCallback(selectedAnimFrameCallback)
+    }
+
+    private fun clearSelectedPinAnimationState() {
+        stopSelectedPinAnimation()
+        selectedAnimId = null
+        selectedMarkerBaseLayer.clearRenderables()
+        selectedAnchorPlacemark = null
+        selectedSonarPlacemark = null
+    }
+
+    private fun applySelectedPinAnimationFrame(nowMs: Long): Boolean {
+        val id = selectedAnimId ?: return false
+        val renderables = markers[id] ?: return false
+        val meta = NativeModelRenderer.markerPresentationMeta(renderables) ?: return false
+        if (meta.mode == "dot" || meta.isTeammate) return false
+        val animationsEnabled = selectedAnimationsEnabled()
+        val elapsed = (nowMs - selectedAnimStartMs).coerceAtLeast(0L)
+        val liftCssPx: Double
+        val scaleMult: Double
+        if (!animationsEnabled) {
+            liftCssPx = 4.0
+            scaleMult = 1.03
+        } else if (elapsed < 360L) {
+            val t = elapsed / 360.0
+            if (t <= 0.55) {
+                val u = t / 0.55
+                val e = 1.0 - (1.0 - u) * (1.0 - u) * (1.0 - u)
+                liftCssPx = -3.0 + 9.0 * e
+                scaleMult = 0.92 + 0.14 * e
+            } else {
+                val u = (t - 0.55) / 0.45
+                val e = u * u * (3.0 - 2.0 * u)
+                liftCssPx = 6.0 - 2.0 * e
+                scaleMult = 1.06 - 0.03 * e
+            }
+        } else {
+            val phase = ((elapsed - 360L) % 2400L) / 2400.0 * (2.0 * Math.PI)
+            val wave = 0.5 - 0.5 * kotlin.math.cos(phase)
+            liftCssPx = 4.0 + 2.5 * wave
+            scaleMult = 1.03 + 0.01 * wave
+        }
+        NativeModelRenderer.updateMarkerSelectionMotion(renderables, liftCssPx * 1.6, scaleMult)
+
+        val sonarWidthCss: Double
+        val sonarAlpha: Float
+        if (!animationsEnabled) {
+            sonarWidthCss = 30.0
+            sonarAlpha = 0.65f
+        } else {
+            val p = (elapsed % 1500L) / 1500.0
+            val ease = 1.0 - (1.0 - p).pow(2.2)
+            sonarWidthCss = 30.0 * (0.65 + 1.45 * ease)
+            sonarAlpha = (0.90 * (1.0 - ease)).toFloat().coerceIn(0f, 1f)
+        }
+        selectedSonarPlacemark?.let { sonar ->
+            sonar.position = meta.position
+            sonar.attributes.imageScale = sonarWidthCss * bridgeMarkerCssScale / (64.0 * meta.density)
+            sonar.attributes.imageColor = Color(1f, 1f, 1f, sonarAlpha)
+        }
+        selectedAnchorPlacemark?.let { anchor ->
+            anchor.position = meta.position
+            anchor.attributes.imageScale = NativeMarkerPresentation.imageScale(
+                bridgeMarkerZoom,
+                bridgeMarkerCssScale,
+                meta.density,
+                "label",
+            )
+        }
+        return true
+    }
+
+    private fun syncSelectedPinAnimation(selectionChanged: Boolean) {
+        val id = bridgeSelectedMarker
+        val renderables = id?.let { markers[it] }
+        val meta = renderables?.let { NativeModelRenderer.markerPresentationMeta(it) }
+        if (id == null || meta == null || meta.mode == "dot" || meta.isTeammate) {
+            clearSelectedPinAnimationState()
+            return
+        }
+        if (selectionChanged || selectedAnimId != id) {
+            selectedAnimId = id
+            selectedAnimStartMs = SystemClock.uptimeMillis()
+            selectedAnimLastTickMs = 0L
+        }
+        if (
+            selectedAnchorPlacemark == null ||
+            selectedSonarPlacemark == null ||
+            selectedAnimColor != meta.color ||
+            selectedAnimDensity != meta.density ||
+            selectedAnimMode != meta.mode
+        ) {
+            selectedMarkerBaseLayer.clearRenderables()
+            val sonar = Placemark(
+                meta.position,
+                PlacemarkAttributes().apply {
+                    imageSource = NativeModelRenderer.selectedSonarRingImage(meta.color, meta.density)
+                    imageOffset = Offset.center()
+                    imageScale = 30.0 * bridgeMarkerCssScale / (64.0 * meta.density)
+                    isDrawLabel = false
+                    isDrawLeader = false
+                    isDepthTest = true
+                },
+                "",
+            ).apply {
+                altitudeMode = AltitudeMode.CLAMP_TO_GROUND
+                isAlwaysOnTop = false
+                isPickEnabled = false
+            }
+            val anchor = Placemark(
+                meta.position,
+                PlacemarkAttributes().apply {
+                    imageSource = NativeModelRenderer.selectedGroundAnchorImage(meta.color, meta.density, meta.mode)
+                    imageOffset = Offset(earth.worldwind.geom.OffsetMode.FRACTION, 0.5, earth.worldwind.geom.OffsetMode.FRACTION, 2.0 / 64.0)
+                    imageScale = NativeMarkerPresentation.imageScale(
+                        bridgeMarkerZoom,
+                        bridgeMarkerCssScale,
+                        meta.density,
+                        "label",
+                    )
+                    isDrawLabel = false
+                    isDrawLeader = false
+                    isDepthTest = true
+                },
+                "",
+            ).apply {
+                altitudeMode = AltitudeMode.CLAMP_TO_GROUND
+                isAlwaysOnTop = false
+                isPickEnabled = false
+            }
+            selectedSonarPlacemark = sonar
+            selectedAnchorPlacemark = anchor
+            selectedAnimColor = meta.color
+            selectedAnimDensity = meta.density
+            selectedAnimMode = meta.mode
+            selectedMarkerBaseLayer.addRenderable(sonar)
+            selectedMarkerBaseLayer.addRenderable(anchor)
+        } else {
+            selectedSonarPlacemark?.position = meta.position
+            selectedAnchorPlacemark?.position = meta.position
+        }
+        applySelectedPinAnimationFrame(SystemClock.uptimeMillis())
+        if (hostResumed && !disposed && selectedAnimationsEnabled()) {
+            scheduleSelectedPinFrame()
+        } else {
+            stopSelectedPinAnimation()
+        }
+    }
+
     internal fun setBridgeMarkerCssScale(cssScale: Double) {
         val safe = cssScale.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
         if (safe == bridgeMarkerCssScale) return
@@ -227,23 +435,35 @@ class NativeMapController internal constructor(
         if (lastPositionState != null) lastPositionState?.let(::setPosition)
     }
     internal fun setBridgeMarkerPresentation(zoom: Double, selectedId: String?) {
+        val previousSelected = bridgeSelectedMarker
         bridgeMarkerZoom = zoom
         bridgeSelectedMarker = selectedId
+        val selectionChanged = previousSelected != selectedId
         val update = markerPresentation.update(zoom, bridgeMarkerCssScale)
         bridgeMarkerMode = update.mode
         if (photoLayer.setMarkerMode(update.mode, zoom)) worldWindow.requestRedraw()
-        if (!update.resize) return
-        val documents = markerDocuments.values.toList()
+        if (!update.resize && !selectionChanged) return
+        val documents = if (update.resize) {
+            markerDocuments.values.toList()
+        } else {
+            listOfNotNull(previousSelected, selectedId).distinct().mapNotNull { markerDocuments[it] }
+        }
         val rebuild = mutableListOf<org.json.JSONObject>()
         synchronized(worldWindow.engine.renderResourceCache) {
+            if (selectionChanged && previousSelected != null) {
+                markers[previousSelected]?.let { prevRenderables ->
+                    NativeModelRenderer.updateMarkerSelectionMotion(prevRenderables, 0.0, 1.0)
+                }
+            }
             documents.forEach { document ->
                 val rendered = markers[document.optString("id")]
                 if (rendered != null && !NativeModelRenderer.updateMarkerPresentation(
-                        rendered, zoom, bridgeMarkerCssScale, update.mode)) rebuild += document
+                        rendered, zoom, bridgeMarkerCssScale, update.mode, document.optString("id") == selectedId)) rebuild += document
             }
         }
         rebuild.forEach(::renderMarker)
-        if (documents.isNotEmpty()) worldWindow.requestRedraw()
+        syncSelectedPinAnimation(selectionChanged)
+        if (documents.isNotEmpty() || selectionChanged) worldWindow.requestRedraw()
     }
     internal fun refreshModelTerrain(): List<NativeMarkerRenderResult>? {
         val stamp=modelPlacementRevision()
@@ -744,6 +964,7 @@ class NativeMapController internal constructor(
         worldWindow.engine.layers.addLayer(routeLayer)
         worldWindow.engine.layers.addLayer(areaLayer)
         worldWindow.engine.layers.addLayer(labelLayer)
+        worldWindow.engine.layers.addLayer(selectedMarkerBaseLayer)
         worldWindow.engine.layers.addLayer(markerLayer)
         worldWindow.engine.layers.addLayer(positionLayer)
         worldWindow.engine.layers.addLayer(photoLayer.layer)
@@ -752,8 +973,22 @@ class NativeMapController internal constructor(
         setSource(SOURCE_IMAGERY)
     }
 
-    fun onResume() { if (!disposed) { worldWindow.onResume(); fixedDetailLayer.resume() } }
-    fun onPause() { if (!disposed) { fixedDetailLayer.pause(); worldWindow.onPause() } }
+    fun onResume() {
+        if (!disposed) {
+            hostResumed = true
+            worldWindow.onResume()
+            fixedDetailLayer.resume()
+            syncSelectedPinAnimation(selectionChanged = false)
+        }
+    }
+    fun onPause() {
+        if (!disposed) {
+            hostResumed = false
+            stopSelectedPinAnimation()
+            fixedDetailLayer.pause()
+            worldWindow.onPause()
+        }
+    }
 
     /** Receives the exact WorldWind view-projection matrix after a real rendered frame. */
     internal fun setBridgeFrameListener(listener: ((DoubleArray, Int, Int) -> Unit)?) {
@@ -812,6 +1047,7 @@ class NativeMapController internal constructor(
         bridgeFrameWitnesses.clear()
         if (disposed) return
         disposed = true
+        stopSelectedPinAnimation()
         callbackOwner.detach()
         mainHandler.removeCallbacks(tileDemandDrainRunnable)
         tileDemandDrainPosted.set(false)
@@ -1321,6 +1557,7 @@ class NativeMapController internal constructor(
                             result.renderables.forEach(markerLayer::addRenderable)
                         }
                     }
+                    if (id == bridgeSelectedMarker) syncSelectedPinAnimation(selectionChanged = false)
                     worldWindow.requestRedraw()
                 }
             }
@@ -1336,6 +1573,7 @@ class NativeMapController internal constructor(
         mainHandler.post {
             if (disposed) return@post
             markers.remove(id)?.forEach(markerLayer::removeRenderable)
+            if (id == bridgeSelectedMarker || id == selectedAnimId) clearSelectedPinAnimationState()
             worldWindow.requestRedraw()
         }
     }
@@ -1350,6 +1588,7 @@ class NativeMapController internal constructor(
             routes.clear()
             areas.clear()
             markerLayer.clearRenderables()
+            clearSelectedPinAnimationState()
             routeLayer.clearRenderables()
             areaLayer.clearRenderables()
             areaEditRenderables.clear()

@@ -52,6 +52,7 @@ export function saveMeasurement(
   points: MeasurePoint[],
   id: string,
   now: number,
+  customName?: string,
 ): SavedMeasurement[] {
   const pair = copyPoints(points),
     existing = items.find((item) => item.id === id);
@@ -62,9 +63,10 @@ export function saveMeasurement(
       0,
       ...items.map((item) => Number(/^测量 (\d+)$/.exec(item.name)?.[1]) || 0),
     ) + 1;
+  const trimmed = customName?.trim().slice(0, 100).trim() ?? '';
   const record = {
     id,
-    name: existing?.name ?? `测量 ${number}`,
+    name: trimmed || (existing?.name ?? `测量 ${number}`),
     points: pair,
     updatedAt: now,
   };

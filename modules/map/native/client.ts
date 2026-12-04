@@ -228,6 +228,14 @@ export class NativeMapBridgeClient {
     });
   }
 
+  setMarkerSelection(
+    mapId: NativeMapId,
+    selectedId: string | null,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<{ applied: boolean }> {
+    return this.request<{ applied: boolean }>(mapId, 'setMarkerSelection', { selectedId }, options);
+  }
+
   subscribe(mapId: NativeMapId, name: string, listener: NativeMapEventHandler): () => void {
     this.assertOpen();
     if (!isValidMapId(mapId)) throw new NativeMapBridgeError('invalid-map-id', 'Map id is invalid.');

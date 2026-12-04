@@ -23,6 +23,12 @@ export function useMeasurement() {
     [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState(''),
     [reading, setReading] = useState<string[]>([]);
+  const [name, setNameState] = useState('');
+  const nameRef = useRef('');
+  const setName = (next: string) => {
+    nameRef.current = next;
+    setNameState(next);
+  };
   const [undoStack, setUndoStack] = useState<
     { points: MeasurePoint[]; recordId: string | null; removedRecord?: SavedMeasurement }[]
   >([]);
@@ -166,21 +172,27 @@ export function useMeasurement() {
     abortReads();
     setSelected(null);
     setSlot(0);
+    setName('');
     return true;
   };
   return {
     saved,
     record,
+    name,
+    setName,
     isSaved:
-      !!record && JSON.stringify(record.points) === JSON.stringify(points),
+      !!record &&
+      JSON.stringify(record.points) === JSON.stringify(points) &&
+      (!name.trim() || record.name === name.trim()),
     saveToMap: () => {
       if (record && current.current.length < 2) {
         if (!saved.remove(record.id)) return false;
+        setName('');
         return commit(current.current, false, null);
       }
       const id = record?.id ?? currentRecord.current ?? crypto.randomUUID();
       if (!commit(current.current, false, id)) return false;
-      return saved.save(current.current, id);
+      return saved.save(current.current, id, nameRef.current);
     },
     removeSelected: () => {
       const index = current.current.findIndex((p) => p.id === selected);
@@ -197,6 +209,7 @@ export function useMeasurement() {
     removeSaved: (id: string) => record?.id === id ? clear() : saved.remove(id),
     load: (item: SavedMeasurement) => {
       if (!commit(copyPoints(item.points), false, item.id)) return false;
+      setName(item.name);
       abortReads();
       setUndoStack([]);
       setSelected(item.points.at(-1)!.id);
@@ -219,6 +232,7 @@ export function useMeasurement() {
         if (!commit([], false, null)) return;
         abortReads();
         setUndoStack([]);
+        setName('');
       }
       setActive(true);
       setSlot(current.current.length < 2 ? current.current.length : null);
@@ -254,6 +268,7 @@ export function useMeasurement() {
       abortReads();
       setSelected(null);
       setSlot(0);
+      setName('');
       return true;
     },
     undo: () => {

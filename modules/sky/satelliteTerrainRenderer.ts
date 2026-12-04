@@ -106,6 +106,16 @@ function reliefPixels(model: ReturnType<typeof buildSatelliteMesh>) {
 const overlayVertex = 'attribute vec3 position; void main(){gl_Position=vec4(position,1.0);}';
 const overlayFragment = 'precision mediump float; uniform vec4 ink; void main(){gl_FragColor=ink;}';
 
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  if (!match) return null;
+  return [
+    parseInt(match[1], 16) / 255,
+    parseInt(match[2], 16) / 255,
+    parseInt(match[3], 16) / 255,
+  ];
+}
+
 function link(gl: WebGLRenderingContext, vs = vertexShader, fs = fragmentShader) {
   function compile(type: number, source: string) {
     const shader = gl.createShader(type);
@@ -184,15 +194,37 @@ export function createSatelliteTerrain(canvas: HTMLCanvasElement, notify: () => 
     // A muted trace behind ridges preserves orientation without merging
     // occluded and terrain-visible parts of the route.
     gl.depthFunc(gl.GREATER);
-    paint(geometry.past,[.16,.66,.69,.34]);
-    paint(geometry.future,[1,.67,.17,.42]);
+    if (geometry.colorRuns.length) {
+      for (const run of geometry.colorRuns) {
+        const rgb = parseHexRgb(run.color);
+        if (!rgb) continue;
+        paint(run.past, [rgb[0], rgb[1], rgb[2], .36]);
+        paint(run.future, [rgb[0], rgb[1], rgb[2], .42]);
+      }
+    } else {
+      paint(geometry.past,[.16,.66,.69,.34]);
+      paint(geometry.future,[1,.67,.17,.42]);
+    }
     gl.depthFunc(gl.LEQUAL);
     paint(geometry.casing,[.03,.10,.13,.94]);
-    paint(geometry.past,[.20,.88,.85,1]);
-    paint(geometry.future,[1,.76,.24,1]);
+    if (geometry.colorRuns.length) {
+      for (const run of geometry.colorRuns) {
+        const rgb = parseHexRgb(run.color);
+        if (!rgb) continue;
+        paint(run.past, [rgb[0], rgb[1], rgb[2], 1]);
+        paint(run.future, [rgb[0], rgb[1], rgb[2], 1]);
+      }
+    } else {
+      paint(geometry.past,[.20,.88,.85,1]);
+      paint(geometry.future,[1,.76,.24,1]);
+    }
     gl.disable(gl.DEPTH_TEST);
-    paint(geometry.outline,[.04,.12,.17,1]);
-    paint(geometry.arrow,[1,.93,.69,1]);
+    paint(geometry.outline, [1.0, 0.70, 0.16, 0.24]);
+    paint(geometry.arrowGlowMid, [1.0, 0.84, 0.36, 0.42]);
+    paint(geometry.arrowBaseFacet, [0.76, 0.44, 0.08, 0.88]);
+    paint(geometry.arrowLeftFacet, [0.98, 0.73, 0.22, 0.98]);
+    paint(geometry.arrow, [1.0, 0.91, 0.56, 1.0]);
+    paint(geometry.arrowCoreHighlight, [1.0, 0.99, 0.90, 0.95]);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LESS);
     gl.depthMask(true);

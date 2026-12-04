@@ -7,6 +7,11 @@ import { normalizeTrackStyle } from '../tracks/style';
 import { metricLineParts } from '../routeAnalysis/metrics';
 import type { ShareMapStyle } from './currentMapStyle';
 import { syncTrackNotes } from '../tracks/trackNotes';
+import {
+  drawShareHeaderCard,
+  drawShareTerminalBadge,
+  type ShareOverlayRect,
+} from './terminalOverlay';
 
 function ready(map: Map, event: 'load' | 'idle', signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
@@ -244,53 +249,38 @@ export async function renderRouteMap(data: ShareRoute, signal: AbortSignal, curr
     if (!ctx) throw new Error('无法生成地图图片');
     ctx.drawImage(map.getCanvas(), 0, 0, 1200, 1250);
     const endpoints = shareImageTerminals(data);
-    ctx.font = 'bold 23px sans-serif';
-    ctx.textBaseline = 'middle';
-    let previousLabel: { x: number; y: number; width: number } | null = null;
-    for (const endpoint of endpoints) {
-      const p = map.project(unwrap(endpoint.point));
+    const projectedEndpoints = endpoints.map((endpoint) => {
+      const p = map!.project(unwrap(endpoint.point));
       if (p.x < 0 || p.y < 0 || p.x > 1200 || p.y > 1250)
         throw new Error('已确定的起终点未完整纳入图片，请重试');
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 13, 0, Math.PI * 2);
-      ctx.fillStyle = endpoint.color;
-      ctx.fill();
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 4;
-      ctx.stroke();
-      const text =
-          endpoint.name === endpoint.label
-            ? endpoint.label
-            : endpoint.label + ' · ' + endpoint.name,
-        width = Math.min(570, ctx.measureText(text).width + 30),
-        x = Math.max(20, Math.min(1180 - width, p.x + 18));
-      let y = Math.max(140, Math.min(1170, p.y - 25));
-      if (
-        previousLabel &&
-        x < previousLabel.x + previousLabel.width &&
-        x + width > previousLabel.x &&
-        Math.abs(y - previousLabel.y) < 52
-      )
-        y =
-          previousLabel.y <= 1118 ? previousLabel.y + 52 : previousLabel.y - 52;
-      previousLabel = { x, y, width };
-      ctx.fillStyle = '#ffffffef';
-      ctx.fillRect(x, y, width, 46);
-      ctx.fillStyle = endpoint.color;
-      ctx.fillText(text, x + 15, y + 23, width - 30);
-    }
-    ctx.fillStyle = '#102f37e8';
-    ctx.fillRect(20, 20, 1160, endpoints.length > 1 ? 100 : 58);
-    ctx.fillStyle = '#fff';
-    ctx.font = '25px sans-serif';
-    endpoints.forEach((p, i) =>
-      ctx.fillText(
+      return { endpoint, p };
+    });
+    const scale = 1.5;
+    const headerLines = endpoints.map(
+      (p) =>
         `${p.name === p.label ? p.label : p.label + '：' + p.name} · ${p.point[1].toFixed(5)}, ${p.point[0].toFixed(5)}`,
-        40,
-        48 + i * 42,
-        1120,
-      ),
     );
+    const header = drawShareHeaderCard(ctx, headerLines, 1200, scale);
+    const occupied: ShareOverlayRect[] = [];
+    for (const { endpoint, p } of projectedEndpoints) {
+      const label =
+        endpoint.name === endpoint.label
+          ? endpoint.label
+          : endpoint.label + ' · ' + endpoint.name;
+      const rect = drawShareTerminalBadge(ctx, {
+        x: p.x,
+        y: p.y,
+        label,
+        accentColor: endpoint.color,
+        canvasWidth: 1200,
+        canvasHeight: 1250,
+        scale,
+        safeTop: header.y + header.height + 12,
+        safeBottom: 24,
+        occupied,
+      });
+      occupied.push(rect);
+    }
     return canvas;
   } finally {
     map?.remove();

@@ -66,7 +66,21 @@ export function createNativeSceneGeometry(props: Pick<TerrainMapProps, 'trackOve
   for (const cue of cues.features) {
     const p = cue.properties;
     if (p.role === 'ribbon' && (props.navigationCues?.kind !== 'route' || props.navigationCues.cameraMode === 'top')) continue;
-    const color = p.role === 'offset-reference' ? '#ffd34f' : p.role === 'ribbon' ? '#39c878' : p.kind === 'rejoin' ? '#ffd08a' : '#ffffff';
+    if (p.role === 'ribbon') {
+      const tiers = [
+        { role: 'ribbonGlow', width: 18, color: '#f3b63a', opacity: 0.24 },
+        { role: 'ribbonOutline', width: 9.5, color: '#3b2a08', opacity: 0.48 },
+        { role: 'ribbon', width: 4, color: '#f3b63a', opacity: 1 },
+        { role: 'ribbonCore', width: 1.8, color: '#fff4cf', opacity: 0.92 },
+      ] as const;
+      for (const tier of tiers) {
+        guidance.push({ ...cue, properties: { ...p, minZoom: 14, ...tier,
+          pointSize: 16, arrow: false, rotation: p.bearing,
+        } });
+      }
+      continue;
+    }
+    const color = p.role === 'offset-reference' ? '#ffd34f' : p.kind === 'rejoin' ? '#ffd08a' : '#ffffff';
     guidance.push({ ...cue, properties: { ...p, minZoom: 14, color,
       width: 4, opacity: p.role === 'route-projection' ? 0.25 : 0.98,
       pointSize: p.role === 'lead' ? 24 : p.role === 'route-projection' ? 10 : 16,

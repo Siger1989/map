@@ -28,7 +28,7 @@ export const NATIVE_GLASS_SELECTOR = [
   '.collection-action-dialog', '.workbench-share-dialog', '.workbench-sort-menu',
   '.appearance-settings', '.app-color-picker', '.industry-tools', '.layout-editor-panel',
   '.favorite-source-popup', '.measurement-share', '.marker-confirm',
-  '.layout-mobile', '.offline-map-progress-prompt', '[class*="comparison-"]',
+  '.layout-mobile', '.offline-map-progress-prompt', '.friends-panel:not([data-view=\'chat\']):not([data-view=\'compact\'])', '[class*="comparison-"]',
 ].join(',');
 const PSEUDO_HOST_SELECTOR = '.observatory.home-map,.home-position-dock';
 const clipped = /^(auto|scroll|hidden|clip)$/;

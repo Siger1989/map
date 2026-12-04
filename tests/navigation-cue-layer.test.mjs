@@ -6,6 +6,8 @@ import { pathOf } from '../modules/guidance/geometry.ts';
 import { metresBetween } from '../modules/navigation/types.ts';
 import {
   NavigationCueLayer,
+  NAVIGATION_CUE_CORE_LAYER_ID,
+  NAVIGATION_CUE_GLOW_LAYER_ID,
   NAVIGATION_CUE_LAYER_ID,
   NAVIGATION_CUE_MIN_ZOOM,
   NAVIGATION_CUE_OUTLINE_LAYER_ID,
@@ -342,16 +344,20 @@ test('top and forward modes preserve cue geometry without changing cue stroke wi
   layer.sync({ ...input, cameraMode: 'top' });
   assert.deepEqual(roleNames(), ['offset-reference', 'route-projection']);
   assert.equal(map.sources.get(NAVIGATION_CUE_SOURCE_ID).data.features[0].properties.closeView, false);
+  assert.equal(map.layers.get(NAVIGATION_CUE_GLOW_LAYER_ID).layout.visibility, 'none');
   assert.equal(map.layers.get(NAVIGATION_CUE_OUTLINE_LAYER_ID).layout.visibility, 'none');
   assert.equal(map.layers.get(NAVIGATION_CUE_RIBBON_LAYER_ID).layout.visibility, 'none');
-  assert.equal(map.layoutChanges.length, 2);
+  assert.equal(map.layers.get(NAVIGATION_CUE_CORE_LAYER_ID).layout.visibility, 'none');
+  assert.equal(map.layoutChanges.length, 4);
   layer.sync({ ...input, cameraMode: 'top' });
-  assert.equal(map.layoutChanges.length, 2, 'identical top inputs do not repeat visibility updates');
+  assert.equal(map.layoutChanges.length, 4, 'identical top inputs do not repeat visibility updates');
   layer.sync(input);
   assert.ok(roleNames().includes('ribbon'));
+  assert.equal(map.layers.get(NAVIGATION_CUE_GLOW_LAYER_ID).layout.visibility, 'visible');
   assert.equal(map.layers.get(NAVIGATION_CUE_OUTLINE_LAYER_ID).layout.visibility, 'visible');
   assert.equal(map.layers.get(NAVIGATION_CUE_RIBBON_LAYER_ID).layout.visibility, 'visible');
-  assert.equal(map.layoutChanges.length, 4);
+  assert.equal(map.layers.get(NAVIGATION_CUE_CORE_LAYER_ID).layout.visibility, 'visible');
+  assert.equal(map.layoutChanges.length, 8);
 });
 
 test('resize repositions only the lead arrow for short and normal screens without reviving cleared cues', () => {
@@ -400,7 +406,7 @@ test('route and rejoin chevrons use separate ordinary RGBA Heroicons images', ()
           if (path) pathDraws.push(['stroke', path.d, this.strokeStyle, this.lineWidth]);
           else strokes.push([this.strokeStyle, this.lineWidth]);
         },
-        fill(path) { pathDraws.push(['fill', path.d, this.fillStyle]); },
+        fill(path) { pathDraws.push(['fill', path?.d ?? null, this.fillStyle]); },
         getImageData(x, y, width, height) { return { width, height, data: new Uint8ClampedArray(width * height * 4), strokes: [...strokes], pathDraws: [...pathDraws] }; },
         strokeStyle: '',
         fillStyle: '',
@@ -421,16 +427,18 @@ test('route and rejoin chevrons use separate ordinary RGBA Heroicons images', ()
     assert.equal(map.images.get(NAVIGATION_CUE_ICON_ID).options.sdf, false);
     assert.equal(map.images.get(NAVIGATION_CUE_REJOIN_ICON_ID).options.sdf, false);
     assert.equal(map.images.get(NAVIGATION_CUE_LEAD_ICON_ID).options.sdf, false);
-    assert.equal(map.images.get(NAVIGATION_CUE_ICON_ID).image.width, 48);
+    assert.equal(map.images.get(NAVIGATION_CUE_ICON_ID).image.width, 56);
+    assert.equal(map.images.get(NAVIGATION_CUE_ICON_ID).image.height, 56);
+    assert.equal(map.images.get(NAVIGATION_CUE_REJOIN_ICON_ID).image.width, 56);
     assert.equal(map.images.get(NAVIGATION_CUE_LEAD_ICON_ID).image.width, 52);
     assert.equal(map.images.get(NAVIGATION_CUE_LEAD_ICON_ID).image.height, 72);
-    assert.deepEqual(map.images.get(NAVIGATION_CUE_LEAD_ICON_ID).image.pathDraws.map((draw) => [draw[0], draw[2]]), [['fill', '#ffffff'], ['stroke', '#46b9ff']]);
-    assert.deepEqual(map.images.get(NAVIGATION_CUE_ICON_ID).image.strokes, [['#17452f', 5], ['#ffffff', 2.5]]);
-    assert.deepEqual(map.images.get(NAVIGATION_CUE_REJOIN_ICON_ID).image.strokes, [['#563719', 5], ['#ffd08a', 2.5]]);
+    assert.deepEqual(map.images.get(NAVIGATION_CUE_LEAD_ICON_ID).image.strokes, [['rgba(217, 119, 6, 0.65)', 1.4], ['rgba(255, 255, 255, 0.92)', 1.0]]);
+    assert.deepEqual(map.images.get(NAVIGATION_CUE_ICON_ID).image.strokes, [['rgba(217, 119, 6, 0.65)', 1.4], ['rgba(255, 255, 255, 0.92)', 1.0]]);
+    assert.deepEqual(map.images.get(NAVIGATION_CUE_REJOIN_ICON_ID).image.strokes, [['rgba(180, 83, 9, 0.65)', 1.4], ['rgba(255, 255, 255, 0.92)', 1.0]]);
     const iconImage = map.layers.get(NAVIGATION_CUE_LAYER_ID).layout['icon-image'];
     assert.deepEqual(iconImage, ['match', ['get', 'role'], 'lead', NAVIGATION_CUE_LEAD_ICON_ID, ['match', ['get', 'kind'], 'rejoin', NAVIGATION_CUE_REJOIN_ICON_ID, NAVIGATION_CUE_ICON_ID]]);
-    assert.deepEqual(map.layers.get(NAVIGATION_CUE_LAYER_ID).layout['icon-size'], ['match', ['get', 'role'], 'lead', 1.8, 'rejoin', 0.55, 0.85]);
-    assert.ok((15 + 5) * 0.85 > 14, 'route chevrons remain legible on the pitched map');
+    assert.deepEqual(map.layers.get(NAVIGATION_CUE_LAYER_ID).layout['icon-size'], ['match', ['get', 'role'], 'lead', 1.12, 'rejoin', 0.68, 0.88]);
+    assert.ok((15 + 5) * 0.88 > 14, 'route chevrons remain legible on the pitched map');
     assert.equal('icon-color' in map.layers.get(NAVIGATION_CUE_LAYER_ID).paint, false);
     assert.equal('icon-halo-width' in map.layers.get(NAVIGATION_CUE_LAYER_ID).paint, false);
   } finally {
@@ -442,28 +450,34 @@ test('route and rejoin chevrons use separate ordinary RGBA Heroicons images', ()
 });
 
 test('cue layer clears on null, gates wide zooms, and keeps stable source/layer ids', () => {
-  const map = fakeMap(13);
+  const map = fakeMap(11);
   const layer = new NavigationCueLayer(map);
   const input = { coordinates: [[0, 0], [0.01, 0]], position: [0.0005, 0], progress: 0, kind: 'route' };
   layer.sync(input);
-  assert.equal(NAVIGATION_CUE_MIN_ZOOM, 14);
+  assert.equal(NAVIGATION_CUE_MIN_ZOOM, 11.5);
   const countBelowMinZoom = map.sources.get(NAVIGATION_CUE_SOURCE_ID).data.features.length;
   assert.ok(countBelowMinZoom > 0, 'keep source data populated so zooming in reveals cues without a GPS update');
   map.zoom = 16;
   assert.equal(map.sources.get(NAVIGATION_CUE_SOURCE_ID).data.features.length, countBelowMinZoom);
   assert.equal(map.layers.get(NAVIGATION_CUE_LAYER_ID).minzoom, NAVIGATION_CUE_MIN_ZOOM);
+  assert.ok(map.layers.has(NAVIGATION_CUE_GLOW_LAYER_ID));
   assert.ok(map.layers.has(NAVIGATION_CUE_OUTLINE_LAYER_ID));
   assert.ok(map.layers.has(NAVIGATION_CUE_RIBBON_LAYER_ID));
+  assert.ok(map.layers.has(NAVIGATION_CUE_CORE_LAYER_ID));
   assert.ok(map.layers.has(NAVIGATION_CUE_OFFSET_REFERENCE_LAYER_ID));
   assert.ok(map.layers.has(NAVIGATION_CUE_OFFSET_REFERENCE_OUTLINE_LAYER_ID));
   assert.ok(map.layers.has(NAVIGATION_CUE_ROUTE_PROJECTION_LAYER_ID));
   assert.equal(map.layers.get(NAVIGATION_CUE_LAYER_ID).type, 'symbol');
-  assert.deepEqual(map.layers.get(NAVIGATION_CUE_OUTLINE_LAYER_ID).paint['line-width'], routeLineWidthExpression(8));
-  assert.deepEqual(map.layers.get(NAVIGATION_CUE_RIBBON_LAYER_ID).paint['line-width'], routeLineWidthExpression(4));
+  assert.deepEqual(map.layers.get(NAVIGATION_CUE_GLOW_LAYER_ID).paint['line-width'], routeLineWidthExpression(24));
+  assert.deepEqual(map.layers.get(NAVIGATION_CUE_OUTLINE_LAYER_ID).paint['line-width'], routeLineWidthExpression(11));
+  assert.deepEqual(map.layers.get(NAVIGATION_CUE_RIBBON_LAYER_ID).paint['line-width'], routeLineWidthExpression(6.5));
+  assert.deepEqual(map.layers.get(NAVIGATION_CUE_CORE_LAYER_ID).paint['line-width'], routeLineWidthExpression(2.2));
   assert.deepEqual(map.layers.get(NAVIGATION_CUE_OFFSET_REFERENCE_LAYER_ID).paint['line-width'], routeLineWidthExpression(4));
   assert.deepEqual(map.layers.get(NAVIGATION_CUE_OFFSET_REFERENCE_OUTLINE_LAYER_ID).paint['line-width'], routeLineWidthExpression(8));
+  assert.deepEqual(map.layers.get(NAVIGATION_CUE_GLOW_LAYER_ID).paint['line-opacity'], routeLineOpacityExpression(0.38));
   assert.deepEqual(map.layers.get(NAVIGATION_CUE_OUTLINE_LAYER_ID).paint['line-opacity'], routeLineOpacityExpression(0.82));
   assert.deepEqual(map.layers.get(NAVIGATION_CUE_RIBBON_LAYER_ID).paint['line-opacity'], routeLineOpacityExpression(0.98));
+  assert.deepEqual(map.layers.get(NAVIGATION_CUE_CORE_LAYER_ID).paint['line-opacity'], routeLineOpacityExpression(0.72));
   assert.deepEqual(map.layers.get(NAVIGATION_CUE_OFFSET_REFERENCE_LAYER_ID).paint['line-opacity'], routeLineOpacityExpression(0.9));
   assert.deepEqual(map.layers.get(NAVIGATION_CUE_OFFSET_REFERENCE_OUTLINE_LAYER_ID).paint['line-opacity'], routeLineOpacityExpression(0.82));
   assert.equal(map.layers.get(NAVIGATION_CUE_OFFSET_REFERENCE_LAYER_ID).paint['line-color'], '#ffd34f');
@@ -472,22 +486,25 @@ test('cue layer clears on null, gates wide zooms, and keeps stable source/layer 
   assert.deepEqual(
     ['line-cap', 'line-join'].map((key) => map.layers.get(NAVIGATION_CUE_OFFSET_REFERENCE_LAYER_ID).layout[key]),
     ['line-cap', 'line-join'].map((key) => map.layers.get(NAVIGATION_CUE_RIBBON_LAYER_ID).layout[key]),
-    'reference shares the round cap and join with the green ribbon');
+    'reference shares the round cap and join with the amber ribbon');
   assert.ok([...map.layers.keys()].indexOf(NAVIGATION_CUE_OFFSET_REFERENCE_LAYER_ID) > [...map.layers.keys()].indexOf(NAVIGATION_CUE_RIBBON_LAYER_ID),
-    'yellow reference overlays the green ribbon');
+    'yellow reference overlays the amber ribbon');
   assert.equal(map.layers.get(NAVIGATION_CUE_ROUTE_PROJECTION_LAYER_ID).type, 'circle');
+  assert.equal(map.layers.get(NAVIGATION_CUE_GLOW_LAYER_ID).layout.visibility, 'visible');
   assert.equal(map.layers.get(NAVIGATION_CUE_OUTLINE_LAYER_ID).layout.visibility, 'visible');
   assert.equal(map.layers.get(NAVIGATION_CUE_RIBBON_LAYER_ID).layout.visibility, 'visible');
+  assert.equal(map.layers.get(NAVIGATION_CUE_CORE_LAYER_ID).layout.visibility, 'visible');
   assert.deepEqual(map.layers.get(NAVIGATION_CUE_OUTLINE_LAYER_ID).filter, map.layers.get(NAVIGATION_CUE_RIBBON_LAYER_ID).filter);
+  assert.deepEqual(map.layers.get(NAVIGATION_CUE_CORE_LAYER_ID).filter, map.layers.get(NAVIGATION_CUE_RIBBON_LAYER_ID).filter);
   assert.equal(map.layers.get(NAVIGATION_CUE_LAYER_ID).layout['icon-rotation-alignment'], 'map');
     assert.equal(map.layers.get(NAVIGATION_CUE_LAYER_ID).layout['icon-pitch-alignment'], 'map', 'small arrows follow the tilted route plane');
   assert.ok(map.layers.get(NAVIGATION_CUE_LAYER_ID).filter.some((part) => Array.isArray(part) && part.includes('rejoin')));
   assert.ok(map.layers.get(NAVIGATION_CUE_LAYER_ID).filter.some((part) => Array.isArray(part) && part.includes('lead')), 'the lead feature must pass the symbol filter');
   layer.sync({ ...input, kind: 'rejoin' });
-  assert.equal(map.layoutChanges.length, 2, 'one visibility update is sent to each line layer on route exit');
+  assert.equal(map.layoutChanges.length, 4, 'one visibility update is sent to each line layer (glow, outline, ribbon, core) on route exit');
   assert.ok(map.layoutChanges.every(([, name, value]) => name === 'visibility' && value === 'none'));
   layer.sync(null);
-  assert.equal(map.layoutChanges.length, 2, 'null after rejoin does not repeat unchanged visibility updates');
+  assert.equal(map.layoutChanges.length, 4, 'null after rejoin does not repeat unchanged visibility updates');
   assert.deepEqual(map.sources.get(NAVIGATION_CUE_SOURCE_ID).data.features, []);
 });
 

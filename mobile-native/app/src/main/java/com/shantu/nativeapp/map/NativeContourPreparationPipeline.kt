@@ -108,7 +108,7 @@ internal class NativeContourPreparationPipeline(
     companion object {
         /** Shared by every contour layer/pane in this process. */
         val process = NativeContourPreparationPipeline(
-            preparationBudget = NativeContourProcessBudget(capacity = 2),
+            preparationBudget = NativeContourProcessBudget(capacity = 4),
             assemblyBudget = NativeContourProcessBudget.process,
         )
     }

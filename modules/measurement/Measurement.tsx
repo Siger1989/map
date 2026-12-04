@@ -90,7 +90,7 @@ export function Measurement({
     setShowSaved(false);
     setSharing({
       points: structuredClone(points),
-      name: state.record?.name ?? '连线测量',
+      name: state.name.trim() || state.record?.name || '连线测量',
     });
   };
   const labels = Array.from(
@@ -253,6 +253,17 @@ export function Measurement({
             </button>
             <button className="ui-panel-close" aria-label="关闭测量" onClick={state.close}><X size={18} /></button>
           </header>
+          <div className="measurement-name-row">
+            <span>名称</span>
+            <input
+              type="text"
+              aria-label="测量名称"
+              maxLength={60}
+              placeholder={state.record?.name || '输入测量名称（可选）'}
+              value={state.name}
+              onChange={(e) => state.setName(e.target.value)}
+            />
+          </div>
           <div className="measurement-scroll">
             {showSaved ? (
               <div className="measurement-options">

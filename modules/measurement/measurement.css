@@ -481,3 +481,40 @@
 .observatory .measurement-panel button {
   min-height: 36px;
 }
+.measurement-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 8px 4px;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+.measurement-name-row span {
+  font-size: 11px;
+  color: var(--ui-muted, #bac4bc);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.measurement-name-row input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  min-height: 0;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border: 1px solid var(--ui-line, #39433f);
+  border-radius: var(--ui-radius-control, 4px);
+  background: var(--ui-raised, #252e2b);
+  color: var(--ui-ink, #f2f5ed);
+  font-size: 12px;
+  line-height: 24px;
+  outline: none;
+}
+.measurement-name-row input::placeholder {
+  color: var(--ui-muted, #bac4bc);
+}
+.measurement-name-row input:focus {
+  border-color: var(--ui-accent, #d0f76b);
+}

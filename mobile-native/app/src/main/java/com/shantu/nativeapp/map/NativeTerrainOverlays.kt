@@ -145,20 +145,43 @@ internal object NativeTerrainOverlayMath {
                 val last = floor(maximum / interval) * interval
                 while (level <= last) {
                     if (++candidates > MAX_LEVEL_CANDIDATES) throw IllegalArgumentException("地形等高线瓦片计算超出单瓦片预算")
-                    val intersections = ArrayList<Pair<Int, Pair<Float, Float>>>(4)
-                    edgeIntersection(v0, v1, level)?.let { intersections += 0 to (x + it).toFloat().let { px -> px to y.toFloat() } }
-                    edgeIntersection(v1, v2, level)?.let { intersections += 1 to (x + 1f to y + it) }
-                    edgeIntersection(v3, v2, level)?.let { intersections += 2 to (x + it).toFloat().let { px -> px to (y + 1f) } }
-                    edgeIntersection(v0, v3, level)?.let { intersections += 3 to (x.toFloat() to y + it) }
-                    if (intersections.size == 2) {
-                        val a=intersections[0].second;val b=intersections[1].second
-                        if(a!=b) {
+                    val t0 = edgeIntersectionOrNaN(v0, v1, level)
+                    val t1 = edgeIntersectionOrNaN(v1, v2, level)
+                    val t2 = edgeIntersectionOrNaN(v3, v2, level)
+                    val t3 = edgeIntersectionOrNaN(v0, v3, level)
+                    var count = 0
+                    var ax = 0f; var ay = 0f; var bx = 0f; var by = 0f
+                    if (!t0.isNaN()) {
+                        ax = x + t0; ay = y.toFloat()
+                        count = 1
+                    }
+                    if (!t1.isNaN()) {
+                        val px = x + 1f; val py = y + t1
+                        if (count == 0) { ax = px; ay = py } else { bx = px; by = py }
+                        count++
+                    }
+                    if (!t2.isNaN()) {
+                        val px = x + t2; val py = y + 1f
+                        if (count == 0) { ax = px; ay = py } else if (count == 1) { bx = px; by = py }
+                        count++
+                    }
+                    if (!t3.isNaN()) {
+                        val px = x.toFloat(); val py = y + t3
+                        if (count == 1) { bx = px; by = py }
+                        count++
+                    }
+                    if (count == 2) {
+                        if (ax != bx || ay != by) {
                             NativeContourGeometryBudget.ensureSegmentCapacity(segments.size)
-                            segments += segment(a,b,level.toInt())
+                            segments += NativeContourSegment(ax, ay, bx, by, level.toInt())
                         }
-                    } else if (intersections.size == 4) {
+                    } else if (count == 4) {
                         // Bilinear asymptotic decider. The arithmetic center average is not enough for
                         // asymmetric saddles; Q selects which diagonal phase reaches the saddle.
+                        val e0x = x + t0; val e0y = y.toFloat()
+                        val e1x = x + 1f; val e1y = y + t1
+                        val e2x = x + t2; val e2y = y + 1f
+                        val e3x = x.toFloat(); val e3y = y + t3
                         val cornerZeroHigh = v0 >= level
                         val f0 = v0 - level
                         val f1 = v1 - level
@@ -170,14 +193,20 @@ internal object NativeTerrainOverlayMath {
                             cornerZeroHigh -> determinant > 0.0
                             else -> determinant < 0.0
                         }
-                        val edges = intersections.associate { it.first to it.second }
-                        val pairs = if (centerHigh == cornerZeroHigh) listOf(0 to 1, 2 to 3) else listOf(0 to 3, 1 to 2)
-                        val additionCount = pairs.count { (a, b) -> edges.getValue(a) != edges.getValue(b) }
+                        val sameDiag = centerHigh == cornerZeroHigh
+                        val p0ToX = if (sameDiag) e1x else e3x
+                        val p0ToY = if (sameDiag) e1y else e3y
+                        val p1FromX = if (sameDiag) e2x else e1x
+                        val p1FromY = if (sameDiag) e2y else e1y
+                        val p1ToX = if (sameDiag) e3x else e2x
+                        val p1ToY = if (sameDiag) e3y else e2y
+                        val add0 = e0x != p0ToX || e0y != p0ToY
+                        val add1 = p1FromX != p1ToX || p1FromY != p1ToY
+                        val additionCount = (if (add0) 1 else 0) + (if (add1) 1 else 0)
                         NativeContourGeometryBudget.ensureSegmentCapacity(segments.size, additionCount)
-                        pairs.forEach { (a, b) ->
-                            val from=edges.getValue(a);val to=edges.getValue(b)
-                            if(from!=to) segments += segment(from,to,level.toInt())
-                        }
+                        val levelInt = level.toInt()
+                        if (add0) segments += NativeContourSegment(e0x, e0y, p0ToX, p0ToY, levelInt)
+                        if (add1) segments += NativeContourSegment(p1FromX, p1FromY, p1ToX, p1ToY, levelInt)
                     }
                     level += interval
                 }
@@ -355,50 +384,90 @@ internal object NativeTerrainOverlayMath {
         lines: List<NativeContourSegment>,
         ensureActive: () -> Unit = {},
     ): List<List<Pair<Float, Float>>> {
-        data class NodeKey(val xBits: Int, val yBits: Int)
         fun coordinateBits(value: Float) = java.lang.Float.floatToRawIntBits(if (value == 0f) 0f else value)
-        fun key(x: Float, y: Float) = NodeKey(coordinateBits(x), coordinateBits(y))
-        val adjacency = HashMap<NodeKey, MutableList<Int>>()
+        fun key(x: Float, y: Float): Long =
+            (coordinateBits(x).toLong() shl 32) or (coordinateBits(y).toLong() and 0xffffffffL)
+        val capacity = (lines.size * 2).coerceAtLeast(16)
+        val edgeFirst = HashMap<Long, Int>(capacity)
+        val edgeSecond = HashMap<Long, Int>(capacity)
+        val edgeOverflow = HashMap<Long, MutableList<Int>>()
+        fun addEdge(point: Long, index: Int) {
+            if (edgeFirst.putIfAbsent(point, index) == null) return
+            if (edgeSecond.putIfAbsent(point, index) == null) return
+            edgeOverflow.getOrPut(point) { mutableListOf() }.add(index)
+        }
         lines.forEachIndexed { index, line ->
             if ((index and 255) == 0) ensureActive()
-            adjacency.getOrPut(key(line.x1, line.y1)) { mutableListOf() } += index
-            adjacency.getOrPut(key(line.x2, line.y2)) { mutableListOf() } += index
+            addEdge(key(line.x1, line.y1), index)
+            addEdge(key(line.x2, line.y2), index)
         }
         val used = BooleanArray(lines.size)
         val paths = mutableListOf<List<Pair<Float, Float>>>()
-        fun trace(start: NodeKey, initial: Int) {
+        fun nextUnusedEdge(point: Long): Int {
+            val first = edgeFirst[point] ?: return -1
+            if (!used[first]) return first
+            val second = edgeSecond[point] ?: return -1
+            if (!used[second]) return second
+            val extra = edgeOverflow[point] ?: return -1
+            for (i in 0 until extra.size) {
+                val candidate = extra[i]
+                if (!used[candidate]) return candidate
+            }
+            return -1
+        }
+        fun trace(start: Long, initial: Int) {
             val points = mutableListOf<Pair<Float, Float>>()
             var point = start
             var edge = initial
             var traversed = 0
-            while (!used[edge]) {
+            while (edge >= 0 && !used[edge]) {
                 if ((traversed++ and 255) == 0) ensureActive()
                 used[edge] = true
                 val line = lines[edge]
                 val a = key(line.x1, line.y1)
                 if (points.isEmpty()) points += if (point == a) line.x1 to line.y1 else line.x2 to line.y2
-                val next = if (point == a) line.x2 to line.y2 else line.x1 to line.y1
-                points += next
-                point = key(next.first, next.second)
-                edge = adjacency[point].orEmpty().firstOrNull { !used[it] } ?: break
+                val nextX: Float
+                val nextY: Float
+                if (point == a) {
+                    nextX = line.x2; nextY = line.y2
+                } else {
+                    nextX = line.x1; nextY = line.y1
+                }
+                points += nextX to nextY
+                point = key(nextX, nextY)
+                edge = nextUnusedEdge(point)
             }
             if (points.size > 1) paths += points
         }
-        adjacency.filterValues { it.size != 2 }.forEach { (point, edges) -> edges.filter { !used[it] }.forEach { trace(point, it) } }
-        lines.indices.filter { !used[it] }.forEach { trace(key(lines[it].x1, lines[it].y1), it) }
+        for ((point, firstEdge) in edgeFirst) {
+            val secondEdge = edgeSecond[point]
+            if (secondEdge == null) {
+                if (!used[firstEdge]) trace(point, firstEdge)
+            } else if (edgeOverflow.isNotEmpty()) {
+                val extra = edgeOverflow[point]
+                if (extra != null) {
+                    if (!used[firstEdge]) trace(point, firstEdge)
+                    if (!used[secondEdge]) trace(point, secondEdge)
+                    for (i in 0 until extra.size) {
+                        val candidate = extra[i]
+                        if (!used[candidate]) trace(point, candidate)
+                    }
+                }
+            }
+        }
+        for (index in lines.indices) {
+            if (!used[index]) trace(key(lines[index].x1, lines[index].y1), index)
+        }
         return paths
     }
 
     private fun isMajor(elevation: Int, interval: Int) = Math.floorMod(elevation / interval, 5) == 0
 
-    private fun edgeIntersection(a: Double, b: Double, level: Double): Float? {
+    private fun edgeIntersectionOrNaN(a: Double, b: Double, level: Double): Float {
         val crosses = (a < level && b >= level) || (b < level && a >= level)
-        if (!crosses || a == b) return null
+        if (!crosses || a == b) return Float.NaN
         return ((level - a) / (b - a)).toFloat().coerceIn(0f, 1f)
     }
-
-    private fun segment(a: Pair<Float, Float>, b: Pair<Float, Float>, level: Int) =
-        NativeContourSegment(a.first, a.second, b.first, b.second, level)
 
     private fun mix(a: Int, b: Int, t: Double) = (a * (1.0 - t) + b * t).roundToInt().coerceIn(0, 255)
     private fun rgb(red: Int, green: Int, blue: Int) = Color.rgb(red, green, blue)
@@ -434,8 +503,8 @@ internal object NativeContourIntervalPolicy {
  */
 internal class NativeTerrainOverlays(private val coverage: NativeTerrariumCoverage) {
     private data class TileKey(val z: Int, val x: Int, val y: Int)
-    private val sampledTiles = object : LinkedHashMap<TileKey, DoubleArray>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<TileKey, DoubleArray>?): Boolean = size > 16
+    private val sampledTiles = object : LinkedHashMap<TileKey, DoubleArray>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<TileKey, DoubleArray>?): Boolean = size > 40
     }
     private val contourLayers = mutableListOf<NativeContourLayerRenderable>()
     private var uiZoom = Double.NaN

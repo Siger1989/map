@@ -33,6 +33,24 @@ export function RouteResultSummary({ route, start, end, mode, loading, planningE
   const name = route.name || defaultRouteName(start ?? { name: '起点' }, end ?? { name: '终点' });
   const startNavigation = <button type="button" className="is-primary" onClick={onStartNavigation} disabled={navigating || loading}>{navigating ? '导航中' : loading ? '规划中…' : '开始导航'}</button>;
   const simulate = () => requestSkyJourney(plannedRouteSkyJourney(route, name));
+  const summaryExtra = (() => {
+    let ascent = 0;
+    let elevationSamples = 0;
+    let prevElevation: number | null = null;
+    for (const coord of route.coordinates) {
+      const z = (coord as readonly number[])[2];
+      if (typeof z === 'number' && Number.isFinite(z)) {
+        elevationSamples++;
+        if (prevElevation !== null && z > prevElevation) ascent += z - prevElevation;
+        prevElevation = z;
+      } else {
+        prevElevation = null;
+      }
+    }
+    if (elevationSamples >= 2) return { label: '累计爬升', value: `+${Math.round(ascent)} m` };
+    if (route.accessDistance && route.accessDistance > 0) return { label: '步行接入', value: `${Math.round(route.accessDistance)} m` };
+    return { label: '路径分段', value: `${Math.max(1, route.steps?.length ?? 0)} 段` };
+  })();
   return <section className={`route-panel route-summary${previewMode ? ' route-summary-preview' : ''}`} data-summary-page={previewMode ? 'preview' : 'main'} aria-label="路线摘要" aria-busy={loading}>
     {previewMode ? <>
       <nav className="route-preview-actions" aria-label="路线前视预览">
@@ -51,7 +69,18 @@ export function RouteResultSummary({ route, start, end, mode, loading, planningE
       </button>)}
     </nav>
     <div className="route-summary-metrics">
-      <strong>{formatDistance(route.distance)}</strong><span>{formatDuration(route.duration)}</span>
+            <div className="route-summary-metric">
+        <strong>{formatDistance(route.distance)}</strong>
+        <small>总里程</small>
+      </div>
+      <div className="route-summary-metric">
+        <span>{formatDuration(route.duration)}</span>
+        <small>预计耗时</small>
+      </div>
+      <div className="route-summary-metric">
+        <span>{summaryExtra.value}</span>
+        <small>{summaryExtra.label}</small>
+      </div>
     </div>
     {planningPositionStatus && <p className="route-summary-position-note" role="status">{planningPositionStatus}</p>}
     <RouteActionGroups primary={startNavigation} context={<>

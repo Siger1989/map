@@ -37,6 +37,7 @@ export function MapActions(props: {
   onOverview?: () => void;
   layerControl?: ReactNode;
   favoriteControl?: ReactNode;
+  socialControl?: ReactNode;
   viewControl?: ReactNode;
   markControl?: ReactNode;
 }) {
@@ -55,6 +56,7 @@ export function MapActions(props: {
         directionStatus={props.directionStatus}
         markControl={props.markControl}
       >
+        {props.socialControl}
         {props.favoriteControl}
         {props.layerControl}
         <button

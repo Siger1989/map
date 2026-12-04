@@ -11,10 +11,10 @@ export const ROUTE_LINE_WIDTH_ZOOM_STOPS = [
 
 /** Keeps route strokes readable at close zoom while reducing distant width and visual weight. */
 export const ROUTE_LINE_OPACITY_ZOOM_STOPS = [
-  [0, 0.35],
-  [6, 0.35],
-  [10, 0.55],
-  [14, 0.85],
+  [0, 0.72],
+  [6, 0.78],
+  [10, 0.94],
+  [14, 1],
   [16, 1],
 ] as const;
 

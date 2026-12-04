@@ -57,9 +57,11 @@ export function useSavedMeasurements() {
     error,
     ready: ready.current,
     canRestore: !!removed,
-    save: (points: MeasurePoint[], id: string) => {
+    save: (points: MeasurePoint[], id: string, customName?: string) => {
       try {
-        return commit(saveMeasurement(current.current, points, id, Date.now()));
+        return commit(
+          saveMeasurement(current.current, points, id, Date.now(), customName),
+        );
       } catch (e) {
         setError(e instanceof Error ? e.message : '无法保存测量');
         return false;

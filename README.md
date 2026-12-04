@@ -1,5 +1,13 @@
 # 山兔
 
+手机优先的三维地图、天气与户外轨迹工作台。
+
+## 当前接手入口
+
+先读 [HANDOFF.md](HANDOFF.md) 和 [CURRENT_STATE.md](CURRENT_STATE.md)，确认实际工作目录、当前 APK、预览和验收范围。开发以 [AGENTS.md](AGENTS.md) 为准。
+
+## 历史版本摘录
+
 2026-10-08：本机私有交付 **0.2.114-test/code121**，一个手机APK与一个PC单文件EXE；加入完整JSON双向迁移、DWG/DXF、工程坐标转换/导出选择、无GPS草稿分享和记录中隐藏UI修复。见[综合交接](docs/desktop-json-pan-20261008.md)、[产物与SHA](docs/release-0.2.114-local.txt)、[UI证据](docs/ui-quality-gate.md)。含用户私有图源配置的包只在本机交付；下方公开旧版Release不代表本次114版本。源码在`codex/rollback-ui-0235-20260921`，未合main；Android/Windows原生设备验收仍待完成。
 
 2026-09-30：0.2.88-test（versionCode95）根据使用反馈移除地图自动缓存、沿线下载和仅缓存入口，恢复正常联网请求，保留轨迹和导入图源。旧缓存数据不自动删除。860项测试、类型检查、APK资源与签名验证通过；手机速度待实测。[下载APK](https://github.com/Siger1989/map/releases/download/v0.2.88-test-standalone/Shantu-0.2.88-test-standalone-public.apk) · [发行说明](docs/release-0.2.88.md)。
@@ -28,11 +36,9 @@
 
 2026-09-25 UI：用户已确认深色黄绿样板。后续所有界面与子界面执行 [UI标准v1](docs/ui-standard.md)，当前迁移及验证见 [覆盖记录](docs/ui-migration-20260925.md)。
 
-手机优先的三维地图、天气与户外轨迹工作台。
-
 **2026-09-21：用户明确选择撤回整套 UI 改版，恢复 0.2.35。** 后续从本目录继续；PDF 保留为讨论资料，不代表授权重新套用被否定的实现。
 
-## 接手入口
+## 早期接手记录
 
 **2026-09-24 换电脑接续：** 先看[本次进度与回家接续说明](docs/progress-handoff-20260924.md)。当前已交付测试包为0.2.71；工作分支另含尚未进入该APK的图层/图源设置记忆源码。下方0.2.35/0.2.39描述为历史回退背景，不能据此判断当前版本。
 
@@ -41,7 +47,7 @@
 3. [Agent 交接](docs/agent-handoff.md)：已做内容、已撤回内容、工作树与恢复方式。
 4. 按需阅读 [架构](docs/architecture.md)、[目录说明](docs/workspace-layout.md) 和对应 `modules/*/README.md`。
 
-当前开发分支：`codex/rollback-ui-0235-20260921`，不是 `main`。业务基线是 `d01d9dc14bad4ecf19728514a3582087d47605bd`（0.2.35）；更高安装版本号只用于覆盖安装。
+当时的开发分支为 `codex/rollback-ui-0235-20260921`，业务基线为 `d01d9dc14bad4ecf19728514a3582087d47605bd`（0.2.35）。
 
 已发布 [0.2.39回退APK](https://github.com/Siger1989/map/releases/download/v0.2.39-test-standalone/Shantu-0.2.39-test-standalone.apk)：恢复0.2.35界面，附照片数据库兼容修正。验证与真机边界见[发行说明](docs/release-0.2.39.md)。
 
@@ -58,7 +64,7 @@ npm run build
 ```
 
 布局编辑：`npm run start:layout`。不要随意终止既有服务、改端口或刷新用户窗口。
-Android：`npm run build:apk -- -StandaloneTest`，SDK/JDK与原签名要求见 [开发说明](docs/continue-development.md)。
+当前私人安卓包的构建入口和验签记录见 [接手交接](HANDOFF.md#下一位-agent-的优先事项)。早期独立版构建方法见 [开发说明](docs/continue-development.md)。
 
 ## 保留的项目能力
 

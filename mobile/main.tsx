@@ -26,6 +26,7 @@ import '../modules/controls/homeMap.css';
 import '../modules/controls/outdoorSurfaces.css';
 import '../modules/controls/outdoorTheme.css';
 import '../modules/appearance/roundedSpring.css';
+import '../modules/appearance/neoTheme.css';
 import '../modules/controls/focusLockMotion.css';
 
 // The APK owns its local HTTPS asset origin. No RSC server or development URL.

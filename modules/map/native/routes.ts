@@ -5,7 +5,7 @@ import type { Coordinate, RouteOverlay } from '../../navigation/types.ts';
 /** Resolve the existing RouteLayer paint expressions for a renderer without MapLibre styles. */
 export function createNativeRouteGeometry(state: RouteOverlay, navigationPosition: Coordinate | null = null): FeatureCollection {
   const shared = createRouteFeatures(state, navigationPosition);
-  const outlines: Feature[] = [], paths: Feature[] = [], access: Feature[] = [], points: Feature[] = [];
+  const glows: Feature[] = [], outlines: Feature[] = [], paths: Feature[] = [], access: Feature[] = [], points: Feature[] = [];
   for (const item of shared.features) {
     const p = item.properties ?? {};
     const nativePick = { kind: 'route' };
@@ -22,11 +22,20 @@ export function createNativeRouteGeometry(state: RouteOverlay, navigationPositio
         color: traveled ? '#8e999b' : '#ffcb65', width: 4, dash: [2, 2] } });
       continue;
     }
+    const routeColor = p.navigationState === 'future' ? '#f5b83d' : traveled ? '#8e999b' : p.color ?? p.routeColor ?? '#f3b63a';
+    if (!traveled) {
+      const baseOpacity = typeof p.opacity === 'number' && Number.isFinite(p.opacity) ? p.opacity : 1;
+      glows.push({ ...item, properties: { ...p, nativePick, role: 'routeGlow',
+        color: routeColor, width: 13, opacity: baseOpacity * 0.24 } });
+    }
+    const baseOpacity = typeof p.opacity === 'number' && Number.isFinite(p.opacity) ? p.opacity : 1;
     outlines.push({ ...item, properties: { ...p, nativePick, role: 'routeOutline',
-      color: traveled ? '#384244' : '#102a38', width: (p.routeWidth ?? 4) + 4 } });
+      color: traveled ? '#384244' : '#19242c',
+      opacity: traveled ? baseOpacity : baseOpacity * 0.54,
+      width: (p.routeWidth ?? 4) + 4 } });
     paths.push({ ...item, properties: { ...p, nativePick, role: 'routePath',
-      color: p.navigationState === 'future' ? '#39c878' : traveled ? '#8e999b' : p.color ?? p.routeColor ?? '#59dcff',
+      color: routeColor,
       width: p.routeWidth ?? 4 } });
   }
-  return { type: 'FeatureCollection', features: [...outlines, ...paths, ...access, ...points] };
+  return { type: 'FeatureCollection', features: [...glows, ...outlines, ...paths, ...access, ...points] };
 }

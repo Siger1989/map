@@ -2,6 +2,11 @@ import type { NativeMapBridgeClient } from './client.ts';
 import type { NativeMapRenderState } from './types.ts';
 import type { ShareMapStyle } from '../../routeShare/currentMapStyle.ts';
 import { routeBounds, shareImageTerminals, type ShareRoute } from '../../routeShare/data.ts';
+import {
+  drawShareHeaderCard,
+  drawShareTerminalBadge,
+  type ShareOverlayRect,
+} from '../../routeShare/terminalOverlay.ts';
 import { createNativeSceneGeometry } from './scene.ts';
 import { usesSentinel, usesTianditu, SENTINEL_CREDIT } from '../../cartography/sentinel.ts';
 import { basemapConfiguration, TIANDITU_CREDIT } from '../../cartography/basemaps.ts';
@@ -82,24 +87,35 @@ function decode(url: string, signal: AbortSignal): Promise<HTMLImageElement> {
   });
 }
 
-function drawTerminals(context: CanvasRenderingContext2D, data: ShareRoute,
+function drawTerminals(context: CanvasRenderingContext2D, _data: ShareRoute,
   image: { width: number; height: number; terminals?: Array<{ x: number; y: number }> },
   terminals: ReturnType<typeof shareImageTerminals>) {
-  context.font = 'bold 25px sans-serif';
+  const scale = 1.5;
+  const headerLines = terminals.map(
+    (terminal) =>
+      `${terminal.name === terminal.label ? terminal.label : `${terminal.label}：${terminal.name}`} · ${terminal.point[1].toFixed(5)}, ${terminal.point[0].toFixed(5)}`,
+  );
+  const header = drawShareHeaderCard(context, headerLines, 1200, scale);
+  const occupied: ShareOverlayRect[] = [];
   terminals.forEach((terminal, index) => {
     const pixel = image.terminals?.[index];
     if (pixel && Number.isFinite(pixel.x) && Number.isFinite(pixel.y)) {
-      const x = pixel.x / image.width * 1200, y = pixel.y / image.height * 1250;
-      context.beginPath(); context.arc(x, y, 12, 0, Math.PI * 2); context.fillStyle = terminal.color;
-      context.fill(); context.strokeStyle = '#fff'; context.lineWidth = 4; context.stroke();
-      const text = terminal.name === terminal.label ? terminal.label : `${terminal.label} · ${terminal.name}`;
-      const width = Math.min(570, context.measureText(text).width + 30);
-      const left = Math.max(20, Math.min(1180 - width, x + 18)), top = Math.max(140, Math.min(1170, y - 25));
-      context.fillStyle = '#ffffffef'; context.fillRect(left, top, width, 34);
-      context.fillStyle = '#102f37'; context.fillText(text, left + 15, top + 25, width - 30);
+      const x = pixel.x / image.width * 1200;
+      const y = pixel.y / image.height * 1250;
+      const label = terminal.name === terminal.label ? terminal.label : `${terminal.label} · ${terminal.name}`;
+      const rect = drawShareTerminalBadge(context, {
+        x,
+        y,
+        label,
+        accentColor: terminal.color,
+        canvasWidth: 1200,
+        canvasHeight: 1250,
+        scale,
+        safeTop: header.y + header.height + 12,
+        safeBottom: 24,
+        occupied,
+      });
+      occupied.push(rect);
     }
   });
-  context.fillStyle = '#102f37e8'; context.fillRect(20, 20, 1160, terminals.length > 1 ? 100 : 58);
-  context.fillStyle = '#fff'; context.font = '25px sans-serif';
-  terminals.forEach((terminal, i) => context.fillText(`${terminal.name === terminal.label ? terminal.label : `${terminal.label}：${terminal.name}`} · ${terminal.point[1].toFixed(5)}, ${terminal.point[0].toFixed(5)}`, 40, 48 + i * 42, 1120));
 }

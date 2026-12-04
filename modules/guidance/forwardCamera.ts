@@ -33,12 +33,12 @@ export type NavigationCameraOptions = {
   zoom?: number;
 };
 
-const FORWARD_PITCH = 60;
+const FORWARD_PITCH = 68;
 export const OUTDOOR_CONTOUR_PITCH = 72;
 export const navigationCloseZoom = (mode?: TravelMode) => mode === 'pedestrian' ? 18.2 : mode === 'bicycle' ? 17.8 : 17.4;
 const FORWARD_OFFSET_MARGIN = 8;
 const FORWARD_PUCK_CLEARANCE = 32;
-const TANGENT_SAMPLE_METRES = 45;
+const TANGENT_SAMPLE_METRES = 25;
 const MIN_TANGENT_METRES = 8;
 
 function finiteAngle(value: unknown): value is number {
@@ -122,7 +122,7 @@ function viewportOffset(height: number, usableRect: NavigationCameraOptionsInput
   const usableHeight = safeBottom - safeTop;
   if (usableHeight <= 0) return 0;
   // Keep space behind the puck as well as ahead, including when chrome is hidden.
-  const preferredY = centered ? safeTop + usableHeight / 2 : forward ? safeTop + usableHeight * 0.68 : height / 2;
+  const preferredY = centered ? safeTop + usableHeight / 2 : forward ? safeTop + usableHeight * 0.74 : height / 2;
   const targetY = Math.max(safeTop, Math.min(safeBottom, preferredY));
   return Math.max(safeTop - height / 2, Math.min(safeBottom - height / 2, targetY - height / 2));
 }

@@ -87,8 +87,8 @@ export function GuidanceProgressRail({ session }: { session: GuidanceSession }) 
         <small>0m</small>
       </span>
       <span className="guidance-progress-distance" aria-hidden="true">
-        <span>走{shortDistance(progress)}</span>
-        <span>余{shortDistance(remaining)}</span>
+        <span>走 {shortDistance(progress)}</span>
+        <span>余 {shortDistance(remaining)}</span>
       </span>
       <span className="guidance-progress-status" role="status" aria-label={status} title={status}>{statusLabel}</span>
     </aside>

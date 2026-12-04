@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { forwardRef, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { callSocial, createSocialProfile, newMessageNonce, readSocialProfile, watchSocialIdentity } from './client';
 import { conversationKey, reportConversationActivity, type ChatScope, type ConversationRead, type ConversationSummary } from './conversation';
 import { RecoveryOptions } from './recovery';
@@ -42,11 +42,12 @@ const messageTime = new Intl.DateTimeFormat('zh-CN', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
 });
 
-function Chat({ self, peer, compact, markers, routes, pending, onSend, onViewPoint, onViewRoute, onPickMapPoint, onConversationRead }: {
+function Chat({ self, peer, compact, inert = false, markers, routes, pending, onSend, onViewPoint, onViewRoute, onPickMapPoint, onConversationRead }: {
   self: string;
   peer: Conversation;
   pending?: Pending;
   compact: boolean;
+  inert?: boolean;
   markers: Marker[];
   routes: SavedRoute[];
   onSend: (text: string, attachment?: Attachment) => Promise<Message | undefined>;
@@ -123,6 +124,7 @@ function Chat({ self, peer, compact, markers, routes, pending, onSend, onViewPoi
   }, [request]);
 
   useEffect(() => {
+    if (inert) return;
     const load = () => void refresh.current();
     if (!compact) load();
     const timer = window.setInterval(load, compact ? 30000 : 8000);
@@ -133,7 +135,7 @@ function Chat({ self, peer, compact, markers, routes, pending, onSend, onViewPoi
       document.removeEventListener('visibilitychange', load);
       window.removeEventListener('focus', load);
     };
-  }, [compact]);
+  }, [compact, inert]);
 
   useEffect(() => {
     const scroller = list.current;
@@ -318,8 +320,7 @@ function Chat({ self, peer, compact, markers, routes, pending, onSend, onViewPoi
   );
 }
 
-export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], routes = [], onViewPoint, onViewRoute,
-  onPickMapPoint, requestedChat, requestedView, activeTeam, recents = [], onConversationRead, locationControl, teamPanel }: {
+export type FriendsPanelProps = {
   onClose: () => void;
   onReady?: (profile: Person) => void;
   onCompactChange?: (compact: boolean) => void;
@@ -335,10 +336,23 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
   onConversationRead?: ConversationRead;
   locationControl?: (friend: Person) => ReactNode;
   teamPanel?: (friends: Person[]) => ReactNode;
-}) {
+  inert?: boolean;
+  'aria-hidden'?: boolean;
+};
+
+export const FriendsPanel = forwardRef<HTMLElement, FriendsPanelProps>(function FriendsPanel({
+  onClose, onReady, onCompactChange, markers = [], routes = [], onViewPoint, onViewRoute,
+  onPickMapPoint, requestedChat, requestedView, activeTeam, recents = [], onConversationRead,
+  locationControl, teamPanel, inert, 'aria-hidden': ariaHidden,
+}, forwardedRef) {
   const [compact, setCompact] = useState(false);
   const [view, setView] = useState<'friends' | 'team'>('friends');
   const panelRef = useRef<HTMLElement>(null);
+  const setSectionRef = useCallback((node: HTMLElement | null) => {
+    panelRef.current = node;
+    if (typeof forwardedRef === 'function') forwardedRef(node);
+    else if (forwardedRef) forwardedRef.current = node;
+  }, [forwardedRef]);
   const [profile, setProfile] = useState<Person>();
   const [identityChecked, setIdentityChecked] = useState(false);
   const [directory, setDirectory] = useState<Directory>();
@@ -441,28 +455,71 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
   }, [loadProfile]);
 
   useEffect(() => {
+    if (inert) return;
     panelRef.current?.focus({ preventScroll: true });
-  }, [peer]);
+  }, [peer, inert]);
 
   useEffect(() => {
     const panel = panelRef.current;
+    if (inert || !peer || compact || !panel) return;
     const visual = window.visualViewport;
-    if (!peer || compact || !panel || !visual) return;
+    const root = document.documentElement;
+    const cssPixels = (name: string) => {
+      const value = Number.parseFloat(getComputedStyle(root).getPropertyValue(name));
+      return Number.isFinite(value) && value > 0 ? value : 0;
+    };
     const syncViewport = () => {
-      const inset = routeEditKeyboardOcclusion(window.innerHeight, visual.height, visual.offsetTop);
-      panel.style.setProperty('--friends-ime-inset', `${visual.scale === 1 ? inset : 0}px`);
-      if (visual.scale === 1) panel.style.setProperty('--friends-visual-height', `${visual.height}px`);
+      const host = panel.offsetParent instanceof HTMLElement ? panel.offsetParent : null;
+      const visibleCandidates = [
+        window.innerHeight,
+        visual && visual.scale === 1 ? visual.height : 0,
+        cssPixels('--shantu-visual-height'),
+      ].filter(v => Number.isFinite(v) && v > 0);
+      const visibleHeight = visibleCandidates.length ? Math.min(...visibleCandidates) : window.innerHeight;
+      const offsetTop = visual && visual.scale === 1 ? visual.offsetTop : 0;
+      const hostBottom = host
+        ? host.getBoundingClientRect().bottom
+        : Math.max(cssPixels('--shantu-layout-height'), window.innerHeight);
+      const inset = routeEditKeyboardOcclusion(hostBottom, visibleHeight, offsetTop);
+      const layoutHeight = Math.max(
+        host?.clientHeight ?? 0,
+        cssPixels('--shantu-layout-height'),
+        window.innerHeight,
+      );
+      const keyboardOpen = (layoutHeight - visibleHeight) > 60 || inset > 60 || root.dataset.shantuKeyboard === 'open';
+      panel.dataset.imeOpen = keyboardOpen ? 'true' : 'false';
+      panel.style.setProperty('--friends-ime-inset', `${Math.ceil(inset)}px`);
+      panel.style.setProperty('--friends-visual-height', `${Math.floor(visibleHeight)}px`);
+    };
+    let frame = 0;
+    const schedule = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => { frame = 0; syncViewport(); });
     };
     syncViewport();
-    visual.addEventListener('resize', syncViewport);
-    visual.addEventListener('scroll', syncViewport);
+    window.addEventListener('resize', schedule);
+    window.addEventListener('scroll', schedule, { passive: true });
+    visual?.addEventListener('resize', schedule);
+    visual?.addEventListener('scroll', schedule);
+    panel.addEventListener('focusin', schedule);
+    panel.addEventListener('focusout', schedule);
+    const hostObserver = panel.offsetParent instanceof HTMLElement && typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(schedule) : null;
+    if (hostObserver && panel.offsetParent instanceof HTMLElement) hostObserver.observe(panel.offsetParent);
     return () => {
-      visual.removeEventListener('resize', syncViewport);
-      visual.removeEventListener('scroll', syncViewport);
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener('resize', schedule);
+      window.removeEventListener('scroll', schedule);
+      visual?.removeEventListener('resize', schedule);
+      visual?.removeEventListener('scroll', schedule);
+      panel.removeEventListener('focusin', schedule);
+      panel.removeEventListener('focusout', schedule);
+      hostObserver?.disconnect();
+      delete panel.dataset.imeOpen;
       panel.style.removeProperty('--friends-ime-inset');
       panel.style.removeProperty('--friends-visual-height');
     };
-  }, [peer, compact]);
+  }, [peer, compact, inert]);
 
   function changeCompact(next: boolean) {
     setCompact(next);
@@ -524,7 +581,7 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
   }, [profileId, requestedChat, compact, onCompactChange, directory, loadDirectory, teamId, activeTeam?.name]);
 
   useEffect(() => {
-    if (!profileId || peer) return;
+    if (inert || !profileId || peer) return;
     const refresh = () => {
       if (!document.hidden && !operation.current && !directoryLoading.current && !directoryUnavailable.current) void loadDirectory();
     };
@@ -537,7 +594,7 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('focus', refresh);
     };
-  }, [profileId, peer, loadDirectory]);
+  }, [inert, profileId, peer, loadDirectory]);
 
   async function run(action: 'profile' | 'avatar' | 'request' | 'accept' | 'decline', value: string) {
     if ((!value && action !== 'avatar') || operation.current) return false;
@@ -621,6 +678,39 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
     if (teamId) openChat({ id: teamId, name: activeTeam?.name || '队伍聊天' }, 'team');
   }
 
+  function openPreferredPrivateChat() {
+    if (lastPrivate.current) {
+      setPeer(lastPrivate.current);
+      return;
+    }
+    const recentPrivate = recents.find(item => item.scope === 'private' && (!item.teamId || (item.teamId === teamId &&
+      (!activeTeam?.members || activeTeam.members.some(member => member.id === item.peer)))));
+    if (recentPrivate) {
+      const person = directory?.friends.find(friend => friend.id === recentPrivate.peer)
+        ?? { id: recentPrivate.peer, name: recentPrivate.name, avatar: recentPrivate.avatar };
+      openChat(person, 'private', recentPrivate.teamId);
+      return;
+    }
+    const teammate = activeTeam?.members?.find(member => member.id !== profile?.id);
+    if (teammate) {
+      const person = directory?.friends.find(friend => friend.id === teammate.id)
+        ?? { id: teammate.id, name: teammate.id };
+      openChat(person, 'private', teamId ?? undefined);
+      return;
+    }
+    const firstFriend = directory?.friends[0];
+    if (firstFriend) {
+      openChat(firstFriend, 'private');
+      return;
+    }
+    setView('friends');
+    setPeer(undefined);
+  }
+
+  const visibleRecents = recents.filter(item => item.scope === 'team' ? item.peer === teamId : !item.teamId || (item.teamId === teamId &&
+    (!activeTeam?.members || activeTeam.members.some(member => member.id === item.peer))));
+  const showTeamRecentShortcut = Boolean(teamId && !visibleRecents.some(item => item.scope === 'team' && item.peer === teamId));
+
   async function send(conversation: Conversation, text: string, attachment?: Attachment) {
     const key = conversationKey(conversation.id, conversation.scope);
     const syncing = pendingByPeer.current[key];
@@ -663,7 +753,8 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
   }
 
   return (
-    <section className="friends-panel" ref={panelRef} tabIndex={-1} data-app-back={compact ? 5 : 42}
+    <section className="friends-panel" ref={setSectionRef} tabIndex={-1} data-spring-presence data-spring-side={compact ? 'bottom' : 'top'}
+      data-app-back={compact ? 5 : 42} inert={inert} aria-hidden={ariaHidden}
       aria-label={peer?.scope === 'team' ? '队伍聊天' : peer ? '私聊' : view === 'team' ? '队伍' : '好友'} data-view={peer ? (compact ? 'compact' : 'chat') : 'list'} onKeyDown={event => {
         if (event.key !== 'Escape') return;
         event.preventDefault();
@@ -678,33 +769,32 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
         {peer && <button type="button" onClick={() => changeCompact(!compact)} aria-label={compact ? '展开聊天' : '收起聊天'} aria-expanded={!compact}>
           {compact ? <><ChevronUp size={15} /> 聊天</> : <ChevronDown size={17} />}
         </button>}
-        {!compact && <button type="button" onClick={close} aria-label="关闭好友" className="friends-close"><X size={17} /></button>}
+        {!compact && <button type="button" onClick={close} aria-label={view === 'team' && !peer ? '关闭队伍' : '关闭好友'} className="friends-close"><X size={17} /></button>}
       </header>
       {peer && profile ? <>
         {!compact && teamId && <nav className="friends-chat-scopes friends-row" aria-label="聊天范围">
           <button type="button" aria-pressed={peer.scope === 'team'} onClick={openTeamChat}>队伍聊天</button>
           <button type="button" aria-pressed={peer.scope === 'private'} onClick={() => {
-            if (peer.scope === 'team') { setView('friends'); setPeer(lastPrivate.current); }
+            if (peer.scope === 'team') openPreferredPrivateChat();
           }}>私聊</button>
         </nav>}
         {!compact && peer.scope === 'private' && locationControl?.(peer)}
         {!compact && sendErrors[peerKey] && <p className="friends-chat-error" role="alert">{sendErrors[peerKey]}</p>}
-        <Chat key={peerKey} self={profile.id} peer={peer} compact={compact} markers={markers} routes={routes} pending={pending[peerKey]}
+        <Chat key={peerKey} self={profile.id} peer={peer} compact={compact} inert={inert} markers={markers} routes={routes} pending={pending[peerKey]}
           onSend={(text, attachment) => send(peer, text, attachment)} onViewPoint={onViewPoint} onViewRoute={onViewRoute}
           onPickMapPoint={onPickMapPoint} onConversationRead={onConversationRead} />
       </> : <>
-        {profile && teamPanel && <nav className="friends-tabs" aria-label="好友与队伍">
+        {teamPanel && <nav className="friends-tabs" aria-label="好友与队伍">
           <button type="button" aria-pressed={view === 'friends'} onClick={() => setView('friends')}>好友</button>
           <button type="button" aria-pressed={view === 'team'} onClick={() => setView('team')}>队伍</button>
         </nav>}
         <div className="friends-content" data-native-map-ui>
-        {profile && (teamId || recents.length > 0) && <>
+        {profile && (showTeamRecentShortcut || visibleRecents.length > 0) && <>
           <h3>最近会话</h3>
           <div className="friends-recent-list" data-native-map-ui>
-            {teamId && !recents.some(item => item.scope === 'team' && item.peer === teamId) &&
+            {showTeamRecentShortcut &&
               <button className="friends-contact" type="button" onClick={openTeamChat}>队伍聊天 <span aria-hidden="true">›</span></button>}
-            {recents.filter(item => item.scope === 'team' ? item.peer === teamId : !item.teamId || (item.teamId === teamId &&
-              (!activeTeam?.members || activeTeam.members.some(member => member.id === item.peer)))).map(item => {
+            {visibleRecents.map(item => {
               const person = directory?.friends.find(friend => friend.id === item.peer) ?? { id: item.peer, name: item.name, avatar: item.avatar };
               return <button key={conversationKey(item.peer, item.scope)} className="friends-contact" type="button"
                 onClick={() => item.scope === 'team' ? openTeamChat() : openChat(person, 'private', item.teamId)}>
@@ -715,7 +805,18 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
             })}
           </div>
         </>}
-        {view === 'team' && teamPanel ? teamPanel(directory?.friends ?? []) : <>
+        {view === 'team' && teamPanel ? (
+          profile ? teamPanel(directory?.friends ?? []) : <>
+            {initialError && <div className="friends-row"><p role="alert">{initialError}</p><button type="button" onClick={() => void loadProfile()}>重试</button></div>}
+            {!identityChecked && !initialError && <p className="friends-muted" role="status">正在查找本机好友身份…</p>}
+            {identityChecked && <>
+              <p className="friends-muted">创建或恢复好友身份后即可组队与共享队内位置。</p>
+              <button type="button" className="friends-primary" data-ui-action="primary" disabled={busy} onClick={() => void setIdentity(createSocialProfile, false)}>创建好友身份</button>
+              {actionError && <p role="alert">{actionError}</p>}
+              <RecoveryOptions disabled={busy} onImport={verify => setIdentity(verify, true)} />
+            </>}
+          </>
+        ) : <>
         {initialError && <div className="friends-row"><p role="alert">{initialError}</p><button type="button" onClick={() => void (profile ? loadDirectory() : loadProfile())}>重试</button></div>}
         {!profile && !identityChecked && !initialError && <p className="friends-muted" role="status">正在查找本机好友身份…</p>}
         {!profile && identityChecked && <>
@@ -762,4 +863,4 @@ export function FriendsPanel({ onClose, onReady, onCompactChange, markers = [], 
       </>}
     </section>
   );
-}
+});
