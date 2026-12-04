@@ -3,7 +3,6 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { Layers, X } from 'lucide-react';
 import type { LayerSettings } from '../map/types';
 import { LayerPanel } from './LayerPanel';
-import { LayerPresets } from './LayerPresets';
 import './layerWindow.css';
 
 /** A map-level entry and non-modal window, independent of the bottom tool dock. */
@@ -104,7 +103,6 @@ export function LayerWindow({
             </button>}
 
             <LayerPanel
-              presets={<LayerPresets settings={settings} onChange={onChange} />}
               customSource={customSource}
               onOpenSources={onOpenSources}
               settings={settings}

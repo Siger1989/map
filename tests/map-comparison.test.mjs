@@ -833,7 +833,7 @@ test('source changes keep pane overlays while restoring only the target source b
   assert.equal(upper.elevationColors, true);
   assert.equal(upper.elevationColorsOpacity, 0.35);
   assert.equal(upper.terrain, false, 'basemap selection keeps the pane 3D toggle');
-  assert.equal(upper.exaggeration, 1.7, 'basemap selection keeps terrain exaggeration');
+  assert.equal(upper.exaggeration, 1, 'basemap selection retains the original DEM scale');
   assert.equal(upper.roads, false);
   assert.equal(upper.roadsOpacity, 0.4);
   assert.equal(upper.labels, false);

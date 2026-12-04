@@ -1,8 +1,16 @@
 package com.shantu.nativeapp.hybrid
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class NativePickTouchTargetTest {
     @Test fun asyncPickRepliesBelongOnlyToTheReleasedUncancelledTapGesture() {
         val gate = NativeTapCompletionGate()
@@ -41,6 +49,27 @@ class NativePickTouchTargetTest {
         val bounds = NativePickTouchTarget.centered(50f, 70f, 1.0)
         assertEquals(44f, bounds.right - bounds.left, 0.001f)
         assertEquals(44f, bounds.bottom - bounds.top, 0.001f)
+    }
+
+    @Test fun selectedEditableTrackLineCanRequestNodeFallbackButExactToolsKeepPriority() {
+        val state = JSONObject()
+            .put("interaction", JSONObject().put("readOnly", false).put("drawingActive", false))
+            .put("trackOverlay", JSONObject().put("editing", true).put("movableTrackId", "route-a"))
+        val line = "shantu-bridge:{\"kind\":\"track\",\"trackId\":\"route-a\"}"
+        assertEquals("route-a", NativePickTouchTarget.editableTrackLineFallbackId(listOf(line), state))
+        assertNull(NativePickTouchTarget.editableTrackLineFallbackId(listOf(line, "shantu-object:pin-a"), state))
+        assertNull(NativePickTouchTarget.editableTrackLineFallbackId(listOf(line), JSONObject(state.toString()).put("trackOverlay", JSONObject().put("editing", false).put("movableTrackId", "route-a"))))
+        assertNull(NativePickTouchTarget.editableTrackLineFallbackId(listOf("shantu-bridge:{\"kind\":\"trackNode\",\"trackId\":\"route-a\",\"coordinate\":[1,2]}"), state))
+    }
+
+    @Test fun editableNodeFallbackReturnsOnlyCurrentRouteGpuCandidatesForTerrainAwareRanking() {
+        val farther = "shantu-bridge:{\"kind\":\"trackNode\",\"trackId\":\"route-a\",\"coordinate\":[0.3,0]}"
+        val tiedZ = "shantu-bridge:{\"kind\":\"trackNode\",\"trackId\":\"route-a\",\"coordinate\":[0.08,0]}"
+        val tiedA = "shantu-bridge:{\"kind\":\"trackNode\",\"trackId\":\"route-a\",\"coordinate\":[-0.08,0]}"
+        val otherRoute = "shantu-bridge:{\"kind\":\"trackNode\",\"trackId\":\"route-b\",\"coordinate\":[0,0]}"
+        val ids = listOf(farther, tiedZ, otherRoute, tiedA)
+        assertEquals(listOf(farther, tiedZ, tiedA), NativePickTouchTarget.editableNodeIds(ids + tiedZ, "route-a"))
+        assertEquals(emptyList<String>(), NativePickTouchTarget.editableNodeIds(listOf(otherRoute, "invalid"), "route-a"))
     }
 
 }

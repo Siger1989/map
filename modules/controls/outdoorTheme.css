@@ -52,8 +52,8 @@ html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'][data-panel='t
   border-radius:var(--ui-radius-card);
   background:var(--ui-surface);
   top: auto;
-  bottom: calc(var(--home-footer) + 8px);
-  left:var(--home-left); right:auto;
+  bottom: calc(var(--home-footer) + 16px);
+  left:var(--home-floating-left,16px); right:auto;
 }
 html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'][data-panel='tools'] #map-control-panel > .dock-heading { height:28px; min-height:28px; gap:var(--tool-panel-gap); margin:0; padding:0; }
 html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'][data-panel='tools'] #map-control-panel > .dock-heading h2 { margin:0; font-size:13px; line-height:20px; }
@@ -118,9 +118,9 @@ html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] #map-control-
   color: var(--ui-ink); background: var(--ui-surface); border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-card); box-shadow: var(--ui-shadow); backdrop-filter: none;
   top: calc(var(--home-top) + var(--home-header-height) + 8px);
-  left: var(--home-left); right: auto;
-  width: min(300px,calc(100% - var(--home-left) - var(--home-right) - 62px));
-  max-width: min(300px,calc(100% - var(--home-left) - var(--home-right) - 62px));
+  left: var(--home-floating-left,16px); right: auto;
+  width: min(300px,calc(100% - var(--home-floating-left,16px) - var(--home-floating-right,16px) - 62px));
+  max-width: min(300px,calc(100% - var(--home-floating-left,16px) - var(--home-floating-right,16px) - 62px));
 }
 /* 2026-09-30: the user requested the same flatter density as the tools sample.
    Only the planning form changes; completed-route cards retain their sizing. */

@@ -26,15 +26,24 @@ test('map layer preferences round-trip actual user selections', () => {
     };
     saveLayerPreferences(selected);
     const { rasterDatums: _datumPreferences, offlineMaxZoom: _retiredLimit, ...expected } = selected;
-    assert.deepEqual(readLayerPreferences(), expected);
+    assert.deepEqual(readLayerPreferences(), { ...expected, exaggeration: 1 });
     const persisted = JSON.parse(values.get(LAYER_PREFERENCES_KEY));
     assert.equal(persisted.version, 1);
+    assert.equal(persisted.layers.exaggeration, 1);
     assert.equal('rasterDatums' in persisted.layers, false, 'datum choices remain in their existing preference key');
     for (const key of ['clouds', 'cloudOpacity', 'cloudTime', 'rain', 'temperature', 'opacity']) assert.equal(key in persisted.layers, false, key + ' is retired');
   } finally {
     if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
     else delete globalThis.localStorage;
   }
+});
+
+test('legacy relief settings and layer patches use the original DEM scale', () => {
+  const legacy = { ...DEFAULT_LAYERS, exaggeration: 2, contours: true };
+  assert.deepEqual(parseLayerPreferences(JSON.stringify({ version: 1, layers: legacy }), legacy), {
+    ...legacy, exaggeration: 1,
+  });
+  assert.deepEqual(applyLayerPatch(legacy, { exaggeration: 0.5 }), { ...legacy, exaggeration: 1 });
 });
 
 test('legacy weather preferences and patches are ignored without losing other settings', () => {
@@ -196,8 +205,9 @@ test('changing a basemap keeps user layer choices while adopting target source s
   for (const key of [
     'terrain', 'contours', 'contourInterval', 'elevationColors', 'elevationColorsOpacity',
     'geology', 'geologySource', 'geologyOpacity', 'roads', 'roadsOpacity', 'labels',
-    'tiandituLabels', 'tiandituBoundaries', 'exaggeration',
+    'tiandituLabels', 'tiandituBoundaries',
   ]) assert.equal(switched[key], current[key], key + ' is pane-local');
+  assert.equal(switched.exaggeration, 1);
   assert.equal(switched.satelliteProvider, 'tianditu');
   assert.equal(switched.tiandituBase, 'img');
   assert.equal(switched.imageryMode, 'latest');

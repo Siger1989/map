@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import {
   Layers,
   Mountain,
@@ -71,7 +70,6 @@ export function LayerPanel({
   satelliteStatus,
   onOpenSources,
   customSource,
-  presets,
 }: {
   settings: LayerSettings;
   onChange: (patch: Partial<LayerSettings>) => void;
@@ -79,7 +77,6 @@ export function LayerPanel({
   satelliteStatus?: string;
   onOpenSources?: () => void;
   customSource?: string;
-  presets?: ReactNode;
 }) {
   const domestic = usesTianditu(settings, basemapConfiguration().domestic);
   return (
@@ -282,38 +279,12 @@ export function LayerPanel({
                 </div>
               </>
             )}
-            <div className="panel-sliders">
-              {settings.terrain && (
-                <>
-                  <label
-                    className="slider-label"
-                    htmlFor="terrain-exaggeration"
-                  >
-                    地形起伏增强{' '}
-                    <span>{settings.exaggeration.toFixed(1)}×</span>
-                  </label>
-                  <input
-                    id="terrain-exaggeration"
-                    type="range"
-                    min="1"
-                    max="2"
-                    step="0.1"
-                    disabled={!settings.terrain}
-                    value={settings.exaggeration}
-                    onChange={(e) =>
-                      onChange({ exaggeration: Number(e.target.value) })
-                    }
-                  />
-                </>
-              )}
-            </div>
           </div>
         </details>
         <details className="layer-help">
-          <summary aria-label="图层说明、数据来源与场景预设">
-            说明与场景
+          <summary aria-label="图层说明与数据来源">
+            说明与来源
           </summary>
-          {presets}
           <ul>
             {ITEMS.map(({ key, label, detail }) => (
               <li key={key}>

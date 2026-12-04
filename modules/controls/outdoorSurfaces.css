@@ -127,7 +127,7 @@ html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .route-edit-d
   border-color:transparent;
   box-shadow:none;
 }
-html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock .route-edit-dock-heading[data-edit-tools='true'] { padding: 0 4px; }
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock .route-edit-dock-heading[data-edit-tools='true'] { padding: 0; }
 html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .route-edit-dock .route-edit-dock-heading button.route-solid {
   background:var(--ui-accent);
   color:var(--ui-on-accent);
@@ -140,6 +140,11 @@ html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .survey-sheet
 html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .measurement-tabs [aria-pressed='true']::after { background:var(--ui-accent); }
 html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .measurement-actions button:nth-child(2) { color:var(--ui-danger); }
 html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] :is(.pin-editor,.section-profile) { top:calc(var(--home-top) + var(--home-header-height) + 8px); }
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] :is(.pin-editor,.marker-workspace,.trip-photo-viewer,.home-route-card,.section-profile) { left:var(--home-floating-left,16px); }
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .pin-editor { width:min(260px,calc(100% - var(--home-floating-left,16px) - 80px)); padding:8px; gap:4px; }
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .pin-editor-header { gap:4px; min-height:32px; }
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .pin-editor-header button { min-height:32px; min-width:32px; padding-inline:5px; }
+html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .pin-editor .pin-field > span { flex-basis:28px; }
 html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .pin-editor:has(:is(input,textarea):focus) { max-height:calc(100dvh - var(--home-top) - var(--home-header-height) - 16px); }
 html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .record-console :is(input:not([type='color']):not([type='checkbox']),select) { --record-font-size:16px; }
 /* Edge-aligned search fields keep their focus ring inside the input, clear of tabs and tools. */

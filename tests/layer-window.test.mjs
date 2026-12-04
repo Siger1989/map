@@ -85,6 +85,7 @@ test('layer window renders the seven map switches and the roads slider callback'
   const roadsSlider = document.getElementById('roads-opacity');
   assert.ok(roadsSlider);
   displayParameters.setAttribute('open', '');
+  assert.equal(document.getElementById('terrain-exaggeration'), null);
   await React.act(async () => renderedProps(roadsSlider).onChange({ target: { value: '0.4' } }));
   assert.ok(changes.some(patch => patch.roadsOpacity === 0.4), 'rendered roads slider reports opacity through onChange');
 });
@@ -108,15 +109,14 @@ test('custom source hides satellite but retains the six applicable map switches'
   assert.ok(document.getElementById('labels-toggle'));
 });
 
-test('layer help hosts scene presets and the close button reports closed state', async (t) => {
+test('layer help has no joint terrain-and-contour preset and close reports closed state', async (t) => {
   const { React, root, LayerWindow } = await renderHarness(t);
   const openStates = [];
-  const changes = [];
   await React.act(async () => root.render(React.createElement(LayerWindow, {
     open: true,
     onOpen: value => openStates.push(value),
     settings: settings(),
-    onChange: patch => changes.push(patch),
+    onChange() {},
     onOpenSources() {},
     mapStatus: 'ready',
   })));
@@ -124,13 +124,11 @@ test('layer help hosts scene presets and the close button reports closed state',
   const help = document.querySelector('.layer-help');
   assert.ok(help);
   assert.equal(help.hasAttribute('open'), false);
-  assert.ok(help.querySelector('[aria-label="观察模式"]'), 'scene presets are provided in the layer-help details');
+  assert.equal(help.querySelector('[aria-label="观察模式"]'), null, 'the joint 3D terrain and contour preset is removed');
   const allDetails = [...document.querySelectorAll('details')];
   assert.equal(allDetails.length, 2, 'layer help and display parameters are the two compact disclosures');
-  const terrainPreset = [...help.querySelectorAll('button')].find(button => button.textContent.includes('看清地形'));
-  assert.ok(terrainPreset);
-  await React.act(async () => terrainPreset.click());
-  assert.ok(changes.some(patch => patch.terrain === true && patch.contours === true));
+  assert.ok(document.getElementById('terrain-toggle'), 'the independent terrain switch remains available');
+  assert.ok(document.getElementById('contours-toggle'), 'the independent contour switch remains available');
 
   await React.act(async () => document.querySelector('[aria-label="关闭图层窗口"]').click());
   assert.deepEqual(openStates, [false]);

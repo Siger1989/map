@@ -30,7 +30,7 @@ import { NativeProjectionSyncScheduler, nativePhotoGroupKey, subscribeNativeProj
 import { NativeInitializationRetry } from './initializationRetry.ts';
 import { serializeNativeMapPhoto } from './photoWire.ts';
 import { shouldNotifyNativeMapReady } from './readiness.ts';
-import { interpretNativeTap, nativeAnnotationHit, NativeTapGestureGate } from './tapSemantics.ts';
+import { interpretNativeTap, nativeAnnotationHit, nativeTrackNodeHit, NativeTapGestureGate } from './tapSemantics.ts';
 import type { NativeTapPick } from './tapSemantics.ts';
 import { invalidateNativeDrawingGroundHit, nativeDrawingCoordinateAt, updateNativeDrawingGroundHit } from './drawingGroundHit.ts';
 import type { NativeDrawingGroundHit } from './drawingGroundHit.ts';
@@ -1336,12 +1336,13 @@ function nativePickMetadata(ids: string[]): AnyRecord[] {
 
 function resolveNativeDragTarget(runtime: Runtime, hit: NativeHitTest): DragTarget | null {
   const current = runtime.props;
-  const metadata = nativePickMetadata(hit.ids);
   if (current.trackOverlay.editing && !current.drawingActive && current.trackOverlay.movableTrackId) {
-    const nodeHit = metadata.find((item) => item.kind === 'trackNode' && item.trackId === current.trackOverlay.movableTrackId);
-    const coordinateValue = readPoint(nodeHit?.coordinate);
-    if (nodeHit && coordinateValue) {
-      const trackId = String(nodeHit.trackId);
+    const node = nativeTrackNodeHit(hit.ids, hit.point,
+      coordinateValue => runtime.client && runtime.mapId ? pointFromProjection(runtime.client, runtime.mapId, coordinateValue) : null,
+      hit.exactIds, current.trackOverlay.movableTrackId);
+    const coordinateValue = node?.coordinate;
+    if (node && coordinateValue) {
+      const trackId = node.trackId;
       const segments = trackId === DRAFT_ID ? current.trackOverlay.draft : current.trackOverlay.saved.find((item) => item.id === trackId)?.segments;
       if (!segments) return null;
       const track = current.trackOverlay.saved.find((item) => item.id === trackId);

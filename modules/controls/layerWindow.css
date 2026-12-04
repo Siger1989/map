@@ -48,7 +48,7 @@
    the shared 36px minimum. Expanded controls remain in the scrollable content. */
 .observatory .map-layer-control .layer-window.control-popover {
   width: min(248px, calc(100% - 74px));
-  left: max(8px, var(--home-left, 8px));
+  left: var(--home-floating-left, 16px);
   right: auto;
   padding: 0 6px 6px;
   gap: 2px;

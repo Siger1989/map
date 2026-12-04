@@ -182,7 +182,7 @@ html[data-ui-theme] .observatory.home-map[data-comparing='true'] .map-comparison
   width: 100%;
   max-width: 100%;
   max-height: var(--compare-editor-max-height);
-  padding: 4px;
+  padding: 8px;
   border-radius: 8px;
   box-sizing: border-box;
 }
@@ -235,20 +235,20 @@ html[data-ui-theme] .observatory.home-map[data-comparing='true'] .map-comparison
 html[data-ui-theme] .observatory.home-map[data-comparing='true'] .map-comparison-ui .map-comparison-edit-window {
   --compare-window-max-height: calc((100dvh - var(--compare-top) - var(--home-bottom) - 44px) / 2 - 48px);
   --compare-editor-max-height: var(--compare-window-max-height);
-  position: absolute; z-index: 25; left: 8px; right: auto; top: auto;
-  bottom: calc(44px + var(--home-bottom) + 8px);
+  position: absolute; z-index: 25; left: var(--home-floating-left,16px); right: auto; top: auto;
+  bottom: calc(44px + var(--home-bottom) + 16px);
   display: flex; flex-direction: column; gap: 4px;
-  width: min(300px, calc(100% - 16px)); max-height: var(--compare-window-max-height);
+  width: min(300px, calc(100% - 120px)); max-height: var(--compare-window-max-height);
   padding: 0; border: 0; background: transparent; overflow: visible; pointer-events: auto;
 }
 html[data-ui-theme] .observatory.home-map[data-comparing='true'] .map-comparison-ui .map-comparison-edit-window[data-pane='0'] {
-  bottom: calc(44px + var(--home-bottom) + var(--compare-half) + 8px);
+  bottom: calc(44px + var(--home-bottom) + var(--compare-half) + 16px);
 }
-html[data-ui-theme] .observatory.home-map[data-comparing='true'] .map-comparison-ui .map-comparison-edit-window[data-kind='marker'] { width: min(210px, calc(100% - 104px)); }
+html[data-ui-theme] .observatory.home-map[data-comparing='true'] .map-comparison-ui .map-comparison-edit-window[data-kind='marker'] { width: min(260px, calc(100% - 112px)); }
 .map-comparison-ui .comparison-editor-position-button { flex: 0 0 44px; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; color: var(--ui-accent); }
 html[data-ui-theme] .observatory.home-map[data-comparing='true'] .map-comparison-ui .route-edit-dock .route-edit-dock-heading { height: auto; min-height: 44px; }
 html[data-ui-theme] .observatory.home-map[data-comparing='true'] .map-comparison-ui .route-edit-dock .comparison-editor-position-button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; }
-html[data-ui-theme] .observatory.home-map[data-comparing='true'] .map-comparison-ui .pin-editor .comparison-editor-position-button { flex: 0 0 28px; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; }
+html[data-ui-theme] .observatory.home-map[data-comparing='true'] .map-comparison-ui .pin-editor .comparison-editor-position-button { flex: 0 0 44px; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; }
 html[data-ui-theme] .observatory.home-map[data-comparing='true'] .map-comparison-ui .pin-editor-header .pin-heading-label { display: none; }
 html[data-ui-theme] .observatory.home-map[data-comparing='true'] .map-comparison-ui .marker-workspace .comparison-editor-position-button { flex: 0 0 28px; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; }
 .map-comparison-editor-content { min-height: 0; max-height: var(--compare-editor-max-height); overflow-y: auto; overscroll-behavior: contain; }
