@@ -1,7 +1,15 @@
 export const OPEN_RECORDING_EVENT = 'shantu:open-recording';
 export const RECORDING_SYSTEM_STATE_EVENT = 'shantu:recording-system-state';
 
-export type RecordingSetting = 'permissions' | 'location' | 'notifications' | 'battery' | 'powerSaver' | 'backgroundLocation';
+export type RecordingSetting =
+  | 'permissions'
+  | 'location'
+  | 'notifications'
+  | 'battery'
+  | 'powerSaver'
+  | 'backgroundLocation'
+  | 'backgroundKeepalive'
+  | 'autostart';
 
 export type RecordingSystemState = {
   preciseLocation: boolean;
@@ -11,11 +19,28 @@ export type RecordingSystemState = {
   batterySaver: boolean;
   backgroundRestricted: boolean;
   backgroundLocation?: boolean;
+  deviceBrand?: string;
+  deviceBrandLabel?: string;
+  oemKeepaliveRequired?: boolean;
+  oemKeepaliveAcknowledged?: boolean;
+  oemKeepaliveHint?: string;
+  hasAutostartShortcut?: boolean;
+  backgroundFreezeDetected?: boolean;
+  backgroundFreezeAt?: number;
+  backgroundFreezeGapSeconds?: number;
 };
 
 export type RecordingPermissionIssue = {
-  key: 'preciseLocation' | 'systemLocation' | 'notifications' | 'batteryUnrestricted' | 'backgroundLocation' | 'backgroundRestricted';
+  key:
+    | 'preciseLocation'
+    | 'systemLocation'
+    | 'notifications'
+    | 'batteryUnrestricted'
+    | 'backgroundLocation'
+    | 'backgroundRestricted'
+    | 'oemBackgroundKeepalive';
   label: string;
+  hint?: string;
   actionLabel: string;
   setting: RecordingSetting;
   critical: boolean;
@@ -28,6 +53,7 @@ declare global {
       takeOpenRecording(): boolean;
       openSettings(setting: RecordingSetting): void;
       addTile(): void;
+      acknowledgeOemKeepalive?(): void;
     };
   }
 }
@@ -54,11 +80,29 @@ export function readRecordingSystem(): RecordingSystemState | null {
         typeof state.backgroundLocation !== 'boolean')
     )
       return null;
-    if (state.backgroundLocation === null) {
-      const { backgroundLocation: _, ...rest } = state;
-      return rest as RecordingSystemState;
+    const result: RecordingSystemState = {
+      preciseLocation: state.preciseLocation,
+      systemLocation: state.systemLocation,
+      notifications: state.notifications,
+      batteryUnrestricted: state.batteryUnrestricted,
+      batterySaver: state.batterySaver,
+      backgroundRestricted: state.backgroundRestricted,
+    };
+    if (typeof state.backgroundLocation === 'boolean') result.backgroundLocation = state.backgroundLocation;
+    if (typeof state.deviceBrand === 'string') result.deviceBrand = state.deviceBrand;
+    if (typeof state.deviceBrandLabel === 'string') result.deviceBrandLabel = state.deviceBrandLabel;
+    if (typeof state.oemKeepaliveRequired === 'boolean') result.oemKeepaliveRequired = state.oemKeepaliveRequired;
+    if (typeof state.oemKeepaliveAcknowledged === 'boolean') result.oemKeepaliveAcknowledged = state.oemKeepaliveAcknowledged;
+    if (typeof state.oemKeepaliveHint === 'string') result.oemKeepaliveHint = state.oemKeepaliveHint;
+    if (typeof state.hasAutostartShortcut === 'boolean') result.hasAutostartShortcut = state.hasAutostartShortcut;
+    if (typeof state.backgroundFreezeDetected === 'boolean') result.backgroundFreezeDetected = state.backgroundFreezeDetected;
+    if (typeof state.backgroundFreezeAt === 'number' && Number.isFinite(state.backgroundFreezeAt)) {
+      result.backgroundFreezeAt = state.backgroundFreezeAt;
     }
-    return state;
+    if (typeof state.backgroundFreezeGapSeconds === 'number' && Number.isFinite(state.backgroundFreezeGapSeconds)) {
+      result.backgroundFreezeGapSeconds = state.backgroundFreezeGapSeconds;
+    }
+    return result;
   } catch {
     return null;
   }
@@ -120,6 +164,24 @@ export function missingRecordingPermissions(
       label: '后台运行受限制',
       actionLabel: '应用设置',
       setting: 'permissions',
+      critical: false,
+    });
+  }
+  if (
+    state.backgroundFreezeDetected === true ||
+    (state.oemKeepaliveRequired === true && state.oemKeepaliveAcknowledged === false)
+  ) {
+    const label = state.backgroundFreezeDetected === true
+      ? (typeof state.backgroundFreezeGapSeconds === 'number' && state.backgroundFreezeGapSeconds >= 60
+        ? `检测到后台曾被冻结约 ${Math.max(1, Math.round(state.backgroundFreezeGapSeconds / 60))} 分钟`
+        : '检测到后台记录曾被系统冻结')
+      : `${state.deviceBrandLabel || '手机'}后台防冻结未确认`;
+    issues.push({
+      key: 'oemBackgroundKeepalive',
+      label,
+      hint: state.oemKeepaliveHint || '请在系统耗电管理中允许山兔后台运行，并开启自启动',
+      actionLabel: '去设置防冻结',
+      setting: 'backgroundKeepalive',
       critical: false,
     });
   }

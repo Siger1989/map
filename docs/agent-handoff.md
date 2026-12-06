@@ -2,6 +2,15 @@
 
 更换 agent 时先读 [接手交接](../HANDOFF.md)，其中记录了当前工作树、时间戳预览、私人 APK 和待验收事项。本页保留各轮历史。
 
+## 2026-12-06 · 0.2.251-neo 跨品牌防冻结指引与冻结自愈
+
+本轮在 `D:/山兔地图` 的 `codex/old-engine-tilt-dual-20261105` 分支完成，已通过无线 ADB `192.168.0.203:33155` 覆盖安装到用户 OPPO `PKJ110`（ColorOS `V17.0.0`），源码同步至 `origin`，私有 APK 留在 `.openai/final251-neo/`。
+
+- **ADB 故障诊断**：排查确认原 `0.2.250-neo`（`pid=16742`）全程未发生进程退出（`exit-info` 0 次），`RecordingService` 前台服务持续存在，但退后台约 2 分钟后（`16:32:25–17:02:22`）被 ColorOS Hans 墓碑拉入黑名单冻结，导致 GPS 停用（`Gps Stop`）及唤醒锁未续约；且旧看门狗仅在 `activeSessionId == null` 时恢复，未识别假死冻结。
+- **冻结自愈与闹钟清理**：`RecordingService` / `RecordingWatchdog` / `RecordingStore` / `RecordingPreferences` / `NativeBridge` 增加 90 秒心跳与 180 秒无定位冻结判定，自动重绑定位监听器与唤醒锁、写灰色质量提示并弹窗告警，同时补齐正常 `pause`/`finish`/`clear` 时的看门狗取消。
+- **跨品牌防冻结与自启动跳转**：新增 `OemBackgroundKeepalive.kt` 覆盖 OPPO/一加/真我、小米/红米、华为/荣耀、vivo/iQOO、三星、魅族及通用系统；跳转前使用 `isLaunchable` 校验导出和权限（避免直接触发 `com.oplus.permission.safe.SETTINGS` / `OPLUS_COMPONENT_SAFE` 抛 `SecurityException`），受保护时自动回退至应用详情页并提示操作路径。前端在「开始/继续」门禁与「后台记录与快捷按钮」展示品牌文字引导与直达按钮，冻结后自动重提。
+- **经验与验证**：`worldwind-labels/build.py` 需先在 Gradle 缓存中有 `org.jetbrains:annotations:26.1.0` JAR；Robolectric 初始 `SystemClock.elapsedRealtime()` 小于 120 秒，测试需用 `ShadowSystemClock.advanceBy` 推进后再测冻结。`npx tsc --noEmit`（0 错误）、Node 记录套件、`RecordingRecoveryTest`（10/10）与 `OemBackgroundKeepaliveTest`（3/3，用临时 `-I` 排除既有的 `NativeBridgeCameraScaleTest.kt`）、16 KiB 对齐、`4a94...` 签名及 39 项私有图源均通过。ColorOS 17 实机跳转与长时户外录轨待用户真机验证。
+
 ## 2026-12-06 · 0.2.247–0.2.250 路线发光、导航 HUD 与轨迹记录可靠性
 
 这几轮都在 `D:/ShantuEngineResearch/old-engine-20261105` 的 `codex/old-engine-tilt-dual-20261105` 分支完成，私人 APK 交付到 `D:/天气系统/APK/`，`D:/天气系统` 源码未改。

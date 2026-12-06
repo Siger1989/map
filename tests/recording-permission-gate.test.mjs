@@ -263,4 +263,63 @@ test('permission gate prompts on start/resume, auto-starts when fixed, and track
   assert.ok(details.textContent.includes('后台定位 · 始终允许'));
   assert.ok(details.textContent.includes('关闭电池优化'));
   assert.ok(details.textContent.includes('锁屏断记录时：关闭电池优化、后台定位选「始终允许」，并在手机管家里允许山兔后台活动/自启动。'));
+
+  // 6. OEM unacked/freeze prompt shows brand hint, jumps to backgroundKeepalive, and auto-starts on return.
+  commands.length = 0;
+  opened.length = 0;
+  resetRecordingPermissionPromptSession();
+  systemState = {
+    preciseLocation: true,
+    systemLocation: true,
+    notifications: true,
+    batteryUnrestricted: true,
+    batterySaver: false,
+    backgroundRestricted: false,
+    backgroundLocation: true,
+    deviceBrand: 'oppo',
+    deviceBrandLabel: 'OPPO / 一加 / 真我',
+    oemKeepaliveRequired: true,
+    oemKeepaliveAcknowledged: false,
+    oemKeepaliveHint: '进「耗电管理」开启「允许完全后台行为」（勿选智能限制），并开启「允许自启动」',
+    hasAutostartShortcut: true,
+    backgroundFreezeDetected: true,
+    backgroundFreezeGapSeconds: 1800,
+  };
+  await React.act(async () => {
+    window.dispatchEvent(new window.Event(RECORDING_SYSTEM_STATE_EVENT));
+  });
+  await React.act(async () =>
+    root.render(React.createElement(RecordingQuickAction, { recorder: makeRecorder('idle'), onDetails: () => {} })),
+  );
+  await React.act(async () => {
+    host.querySelector('.home-recording-toggle').click();
+  });
+  assert.deepEqual(commands, []);
+  const oemDialog = document.querySelector('.record-perm-dialog');
+  assert.ok(oemDialog);
+  assert.ok(oemDialog.textContent.includes('检测到后台曾被冻结约 30 分钟'));
+  assert.ok(oemDialog.textContent.includes('允许完全后台行为'));
+  const oemBtn = Array.from(oemDialog.querySelectorAll('button')).find(b => b.textContent === '去设置防冻结');
+  assert.ok(oemBtn);
+  await React.act(async () => oemBtn.click());
+  assert.deepEqual(opened, ['backgroundKeepalive']);
+
+  systemState = { ...systemState, oemKeepaliveAcknowledged: true, backgroundFreezeDetected: false };
+  setHidden(false);
+  await React.act(async () => {
+    document.dispatchEvent(new window.Event('visibilitychange'));
+  });
+  assert.equal(document.querySelector('.record-perm-dialog'), null);
+  assert.deepEqual(commands, ['start']);
+
+  await React.act(async () =>
+    root.render(React.createElement(RecordingSystemSettings)),
+  );
+  const oemDetails = host.querySelector('.record-group-system');
+  assert.ok(oemDetails.textContent.includes('OPPO / 一加 / 真我后台防冻结 · 已确认'));
+  assert.ok(oemDetails.textContent.includes('自启动 / 手机管家'));
+  const autostartBtn = Array.from(oemDetails.querySelectorAll('button')).find(b => b.textContent === '去开启');
+  assert.ok(autostartBtn);
+  await React.act(async () => autostartBtn.click());
+  assert.deepEqual(opened, ['backgroundKeepalive', 'autostart']);
 });

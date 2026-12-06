@@ -12,8 +12,13 @@ import java.util.Map;
 /** Explicit foreground recording survives WebView pause; no silent boot restart. */
 public final class RecordingService extends Service implements LocationListener {
     static final String EXPECTED_RECORDING_ID = "recording.expectedId";
+    static final long FREEZE_HEARTBEAT_GAP_MS = 90_000L;
+    static final long SILENT_LOCATION_GAP_MS = 180_000L;
     // The activity and the service both run their lifecycle callbacks on the main thread.
     private static String activeSessionId;
+    private static volatile RecordingService activeInstance;
+    private static volatile long lastHeartbeatElapsed;
+    private static volatile long lastLocationElapsed;
     static String activeSessionId() { return activeSessionId; }
     private LocationManager manager;
     private PowerManager.WakeLock cpuLock;
@@ -36,10 +41,20 @@ public final class RecordingService extends Service implements LocationListener 
     private final Runnable refreshPolicy = new Runnable() {
         @Override public void run() {
             try {
-                if (!RecordingStore.isRecording(RecordingService.this)) { stopSelf(); return; }
+                if (!RecordingStore.isRecording(RecordingService.this)) {
+                    RecordingWatchdog.cancel(RecordingService.this);
+                    RecordingWatchdog.clearInterrupted(RecordingService.this);
+                    stopSelf();
+                    return;
+                }
+                long now = SystemClock.elapsedRealtime();
+                long prev = lastHeartbeatElapsed;
+                lastHeartbeatElapsed = now;
+                if (prev > 0L && now - prev >= FREEZE_HEARTBEAT_GAP_MS) {
+                    handleFreezeRecovery(now - prev);
+                }
                 renewCpuLock();
                 configureRequests();
-                long now = SystemClock.elapsedRealtime();
                 if (now >= nextWatchdogSchedule) {
                     RecordingWatchdog.schedule(RecordingService.this);
                     nextWatchdogSchedule = now + 2 * 60 * 1000L;
@@ -130,10 +145,48 @@ public final class RecordingService extends Service implements LocationListener 
             return false;
         }
     }
+    private void handleFreezeRecovery(long gapMs) {
+        providerIntervals.clear();
+        providerActivity.clear();
+        nextCpuLockRenewal = 0L;
+        renewCpuLock();
+        int gapSec = (int) Math.max(1L, Math.min(86_400L, gapMs / 1000L));
+        RecordingPreferences.recordBackgroundFreeze(this, System.currentTimeMillis(), gapSec);
+        int mins = Math.max(1, (int) Math.round(gapSec / 60.0));
+        RecordingStore.setQuality("后台曾被系统冻结约 " + mins + " 分钟，已自动恢复定位；建议开启系统后台防冻结设置");
+    }
+    private void forceRebindProviders() {
+        providerIntervals.clear();
+        providerActivity.clear();
+        nextCpuLockRenewal = 0L;
+        refreshRequestsSoon();
+    }
+    static boolean nudgeFrozenIfNeeded(Context context, String expectedId) {
+        if (expectedId == null || !expectedId.equals(activeSessionId)) return false;
+        long now = SystemClock.elapsedRealtime();
+        long heartbeatGap = lastHeartbeatElapsed > 0L ? now - lastHeartbeatElapsed : 0L;
+        long locationGap = lastLocationElapsed > 0L ? now - lastLocationElapsed : 0L;
+        if (heartbeatGap < FREEZE_HEARTBEAT_GAP_MS && locationGap < SILENT_LOCATION_GAP_MS) return false;
+        if (heartbeatGap >= FREEZE_HEARTBEAT_GAP_MS) {
+            lastHeartbeatElapsed = now;
+            int gapSec = (int) Math.max(1L, Math.min(86_400L, heartbeatGap / 1000L));
+            RecordingPreferences.recordBackgroundFreeze(context, System.currentTimeMillis(), gapSec);
+            int mins = Math.max(1, (int) Math.round(gapSec / 60.0));
+            RecordingStore.setQuality("后台曾被系统冻结约 " + mins + " 分钟，已尝试恢复定位；建议开启系统后台防冻结设置");
+            RecordingWatchdog.notifyInterrupted(context, "后台记录曾被系统冻结约 " + mins + " 分钟，点按检查防冻结设置");
+        }
+        RecordingService instance = activeInstance;
+        if (instance != null) instance.scheduler.post(instance::forceRebindProviders);
+        return true;
+    }
     @Override public int onStartCommand(Intent intent,int flags,int id) {
         String action = intent == null ? "recover" : intent.getAction();
         try {
             if ("pause".equals(action) || "finish".equals(action)) {
+                activeInstance = null;
+                activeSessionId = null;
+                lastHeartbeatElapsed = 0L;
+                lastLocationElapsed = 0L;
                 RecordingStore.command(this,action);
                 RecordingWatchdog.cancel(this);
                 RecordingWatchdog.clearInterrupted(this);
@@ -144,6 +197,7 @@ public final class RecordingService extends Service implements LocationListener 
             if ("recover".equals(action)) {
                 String expectedId = intent == null ? null : intent.getStringExtra(EXPECTED_RECORDING_ID);
                 if (activeSessionId != null && activeSessionId.equals(RecordingStore.recoverableSessionId(this))) {
+                    activeInstance = this;
                     RecordingWatchdog.clearInterrupted(this);
                     RecordingWatchdog.schedule(this);
                     return START_STICKY;
@@ -156,6 +210,10 @@ public final class RecordingService extends Service implements LocationListener 
                 return START_NOT_STICKY;
             }
             activeSessionId = RecordingStore.recoverableSessionId(this);
+            activeInstance = this;
+            long nowElapsed = SystemClock.elapsedRealtime();
+            lastHeartbeatElapsed = nowElapsed;
+            lastLocationElapsed = nowElapsed;
             RecordingWatchdog.clearInterrupted(this);
             RecordingWatchdog.schedule(this);
             nextWatchdogSchedule = SystemClock.elapsedRealtime() + 2 * 60 * 1000L;
@@ -181,7 +239,9 @@ public final class RecordingService extends Service implements LocationListener 
         return START_STICKY;
     }
     @Override public void onLocationChanged(Location p) {
-        providerActivity.put(p.getProvider(), SystemClock.elapsedRealtime());
+        long nowElapsed = SystemClock.elapsedRealtime();
+        lastLocationElapsed = nowElapsed;
+        providerActivity.put(p.getProvider(), nowElapsed);
         try {
             RecordingStore.add(this,p);
             if (!RecordingStore.isRecording(this)) { stopSelf(); return; }
@@ -205,7 +265,10 @@ public final class RecordingService extends Service implements LocationListener 
     @Override public void onStatusChanged(String provider,int status,Bundle extras) { }
     @Override public IBinder onBind(Intent intent) { return null; }
     @Override public void onDestroy() {
+        if (activeInstance == this) activeInstance = null;
         activeSessionId = null;
+        lastHeartbeatElapsed = 0L;
+        lastLocationElapsed = 0L;
         scheduler.removeCallbacks(refreshPolicy);
         if (manager != null) manager.removeUpdates(this);
         if(cpuLock!=null && cpuLock.isHeld()) cpuLock.release();

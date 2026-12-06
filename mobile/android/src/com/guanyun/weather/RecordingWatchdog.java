@@ -103,6 +103,8 @@ public final class RecordingWatchdog extends BroadcastReceiver {
                 if (!RecordingService.recoverIfNeeded(context)) {
                     notifyInterrupted(context);
                 }
+            } else {
+                RecordingService.nudgeFrozenIfNeeded(context, expectedId);
             }
             schedule(context);
         } catch (Exception ignored) { }

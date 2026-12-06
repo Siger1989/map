@@ -33,4 +33,36 @@ final class RecordingPreferences {
         prefs.edit().putInt("maximum-accuracy", previous).commit();
         return false;
     }
+    static boolean oemKeepaliveAcknowledged(Context context) {
+        try { return prefs(context).getBoolean("oem-keepalive-ack-v1", false); }
+        catch (ClassCastException e) { return false; }
+    }
+    static synchronized void setOemKeepaliveAcknowledged(Context context, boolean acknowledged) {
+        prefs(context).edit().putBoolean("oem-keepalive-ack-v1", acknowledged).commit();
+    }
+    static synchronized void recordBackgroundFreeze(Context context, long timestampMs, int gapSeconds) {
+        int clampedGap = Math.max(1, Math.min(86_400, gapSeconds));
+        prefs(context).edit()
+            .putLong("bg-freeze-at", Math.max(1L, timestampMs))
+            .putInt("bg-freeze-gap-sec", clampedGap)
+            .putBoolean("oem-keepalive-ack-v1", false)
+            .commit();
+    }
+    static synchronized void clearBackgroundFreeze(Context context) {
+        prefs(context).edit()
+            .remove("bg-freeze-at")
+            .remove("bg-freeze-gap-sec")
+            .commit();
+    }
+    static long backgroundFreezeAt(Context context) {
+        try { return Math.max(0L, prefs(context).getLong("bg-freeze-at", 0L)); }
+        catch (ClassCastException e) { return 0L; }
+    }
+    static int backgroundFreezeGapSeconds(Context context) {
+        try { return Math.max(0, prefs(context).getInt("bg-freeze-gap-sec", 0)); }
+        catch (ClassCastException e) { return 0; }
+    }
+    static boolean hasRecentBackgroundFreeze(Context context) {
+        return backgroundFreezeAt(context) > 0L;
+    }
 }

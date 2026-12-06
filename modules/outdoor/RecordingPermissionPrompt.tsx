@@ -8,6 +8,7 @@ const PROMPT_LABELS: Record<RecordingPermissionIssue['key'], string> = {
   batteryUnrestricted: '电池优化未关闭',
   backgroundLocation: '后台定位未选始终允许',
   backgroundRestricted: '后台运行受限制',
+  oemBackgroundKeepalive: '手机后台防冻结未确认',
 };
 
 export function RecordingPermissionPrompt({
@@ -44,7 +45,10 @@ export function RecordingPermissionPrompt({
         <ul className="record-perm-list">
           {issues.map(issue => (
             <li key={issue.key}>
-              <span>{issue.label || PROMPT_LABELS[issue.key]}</span>
+              <div className="record-perm-item-copy">
+                <span>{issue.label || PROMPT_LABELS[issue.key]}</span>
+                {issue.hint && <small className="record-perm-hint">{issue.hint}</small>}
+              </div>
               <button type="button" onClick={() => onOpenSetting(issue.setting)}>
                 {issue.actionLabel}
               </button>

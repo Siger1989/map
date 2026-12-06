@@ -43,6 +43,7 @@ class RecordingSystemBridge(private val activity: NativeReactActivity, private v
         } else {
             true
         }
+        val brand = OemBackgroundKeepalive.detectBrand()
         return JSONObject()
             .put("preciseLocation", activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
             .put("backgroundLocation", backgroundLocation)
@@ -53,6 +54,15 @@ class RecordingSystemBridge(private val activity: NativeReactActivity, private v
             .put("batterySaver", power.isPowerSaveMode)
             .put("backgroundRestricted", Build.VERSION.SDK_INT >= 28 &&
                 activity.getSystemService(ActivityManager::class.java).isBackgroundRestricted)
+            .put("deviceBrand", brand.id)
+            .put("deviceBrandLabel", brand.label)
+            .put("oemKeepaliveRequired", brand.aggressiveBackgroundFreeze)
+            .put("oemKeepaliveAcknowledged", RecordingPreferences.oemKeepaliveAcknowledged(activity))
+            .put("oemKeepaliveHint", brand.keepaliveHint)
+            .put("hasAutostartShortcut", OemBackgroundKeepalive.hasAutostartShortcut(activity, brand))
+            .put("backgroundFreezeDetected", RecordingPreferences.hasRecentBackgroundFreeze(activity))
+            .put("backgroundFreezeAt", RecordingPreferences.backgroundFreezeAt(activity))
+            .put("backgroundFreezeGapSeconds", RecordingPreferences.backgroundFreezeGapSeconds(activity))
             .toString()
     }
 
@@ -76,9 +86,43 @@ class RecordingSystemBridge(private val activity: NativeReactActivity, private v
     }
 
     @JavascriptInterface
+    fun acknowledgeOemKeepalive() = activity.runOnUiThread {
+        if (!activity.trustedForeground()) return@runOnUiThread
+        RecordingPreferences.setOemKeepaliveAcknowledged(activity, true)
+        RecordingPreferences.clearBackgroundFreeze(activity)
+        notify(STATE_EVENT)
+    }
+
+    @JavascriptInterface
     fun openSettings(destination: String) = activity.runOnUiThread {
         if (!activity.trustedForeground()) return@runOnUiThread
-        val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null))
+        val appDetails = OemBackgroundKeepalive.appDetailsIntent(activity.packageName)
+        val brand = OemBackgroundKeepalive.detectBrand()
+        if (destination == "backgroundKeepalive") {
+            RecordingPreferences.setOemKeepaliveAcknowledged(activity, true)
+            RecordingPreferences.clearBackgroundFreeze(activity)
+            if (!OemBackgroundKeepalive.openBest(
+                    activity,
+                    OemBackgroundKeepalive.backgroundKeepaliveIntents(activity, brand),
+                    brand.toastHint,
+                )
+            ) {
+                show("请从系统设置打开山兔的应用详情，允许后台运行和自启动。")
+            }
+            notify(STATE_EVENT)
+            return@runOnUiThread
+        }
+        if (destination == "autostart") {
+            if (!OemBackgroundKeepalive.openBest(
+                    activity,
+                    OemBackgroundKeepalive.autostartIntents(brand) + appDetails,
+                    brand.toastHint,
+                )
+            ) {
+                show("请在手机管家里允许山兔自启动和后台运行。")
+            }
+            return@runOnUiThread
+        }
         val candidates = when (destination) {
             "permissions", "backgroundLocation" -> listOf(appDetails)
             "location" -> listOf(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS), appDetails)
@@ -91,6 +135,16 @@ class RecordingSystemBridge(private val activity: NativeReactActivity, private v
                 val requestIgnore = if (power == null || !power.isIgnoringBatteryOptimizations(activity.packageName)) {
                     Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + activity.packageName))
                 } else null
+                if (requestIgnore == null && brand.aggressiveBackgroundFreeze) {
+                    if (OemBackgroundKeepalive.openBest(
+                            activity,
+                            OemBackgroundKeepalive.backgroundKeepaliveIntents(activity, brand),
+                            brand.toastHint,
+                        )
+                    ) {
+                        return@runOnUiThread
+                    }
+                }
                 listOfNotNull(
                     requestIgnore,
                     Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),

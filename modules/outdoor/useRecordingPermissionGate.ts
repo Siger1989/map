@@ -102,6 +102,12 @@ export function useRecordingPermissionGate(command: (action: StartAction) => voi
 
   const openSetting = (setting: RecordingSetting) => {
     bridge?.openSettings(setting);
+    setSystemState(readRecordingSystem());
+  };
+
+  const acknowledgeOemKeepalive = () => {
+    bridge?.acknowledgeOemKeepalive?.();
+    setSystemState(readRecordingSystem());
   };
 
   return {
@@ -113,5 +119,6 @@ export function useRecordingPermissionGate(command: (action: StartAction) => voi
     proceed,
     cancel,
     openSetting,
+    acknowledgeOemKeepalive,
   };
 }

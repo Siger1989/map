@@ -41,7 +41,26 @@ export function RecordingSystemSettings() {
         <button type="button" onClick={() => bridge.openSettings('powerSaver')}>省电设置</button></div>}
       {state?.backgroundRestricted && <div><span>后台运行 · 受限制</span>
         <button type="button" onClick={() => bridge.openSettings('permissions')}>应用设置</button></div>}
-      <small>锁屏断记录时：关闭电池优化、后台定位选「始终允许」，并在手机管家里允许山兔后台活动/自启动。</small>
+      {(state?.oemKeepaliveRequired || state?.backgroundFreezeDetected || state?.deviceBrandLabel) && (
+        <div>
+          <span>
+            {state.deviceBrandLabel || '系统'}后台防冻结
+            {state.backgroundFreezeDetected
+              ? ' · 检测到曾被冻结'
+              : state.oemKeepaliveRequired
+                ? (state.oemKeepaliveAcknowledged ? ' · 已确认' : ' · 建议开启')
+                : ''}
+          </span>
+          <button type="button" onClick={() => bridge.openSettings('backgroundKeepalive')}>去设置</button>
+        </div>
+      )}
+      {state?.hasAutostartShortcut && (
+        <div>
+          <span>自启动 / 手机管家</span>
+          <button type="button" onClick={() => bridge.openSettings('autostart')}>去开启</button>
+        </div>
+      )}
+      <small>{state?.oemKeepaliveHint || '锁屏断记录时：关闭电池优化、后台定位选「始终允许」，并在手机管家里允许山兔后台活动/自启动。'}</small>
       <button type="button" onClick={() => bridge.addTile()}>添加「轨迹记录」到下拉快捷设置</button>
     </div>
   </details>;

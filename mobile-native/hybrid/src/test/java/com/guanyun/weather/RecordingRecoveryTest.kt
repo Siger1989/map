@@ -174,6 +174,34 @@ class RecordingRecoveryTest {
         pauseController.destroy()
     }
 
+    @Test fun staleHeartbeatWithSameActiveSessionTriggersFreezeNoticeAndRebinds() {
+        RecordingPreferences.setOemKeepaliveAcknowledged(context, true)
+        RecordingPreferences.clearBackgroundFreeze(context)
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(1))
+        val controller = Robolectric.buildService(RecordingService::class.java).create()
+        try {
+            assertEquals(RecordingService.START_STICKY, controller.get().onStartCommand(null, 0, 1))
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(
+                java.time.Duration.ofMillis(RecordingService.FREEZE_HEARTBEAT_GAP_MS + 30_000L),
+            )
+
+            RecordingWatchdog().onReceive(context, Intent(RecordingWatchdog.ACTION_WATCHDOG))
+
+            assertTrue(RecordingPreferences.hasRecentBackgroundFreeze(context))
+            assertFalse(RecordingPreferences.oemKeepaliveAcknowledged(context))
+            assertTrue(RecordingPreferences.backgroundFreezeGapSeconds(context) >= 120)
+            val snap = JSONObject(RecordingStore.snapshot(context))
+            assertTrue(snap.optString("quality").contains("后台曾被系统冻结"))
+            val nm = context.getSystemService(NotificationManager::class.java)
+            val alert = shadowOf(nm).getNotification(RecordingWatchdog.ALERT_NOTIFICATION_ID)
+            assertTrue(alert.extras.getString(android.app.Notification.EXTRA_TEXT)!!.contains("冻结"))
+        } finally {
+            controller.destroy()
+            RecordingPreferences.clearBackgroundFreeze(context)
+            RecordingPreferences.setOemKeepaliveAcknowledged(context, false)
+        }
+    }
+
     @Test fun foregroundReturnRestartsServiceIfAndroidDidNot() {
         setActiveSessionId(null)
         RecordingService.recoverIfNeeded(context)
@@ -350,6 +378,10 @@ class RecordingRecoveryTest {
     }
 
     private fun setActiveSessionId(value: String?) {
-        RecordingService::class.java.getDeclaredField("activeSessionId").apply { isAccessible = true }.set(null, value)
+        setServiceField("activeSessionId", value)
+    }
+
+    private fun setServiceField(name: String, value: Any?) {
+        RecordingService::class.java.getDeclaredField(name).apply { isAccessible = true }.set(null, value)
     }
 }

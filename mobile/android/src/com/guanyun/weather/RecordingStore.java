@@ -33,6 +33,11 @@ final class RecordingStore {
 
     static synchronized void clearQuality() { qualityMessage = ""; cachedSnapshot = null; }
 
+    static synchronized void setQuality(String message) {
+        qualityMessage = message == null ? "" : message;
+        cachedSnapshot = null;
+    }
+
     static synchronized JSONObject load(Context context) throws Exception {
         if (data != null) return data;
         SQLiteDatabase db = openDatabase(context);

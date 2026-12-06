@@ -206,7 +206,12 @@ final class NativeBridge {
                 try { activity.startForegroundService(new Intent(activity,RecordingService.class).setAction(action)); }
                 catch(Exception e) { RecordingStore.error(activity,"记录服务未能启动，请保持应用在前台后重试"); }
             } else {
-                try { RecordingStore.command(activity,action);activity.stopService(new Intent(activity,RecordingService.class)); }
+                try {
+                    RecordingStore.command(activity,action);
+                    RecordingWatchdog.cancel(activity);
+                    RecordingWatchdog.clearInterrupted(activity);
+                    activity.stopService(new Intent(activity,RecordingService.class));
+                }
                 catch(Exception e) { RecordingStore.error(activity,e.getMessage()); }
             }
         });

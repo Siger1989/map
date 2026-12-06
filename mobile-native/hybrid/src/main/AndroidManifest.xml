@@ -19,6 +19,21 @@
   <uses-feature android:glEsVersion="0x00030000" android:required="true" />
   <queries>
     <package android:name="com.autonavi.minimap" />
+    <package android:name="com.oplus.battery" />
+    <package android:name="com.coloros.phonemanager" />
+    <package android:name="com.coloros.safecenter" />
+    <package android:name="com.coloros.oppoguardelf" />
+    <package android:name="com.miui.powerkeeper" />
+    <package android:name="com.miui.securitycenter" />
+    <package android:name="com.huawei.systemmanager" />
+    <package android:name="com.hihonor.systemmanager" />
+    <package android:name="com.vivo.abe" />
+    <package android:name="com.vivo.permissionmanager" />
+    <package android:name="com.iqoo.powersaving" />
+    <package android:name="com.iqoo.secure" />
+    <package android:name="com.samsung.android.lool" />
+    <package android:name="com.samsung.android.sm_cn" />
+    <package android:name="com.meizu.safe" />
   </queries>
   <!-- Imported raster services can declare HTTP. Keep the existing WebView mixed-content and origin guards. -->
   <application android:label="${hybridApplicationLabel}" tools:replace="android:label,android:usesCleartextTraffic" android:icon="@drawable/shantu_hybrid_launcher" android:roundIcon="@drawable/shantu_hybrid_launcher" android:theme="@style/ShantuHybridTheme"

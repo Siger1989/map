@@ -109,6 +109,74 @@ test('missingRecordingPermissions returns priority-ordered issues across all sta
   );
 });
 
+test('missingRecordingPermissions handles OEM keepalive ack, stock Android, and freeze detection', () => {
+  assert.deepEqual(
+    missingRecordingPermissions({
+      ...allOk,
+      deviceBrand: 'other',
+      deviceBrandLabel: '系统后台',
+      oemKeepaliveRequired: false,
+      oemKeepaliveAcknowledged: false,
+      backgroundFreezeDetected: false,
+    }),
+    [],
+  );
+
+  const oppoUnacked = missingRecordingPermissions({
+    ...allOk,
+    deviceBrand: 'oppo',
+    deviceBrandLabel: 'OPPO / 一加 / 真我',
+    oemKeepaliveRequired: true,
+    oemKeepaliveAcknowledged: false,
+    oemKeepaliveHint: '进「耗电管理」开启「允许完全后台行为」',
+    backgroundFreezeDetected: false,
+  });
+  assert.deepEqual(oppoUnacked, [
+    {
+      key: 'oemBackgroundKeepalive',
+      label: 'OPPO / 一加 / 真我后台防冻结未确认',
+      hint: '进「耗电管理」开启「允许完全后台行为」',
+      actionLabel: '去设置防冻结',
+      setting: 'backgroundKeepalive',
+      critical: false,
+    },
+  ]);
+
+  assert.deepEqual(
+    missingRecordingPermissions({
+      ...allOk,
+      deviceBrand: 'oppo',
+      deviceBrandLabel: 'OPPO / 一加 / 真我',
+      oemKeepaliveRequired: true,
+      oemKeepaliveAcknowledged: true,
+      backgroundFreezeDetected: false,
+    }),
+    [],
+  );
+
+  const freezeDetected = missingRecordingPermissions({
+    ...allOk,
+    deviceBrand: 'oppo',
+    deviceBrandLabel: 'OPPO / 一加 / 真我',
+    oemKeepaliveRequired: true,
+    oemKeepaliveAcknowledged: true,
+    oemKeepaliveHint: '进「耗电管理」开启「允许完全后台行为」',
+    backgroundFreezeDetected: true,
+    backgroundFreezeAt: 1_800_000_000_000,
+    backgroundFreezeGapSeconds: 1800,
+  });
+  assert.deepEqual(freezeDetected, [
+    {
+      key: 'oemBackgroundKeepalive',
+      label: '检测到后台曾被冻结约 30 分钟',
+      hint: '进「耗电管理」开启「允许完全后台行为」',
+      actionLabel: '去设置防冻结',
+      setting: 'backgroundKeepalive',
+      critical: false,
+    },
+  ]);
+});
+
 test('staleRecordingNote computes elapsed minutes from last point or startedAt while recording', () => {
   const base = 1_800_000_000_000;
   const idle = { ...emptyRecording(), phase: 'idle', startedAt: base };

@@ -4271,10 +4271,22 @@ html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data
   min-width: 0;
 }
 
-html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .record-perm-dialog .record-perm-list li > span {
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .record-perm-dialog .record-perm-list li > span,
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .record-perm-dialog .record-perm-item-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
+  flex: 1;
   overflow-wrap: anywhere;
   color: rgba(245, 242, 235, 0.9);
+}
+
+html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .record-perm-dialog .record-perm-hint {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--neo-muted, rgba(245, 239, 226, 0.72));
+  overflow-wrap: anywhere;
 }
 
 html[data-ui-theme][data-ui-personal-material='true'] .observatory.home-map[data-ui-style='outdoor'] .record-perm-dialog button {
