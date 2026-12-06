@@ -38,8 +38,14 @@ class RecordingSystemBridge(private val activity: NativeReactActivity, private v
         val notifications = activity.getSystemService(NotificationManager::class.java)
         val locationEnabled = if (Build.VERSION.SDK_INT >= 28) location.isLocationEnabled else
             location.isProviderEnabled(LocationManager.GPS_PROVIDER) || location.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        val backgroundLocation = if (Build.VERSION.SDK_INT >= 29) {
+            activity.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
         return JSONObject()
             .put("preciseLocation", activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+            .put("backgroundLocation", backgroundLocation)
             .put("systemLocation", locationEnabled)
             .put("notifications", notifications.areNotificationsEnabled() &&
                 notifications.getNotificationChannel("trip-recording")?.importance != NotificationManager.IMPORTANCE_NONE)
@@ -73,16 +79,28 @@ class RecordingSystemBridge(private val activity: NativeReactActivity, private v
     fun openSettings(destination: String) = activity.runOnUiThread {
         if (!activity.trustedForeground()) return@runOnUiThread
         val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null))
-        val intent = when (destination) {
-            "permissions" -> appDetails
-            "location" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
-            "notifications" -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
-            "battery" -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-            "powerSaver" -> Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+        val candidates = when (destination) {
+            "permissions", "backgroundLocation" -> listOf(appDetails)
+            "location" -> listOf(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS), appDetails)
+            "notifications" -> listOf(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName),
+                appDetails
+            )
+            "battery" -> {
+                val power = activity.getSystemService(PowerManager::class.java)
+                val requestIgnore = if (power == null || !power.isIgnoringBatteryOptimizations(activity.packageName)) {
+                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + activity.packageName))
+                } else null
+                listOfNotNull(
+                    requestIgnore,
+                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                    appDetails
+                )
+            }
+            "powerSaver" -> listOf(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS), appDetails)
             else -> return@runOnUiThread
         }
-        if (runCatching { activity.startActivity(intent) }.isFailure &&
-            runCatching { activity.startActivity(appDetails) }.isFailure) {
+        if (candidates.none { intent -> runCatching { activity.startActivity(intent) }.isSuccess }) {
             show("请从系统设置打开山兔的应用详情。")
         }
     }

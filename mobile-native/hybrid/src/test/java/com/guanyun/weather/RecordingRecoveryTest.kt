@@ -1,9 +1,13 @@
 package com.guanyun.weather
 
 import android.Manifest
+import android.app.AlarmManager
+import android.app.NotificationManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.location.Location
+import android.location.LocationManager
 import android.database.sqlite.SQLiteDatabase
 import org.json.JSONArray
 import org.json.JSONObject
@@ -75,6 +79,99 @@ class RecordingRecoveryTest {
         } finally {
             controller.destroy()
         }
+    }
+
+    @Test fun gpsPreferredOverNetworkFor20sThenNetworkFillsGapsAndResetsOnNewStart() {
+        RecordingStore.command(context, "clear")
+        RecordingStore.command(context, "start")
+        val t0 = System.currentTimeMillis() - 30_000L
+        RecordingStore.add(context, location(103.0, 30.0, t0, LocationManager.GPS_PROVIDER, 4f))
+        // Network fix within 20s of accepted GPS fix is silently ignored (even with poor accuracy, no quality message).
+        RecordingStore.add(context, location(103.001, 30.001, t0 + 5_000L, LocationManager.NETWORK_PROVIDER, 50f))
+        var snap = JSONObject(RecordingStore.snapshot(context))
+        assertEquals(1, pointCount(snap))
+        assertEquals("", snap.optString("quality"))
+
+        // After 20s without an accepted GPS fix, network acts as a gap filler (subject to accuracy gate).
+        setStoreField("lastGpsAcceptedAt", System.currentTimeMillis() - 25_000L)
+        RecordingStore.add(context, location(103.001, 30.001, t0 + 25_000L, LocationManager.NETWORK_PROVIDER, 15f))
+        snap = JSONObject(RecordingStore.snapshot(context))
+        assertEquals(2, pointCount(snap))
+
+        // Starting a new recording resets lastGpsAcceptedAt so network can be used immediately if GPS is absent.
+        RecordingStore.command(context, "finish")
+        RecordingStore.command(context, "clear")
+        setStoreField("lastGpsAcceptedAt", System.currentTimeMillis())
+        RecordingStore.command(context, "start")
+        RecordingStore.add(context, location(103.002, 30.002, System.currentTimeMillis(), LocationManager.NETWORK_PROVIDER, 15f))
+        assertEquals(1, pointCount(JSONObject(RecordingStore.snapshot(context))))
+    }
+
+    @Test fun delayedFixesUpTo120sAreAcceptedWhileOlderOrOutOfOrderFixesAreRejected() {
+        RecordingStore.command(context, "clear")
+        RecordingStore.command(context, "start")
+        val now = System.currentTimeMillis()
+        RecordingStore.add(context, location(103.0, 30.0, now - 110_000L, LocationManager.GPS_PROVIDER, 5f))
+        RecordingStore.add(context, location(103.001, 30.0, now - 90_000L, LocationManager.GPS_PROVIDER, 5f))
+        // Out-of-order point (earlier than last accepted point) is rejected.
+        RecordingStore.add(context, location(103.002, 30.0, now - 95_000L, LocationManager.GPS_PROVIDER, 5f))
+        // Too-stale point (>120s old) is rejected.
+        RecordingStore.add(context, location(103.003, 30.0, now - 130_000L, LocationManager.GPS_PROVIDER, 5f))
+        assertEquals(2, pointCount(JSONObject(RecordingStore.snapshot(context))))
+    }
+
+    @Test fun stationaryJitterUsesAccuracyFloorWhileAllowingSlowMovementAfterStationarySeconds() {
+        RecordingStore.command(context, "clear")
+        RecordingStore.command(context, "start")
+        val baseTime = System.currentTimeMillis() - 60_000L
+        RecordingStore.add(context, location(103.0, 30.0, baseTime, LocationManager.GPS_PROVIDER, 20f))
+        // At 20m accuracy, moveMetres = max(5, min(15, ceil(10))) = 10m. ~7m jitter after 10s (<30s stationarySeconds) is rejected.
+        RecordingStore.add(context, location(103.00007, 30.0, baseTime + 10_000L, LocationManager.GPS_PROVIDER, 20f))
+        assertEquals(1, pointCount(JSONObject(RecordingStore.snapshot(context))))
+        // After stationarySeconds (30s), a slow point is still accepted.
+        RecordingStore.add(context, location(103.00007, 30.0, baseTime + 35_000L, LocationManager.GPS_PROVIDER, 20f))
+        assertEquals(2, pointCount(JSONObject(RecordingStore.snapshot(context))))
+    }
+
+    @Test fun watchdogPostsNotificationOnRecoveryFailureAndBootWithoutStartingService() {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        val alarms = context.getSystemService(AlarmManager::class.java)
+        val throwingContext = object : ContextWrapper(context) {
+            override fun startForegroundService(service: Intent?): android.content.ComponentName? {
+                throw IllegalStateException("background start restricted")
+            }
+        }
+        assertFalse(RecordingService.recoverIfNeeded(throwingContext))
+        val alert = shadowOf(nm).getNotification(RecordingWatchdog.ALERT_NOTIFICATION_ID)
+        assertEquals("轨迹记录被系统中断", alert.extras.getString(android.app.Notification.EXTRA_TITLE))
+        assertEquals("点按打开山兔继续记录，已记录的轨迹都在", alert.extras.getString(android.app.Notification.EXTRA_TEXT))
+        assertEquals("后台记录被系统中断，打开山兔后自动继续", JSONObject(RecordingStore.snapshot(context)).getString("error"))
+
+        // Boot broadcast only posts notification with boot text and does NOT start RecordingService.
+        nm.cancelAll()
+        RecordingWatchdog().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
+        assertNull(shadowOf(RuntimeEnvironment.getApplication()).nextStartedService)
+        val bootAlert = shadowOf(nm).getNotification(RecordingWatchdog.ALERT_NOTIFICATION_ID)
+        assertEquals("上次轨迹记录未结束，点按继续记录", bootAlert.extras.getString(android.app.Notification.EXTRA_TEXT))
+
+        // Watchdog alarm recovers active checkpoint and re-arms alarm; pause cancels it, onDestroy leaves it armed.
+        RecordingWatchdog().onReceive(context, Intent(RecordingWatchdog.ACTION_WATCHDOG))
+        val started = shadowOf(RuntimeEnvironment.getApplication()).nextStartedService
+        assertEquals("recover", started.action)
+        assertTrue(shadowOf(alarms).scheduledAlarms.isNotEmpty())
+
+        val controller = Robolectric.buildService(RecordingService::class.java).create()
+        assertEquals(RecordingService.START_STICKY, controller.get().onStartCommand(null, 0, 1))
+        assertNull(shadowOf(nm).getNotification(RecordingWatchdog.ALERT_NOTIFICATION_ID))
+        // Process kill (onDestroy) must leave the watchdog alarm armed.
+        controller.destroy()
+        assertTrue(shadowOf(alarms).scheduledAlarms.isNotEmpty())
+
+        // Explicit pause cancels the watchdog alarm.
+        val pauseController = Robolectric.buildService(RecordingService::class.java).create()
+        pauseController.get().onStartCommand(Intent(context, RecordingService::class.java).setAction("pause"), 0, 2)
+        assertTrue(shadowOf(alarms).scheduledAlarms.isEmpty())
+        pauseController.destroy()
     }
 
     @Test fun foregroundReturnRestartsServiceIfAndroidDidNot() {
@@ -221,11 +318,17 @@ class RecordingRecoveryTest {
         }
     }
 
-    private fun location(longitude: Double, latitude: Double, time: Long): Location =
-        Location("gps").apply {
+    private fun location(
+        longitude: Double,
+        latitude: Double,
+        time: Long,
+        provider: String = "gps",
+        accuracy: Float = 3f,
+    ): Location =
+        Location(provider).apply {
             this.longitude = longitude
             this.latitude = latitude
-            accuracy = 3f
+            this.accuracy = accuracy
             this.time = time
         }
 
@@ -243,6 +346,7 @@ class RecordingRecoveryTest {
         setStoreField("qualityMessage", "")
         setStoreField("cachedSnapshot", null)
         setStoreField("cachedQuality", null)
+        setStoreField("lastGpsAcceptedAt", 0L)
     }
 
     private fun setActiveSessionId(value: String?) {

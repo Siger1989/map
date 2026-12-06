@@ -65,7 +65,7 @@ export class RouteLayer {
             ['coalesce', ['get', 'color'], ['get', 'routeColor'], '#f3b63a'],
           ],
           'line-width': routeLineWidthExpression(['+', ['coalesce', ['get', 'routeWidth'], 4], 14]),
-          'line-blur': 10,
+          'line-blur': 14,
           'line-opacity': routeLineOpacityExpression([
             '*',
             ['coalesce', ['get', 'opacity'], 1],
@@ -86,7 +86,7 @@ export class RouteLayer {
         ],
         layout: { 'line-join': 'round', 'line-cap': 'round' },
         paint: {
-          'line-color': ['case', ['==', ['get', 'navigationState'], 'traveled'], '#2c353a', ['==', ['get', 'navigationClose'], true], '#92400e', '#08161f'],
+          'line-color': ['case', ['==', ['get', 'navigationState'], 'traveled'], '#2c353a', ['==', ['get', 'navigationClose'], true], 'rgba(245, 184, 61, 0.46)', '#08161f'],
           'line-width': routeLineWidthExpression(['+', ['coalesce', ['get', 'routeWidth'], 4], 4]),
           'line-opacity': routeLineOpacityExpression(['coalesce', ['get', 'opacity'], 1]),
         },

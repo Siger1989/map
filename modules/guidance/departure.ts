@@ -22,17 +22,32 @@ export function connectDeparture(
     distance: 0,
     offset: 0,
   });
-  const length = pathOf(approach.coordinates).length;
+  const originalStart = original.coordinates[0];
+  const rawApproachEnd = approach.coordinates.at(-1);
+  const gapDistance = rawApproachEnd ? metresBetween(rawApproachEnd, originalStart) : 0;
+  const approachSegments = (
+    approach.segments ?? [{ kind: 'road' as const, coordinates: approach.coordinates }]
+  ).map((segment) => ({ ...segment, coordinates: [...segment.coordinates] }));
+  const lastApproachSegment = approachSegments.at(-1);
+  const lastSegmentEnd = lastApproachSegment?.coordinates.at(-1);
+  if (lastApproachSegment && lastSegmentEnd && metresBetween(lastSegmentEnd, originalStart) > 0.2) {
+    lastApproachSegment.coordinates.push(originalStart);
+  }
+  const approachCoordinates =
+    rawApproachEnd && gapDistance > 0.2
+      ? [...approach.coordinates, originalStart]
+      : [...approach.coordinates];
+  const length = pathOf(approachCoordinates).length;
   const combined: PlannedRoute = {
     ...original,
-    segments: [...(approach.segments ?? [{ kind: 'road' as const, coordinates: approach.coordinates }]), ...(original.segments ?? [{ kind: 'road' as const, coordinates: original.coordinates }])],
+    segments: [
+      ...approachSegments,
+      ...(original.segments ?? [{ kind: 'road' as const, coordinates: original.coordinates }]),
+    ],
     accessDistance: (approach.accessDistance ?? 0) + (original.accessDistance ?? 0),
     accessDuration: (approach.accessDuration ?? 0) + (original.accessDuration ?? 0),
-    coordinates: [...approach.coordinates, ...original.coordinates],
-    distance:
-      approach.distance +
-      original.distance +
-      metresBetween(approach.coordinates.at(-1)!, original.coordinates[0]),
+    coordinates: [...approachCoordinates, ...original.coordinates],
+    distance: approach.distance + original.distance + gapDistance,
     duration: approach.duration + original.duration,
     snapped: [
       approach.coordinates[0],

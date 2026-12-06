@@ -15,6 +15,21 @@ html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] #map-control-
 .route-summary-modes small { font-size:10px; line-height:11px; }
 .route-summary-position-note { margin:0; font-size:12px; line-height:16px; color:var(--ui-muted); overflow-wrap:anywhere; }
 .observatory #map-control-panel .route-summary .route-summary-metrics { width:100%; min-width:0; }
+.route-summary .route-summary-fold {
+  flex:0 0 24px;
+  width:24px;
+  height:24px;
+  min-width:24px;
+  min-height:24px;
+  margin-left:auto;
+  padding:0;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+}
+.route-summary[data-folded='true'] :is(.route-summary-modes, .route-summary-position-note, [data-action-group='important'], [data-action-group='utilities'], .route-action-groups__appearance) {
+  display:none !important;
+}
 html[data-ui-theme] .observatory.home-map #map-control-panel:has(.route-summary:not(.route-summary-preview)) > .dock-content {
   overflow: auto !important;
   overscroll-behavior: contain;

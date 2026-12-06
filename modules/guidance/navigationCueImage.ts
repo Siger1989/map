@@ -13,35 +13,50 @@ export function createNavigationCueChevronImage(color: '#ffffff' | '#ffd08a'): I
 
   const traceChevron = () => {
     context.beginPath();
-    context.moveTo(14, 5);
-    context.lineTo(23, 17.5);
-    context.lineTo(19.6, 19.6);
-    context.lineTo(14, 12.2);
-    context.lineTo(8.4, 19.6);
-    context.lineTo(5, 17.5);
+    context.moveTo(13.1, 6.0);
+    context.quadraticCurveTo?.(14, 4.4, 14.9, 6.0);
+    context.quadraticCurveTo?.(19.5, 11.4, 22.8, 17.6);
+    context.quadraticCurveTo?.(23.2, 19.0, 21.1, 18.8);
+    context.quadraticCurveTo?.(17.5, 14.6, 14.8, 12.6);
+    context.quadraticCurveTo?.(14, 12.0, 13.2, 12.6);
+    context.quadraticCurveTo?.(10.5, 14.6, 6.9, 18.8);
+    context.quadraticCurveTo?.(4.8, 19.0, 5.2, 17.6);
+    context.quadraticCurveTo?.(8.5, 11.4, 13.1, 6.0);
     context.closePath?.();
   };
 
-  // Outer soft luminous bloom + subtle warm-amber rim stroke
-  context.shadowBlur = 5;
-  context.shadowColor = color === '#ffffff' ? 'rgba(255, 210, 90, 0.85)' : 'rgba(255, 170, 50, 0.85)';
-  context.strokeStyle = color === '#ffffff' ? 'rgba(217, 119, 6, 0.65)' : 'rgba(180, 83, 9, 0.65)';
+  // Outer soft luminous bloom + subtle translucent golden rim stroke
+  context.shadowBlur = 7;
+  context.shadowColor = color === '#ffffff' ? 'rgba(255, 210, 90, 0.88)' : 'rgba(255, 170, 50, 0.88)';
+  context.strokeStyle = color === '#ffffff' ? 'rgba(217, 119, 6, 0.38)' : 'rgba(180, 83, 9, 0.38)';
   context.lineWidth = 1.4;
   traceChevron();
   context.stroke();
   context.shadowBlur = 0;
   context.shadowColor = 'transparent';
 
-  // Bright warm ivory / golden-peach fill
+  // Soft apex-to-tail luminous fill
   traceChevron();
-  context.fillStyle = color === '#ffffff' ? '#fffdf5' : '#ffe0a3';
+  let fillStyle: string | CanvasGradient = color === '#ffffff' ? '#fffdf5' : '#ffe0a3';
+  if (typeof context.createLinearGradient === 'function') {
+    const gradient = context.createLinearGradient(0, 4.5, 0, 19.5);
+    if (color === '#ffffff') {
+      gradient.addColorStop(0, 'rgba(255, 253, 245, 0.96)');
+      gradient.addColorStop(1, 'rgba(255, 231, 168, 0.54)');
+    } else {
+      gradient.addColorStop(0, 'rgba(255, 224, 163, 0.96)');
+      gradient.addColorStop(1, 'rgba(255, 196, 107, 0.54)');
+    }
+    fillStyle = gradient;
+  }
+  context.fillStyle = fillStyle;
   context.fill();
 
-  // Crisp bright specular highlight along the leading V-tip
+  // Crisp bright specular highlight along the leading curved V-tip
   context.beginPath();
-  context.moveTo(5.6, 17);
-  context.lineTo(14, 5.4);
-  context.lineTo(22.4, 17);
+  context.moveTo(6.0, 17.2);
+  context.quadraticCurveTo?.(10.0, 11.2, 14, 5.2);
+  context.quadraticCurveTo?.(18.0, 11.2, 22.0, 17.2);
   context.strokeStyle = 'rgba(255, 255, 255, 0.92)';
   context.lineWidth = 1.0;
   context.stroke();
@@ -65,37 +80,47 @@ export function createNavigationCueLeadImage(): ImageData | null {
   const traceStackedChevrons = () => {
     context.beginPath();
     for (const yOffset of [0, 12]) {
-      context.moveTo(13, 4.5 + yOffset);
-      context.lineTo(22.2, 16.5 + yOffset);
-      context.lineTo(18.9, 18.5 + yOffset);
-      context.lineTo(13, 11.2 + yOffset);
-      context.lineTo(7.1, 18.5 + yOffset);
-      context.lineTo(3.8, 16.5 + yOffset);
+      context.moveTo(12.2, 5.4 + yOffset);
+      context.quadraticCurveTo?.(13, 3.9 + yOffset, 13.8, 5.4 + yOffset);
+      context.quadraticCurveTo?.(18.4, 10.6 + yOffset, 21.6, 16.5 + yOffset);
+      context.quadraticCurveTo?.(22.0, 17.8 + yOffset, 20.0, 17.6 + yOffset);
+      context.quadraticCurveTo?.(16.4, 13.7 + yOffset, 13.7, 11.7 + yOffset);
+      context.quadraticCurveTo?.(13, 11.1 + yOffset, 12.3, 11.7 + yOffset);
+      context.quadraticCurveTo?.(9.6, 13.7 + yOffset, 6.0, 17.6 + yOffset);
+      context.quadraticCurveTo?.(4.0, 17.8 + yOffset, 4.4, 16.5 + yOffset);
+      context.quadraticCurveTo?.(7.6, 10.6 + yOffset, 12.2, 5.4 + yOffset);
       context.closePath?.();
     }
   };
 
-  // Soft amber outer bloom + subtle warm-amber rim
-  context.shadowBlur = 5;
+  // Soft amber outer bloom + subtle translucent golden rim
+  context.shadowBlur = 7;
   context.shadowColor = 'rgba(254, 195, 67, 0.92)';
-  context.strokeStyle = 'rgba(217, 119, 6, 0.65)';
+  context.strokeStyle = 'rgba(217, 119, 6, 0.38)';
   context.lineWidth = 1.4;
   traceStackedChevrons();
   context.stroke();
   context.shadowBlur = 0;
   context.shadowColor = 'transparent';
 
-  // Bright warm ivory core fill
+  // Soft apex-to-tail luminous core fill
   traceStackedChevrons();
-  context.fillStyle = '#fffef7';
+  let fillStyle: string | CanvasGradient = '#fffdf5';
+  if (typeof context.createLinearGradient === 'function') {
+    const gradient = context.createLinearGradient(0, 4, 0, 30);
+    gradient.addColorStop(0, 'rgba(255, 253, 245, 0.96)');
+    gradient.addColorStop(1, 'rgba(255, 231, 168, 0.54)');
+    fillStyle = gradient;
+  }
+  context.fillStyle = fillStyle;
   context.fill();
 
-  // Crisp specular highlight along both leading V-tips
+  // Crisp specular highlight along both leading curved V-tips
   context.beginPath();
   for (const yOffset of [0, 12]) {
-    context.moveTo(4.4, 16 + yOffset);
-    context.lineTo(13, 4.9 + yOffset);
-    context.lineTo(21.6, 16 + yOffset);
+    context.moveTo(5.2, 16.2 + yOffset);
+    context.quadraticCurveTo?.(9.2, 10.4 + yOffset, 13, 4.7 + yOffset);
+    context.quadraticCurveTo?.(16.8, 10.4 + yOffset, 20.8, 16.2 + yOffset);
   }
   context.strokeStyle = 'rgba(255, 255, 255, 0.92)';
   context.lineWidth = 1.0;

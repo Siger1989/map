@@ -26,7 +26,7 @@ test('recording filters bad fixes, keeps long GPS gaps straight and manual pause
   assert.equal(r.segments[0].length, 1);
   assert.equal(appendFix(r, fix(2000, 104), 2000), r);
   assert.equal(appendFix(r, fix(2000, 103, 6), 2000), r);
-  assert.equal(appendFix(r, fix(2000), 40000), r);
+  assert.equal(appendFix(r, fix(2000), 130000), r);
   r = appendFix(r, fix(10000, 103.001), 10000);
   assert.equal(r.segments[0].length, 2);
   r = resumeRecording({ ...r, phase: 'paused' });

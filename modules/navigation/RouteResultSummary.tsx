@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { RouteProviderNote } from './RouteProviderNote';
 import { RouteElevationSummary } from '../journey/RouteElevationSummary';
@@ -29,6 +30,7 @@ export function RouteResultSummary({ route, start, end, mode, loading, planningE
   detailsCovered?: boolean;
 }) {
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [folded, setFolded] = useState(false);
   const [detailsHost, setDetailsHost] = useState<HTMLElement | null>(null);
   const name = route.name || defaultRouteName(start ?? { name: '起点' }, end ?? { name: '终点' });
   const startNavigation = <button type="button" className="is-primary" onClick={onStartNavigation} disabled={navigating || loading}>{navigating ? '导航中' : loading ? '规划中…' : '开始导航'}</button>;
@@ -51,7 +53,7 @@ export function RouteResultSummary({ route, start, end, mode, loading, planningE
     if (route.accessDistance && route.accessDistance > 0) return { label: '步行接入', value: `${Math.round(route.accessDistance)} m` };
     return { label: '路径分段', value: `${Math.max(1, route.steps?.length ?? 0)} 段` };
   })();
-  return <section className={`route-panel route-summary${previewMode ? ' route-summary-preview' : ''}`} data-summary-page={previewMode ? 'preview' : 'main'} aria-label="路线摘要" aria-busy={loading}>
+  return <section className={`route-panel route-summary${previewMode ? ' route-summary-preview' : ''}`} data-summary-page={previewMode ? 'preview' : 'main'} data-folded={folded ? 'true' : undefined} aria-label="路线摘要" aria-busy={loading}>
     {previewMode ? <>
       <nav className="route-preview-actions" aria-label="路线前视预览">
         <span role="status">路线预览（{previewMode === 'forward' ? '第一人称' : '俯视'}）· 非定位导航</span>
@@ -81,6 +83,16 @@ export function RouteResultSummary({ route, start, end, mode, loading, planningE
         <span>{summaryExtra.value}</span>
         <small>{summaryExtra.label}</small>
       </div>
+      <button
+        type="button"
+        className="route-summary-fold"
+        aria-label={folded ? '展开路线工具' : '收起路线工具'}
+        title={folded ? '展开更多路线操作' : '收起以查看完整地图'}
+        aria-expanded={!folded}
+        onClick={() => setFolded((prev) => !prev)}
+      >
+        {folded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+      </button>
     </div>
     {planningPositionStatus && <p className="route-summary-position-note" role="status">{planningPositionStatus}</p>}
     <RouteActionGroups primary={startNavigation} context={<>

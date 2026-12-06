@@ -22,6 +22,7 @@ final class RecordingStore {
     private static String qualityMessage = "";
     private static String cachedSnapshot;
     private static String cachedQuality;
+    private static long lastGpsAcceptedAt;
 
     static synchronized boolean isRecording(Context c) throws Exception { return "recording".equals(load(c).optString("phase")); }
 
@@ -57,7 +58,8 @@ final class RecordingStore {
         String id = recoverableSessionId(c);
         if (id == null || (expectedId != null && !expectedId.equals(id))) return false;
         JSONObject before = cloneJson(value);
-        value.put("phase", "recording").put("error", "定位服务已恢复；缺测区间按实际定位点直线连接");
+        value.put("phase", "recording").put("error", "");
+        qualityMessage = "记录已自动恢复，继续连线记录";
         try { persistMetadata(c, value); }
         catch (Exception failure) { data = before; interrupted = true; cachedSnapshot = null; throw failure; }
         interrupted = false;
@@ -246,7 +248,8 @@ final class RecordingStore {
                 lineIndex++;
             }
         }
-        json.append("],\"error\":").append(JSONObject.quote(current.optString("error"))).append('}');
+        json.append("],\"error\":").append(JSONObject.quote(current.optString("error")))
+            .append(",\"quality\":").append(JSONObject.quote(current.optString("quality"))).append('}');
         return json.toString();
     }
 
@@ -259,7 +262,8 @@ final class RecordingStore {
             if (cachedSnapshot != null && java.util.Objects.equals(cachedQuality, qualityMessage)) return cachedSnapshot;
             cachedQuality = qualityMessage;
             JSONObject snapshot = new JSONObject(current.toString());
-            if (!qualityMessage.isEmpty() && snapshot.optString("error").isEmpty()) snapshot.put("error", qualityMessage);
+            // Accuracy and recovery notices are status text, not recording failures.
+            if (!qualityMessage.isEmpty()) snapshot.put("quality", qualityMessage);
             cachedSnapshot = materializeSnapshot(openDatabase(c), snapshot);
             broken = false;
             return cachedSnapshot;
@@ -283,6 +287,7 @@ final class RecordingStore {
         boolean wasInterrupted = interrupted;
         qualityMessage = "";
         boolean createSegment = false;
+        boolean resetGps = "start".equals(action) || "clear".equals(action);
         if ("start".equals(action)) {
             if (!"idle".equals(phase)) throw new Exception("请先保存当前记录");
             data = empty().put("id", java.util.UUID.randomUUID().toString()).put("startedAt", System.currentTimeMillis());
@@ -318,6 +323,7 @@ final class RecordingStore {
             } finally { db.endTransaction(); }
             data = value;
             interrupted = false;
+            if (resetGps) lastGpsAcceptedAt = 0L;
             cachedSnapshot = null;
         } catch (Exception failure) {
             data = before;
@@ -341,7 +347,9 @@ final class RecordingStore {
 
     static synchronized void add(Context c, Location p) throws Exception {
         JSONObject value = load(c);
-        if (!"recording".equals(value.optString("phase")) || !p.hasAccuracy() || Float.isNaN(p.getAccuracy()) || Float.isInfinite(p.getAccuracy()) || p.getAccuracy() < 0 || !Double.isFinite(p.getLatitude()) || !Double.isFinite(p.getLongitude()) || Math.abs(p.getLatitude()) > 85 || Math.abs(p.getLongitude()) > 180 || p.getTime() > System.currentTimeMillis()+5000 || System.currentTimeMillis()-p.getTime() > 20000) return;
+        long now = System.currentTimeMillis();
+        if (!"recording".equals(value.optString("phase")) || !p.hasAccuracy() || Float.isNaN(p.getAccuracy()) || Float.isInfinite(p.getAccuracy()) || p.getAccuracy() < 0 || !Double.isFinite(p.getLatitude()) || !Double.isFinite(p.getLongitude()) || Math.abs(p.getLatitude()) > 85 || Math.abs(p.getLongitude()) > 180 || p.getTime() > now + 5000 || now - p.getTime() > 120000) return;
+        if (android.location.LocationManager.NETWORK_PROVIDER.equals(p.getProvider()) && lastGpsAcceptedAt > 0 && now - lastGpsAcceptedAt >= 0 && now - lastGpsAcceptedAt <= 20_000L) return;
         int maximum = RecordingPreferences.accuracy(c);
         if (p.getAccuracy() > maximum) {
             qualityMessage = "当前估计误差 " + (int)Math.ceil(p.getAccuracy()) + " 米，超过设置的 " + maximum + " 米；该点未记录，等待更好信号";
@@ -359,8 +367,9 @@ final class RecordingStore {
             float[] distance = new float[1]; Location.distanceBetween(coord.getDouble(1),coord.getDouble(0),p.getLatitude(),p.getLongitude(),distance);
             double seconds = (p.getTime()-last.getLong("time"))/1000.0;
             JSONObject policy = SamplingPreferences.read(c);
+            int moveMetres = Math.max(policy.getInt("distanceMetres"), (int)Math.min(15, Math.ceil(p.getAccuracy() * 0.5)));
             if (seconds <= 0 || distance[0]/seconds > 80 || !SamplingPolicy.accepts(distance[0], seconds,
-                policy.getInt("intervalSeconds"), policy.getInt("distanceMetres"),
+                policy.getInt("intervalSeconds"), moveMetres,
                 policy.getInt("stationarySeconds"), policy.getBoolean("distanceOnly"))) return;
         }
         JSONObject point = new JSONObject().put("coordinates",new JSONArray().put(p.getLongitude()).put(p.getLatitude())).put("time",p.getTime()).put("accuracy",p.getAccuracy()).put("altitude",p.hasAltitude()?p.getAltitude():JSONObject.NULL);
@@ -372,6 +381,7 @@ final class RecordingStore {
             writeMetadataRow(db, value, segments.length());
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
+        if (android.location.LocationManager.GPS_PROVIDER.equals(p.getProvider())) lastGpsAcceptedAt = System.currentTimeMillis();
         // Point payloads stay on disk; the long-running service retains only metadata and the current tail.
         qualityMessage = "";
         cachedSnapshot = null;

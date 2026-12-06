@@ -1,9 +1,10 @@
 package com.shantu.nativeapp.hybrid
 
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.RadialGradient
 import android.graphics.Shader
 import earth.worldwind.WorldWindow
 import earth.worldwind.geom.AltitudeMode
@@ -57,6 +58,51 @@ class NativeBridgeOverlayRenderer(
     private val arrow = ImageSource.fromBitmap(buildChevronBitmap(stacked = false))
     private val leadArrow = ImageSource.fromBitmap(buildChevronBitmap(stacked = true))
 
+    private data class LineStyle(
+        val widthCss: Double,
+        val color: String,
+        val opacity: Double,
+        val dash: JSONArray?,
+        val useGlow: Boolean,
+    )
+
+    private fun resolveLineStyle(role: String, properties: JSONObject): LineStyle {
+        val cssWidth = properties.optDouble("width", 2.0)
+        val rawColor = properties.optString("color", "#d0f76b")
+        val rawOpacity = properties.optDouble("opacity", 1.0).takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 1.0
+        val traveled = properties.optString("navigationState") == "traveled"
+        return when {
+            role == "ribbon" -> LineStyle(
+                widthCss = maxOf(cssWidth * 4.8, 22.0),
+                color = "#f5b83d",
+                opacity = minOf(rawOpacity, 0.98),
+                dash = null,
+                useGlow = true,
+            )
+            role == "routePath" && !traveled -> LineStyle(
+                widthCss = maxOf(cssWidth * 3.8, 16.0),
+                color = rawColor,
+                opacity = minOf(rawOpacity, 0.98),
+                dash = null,
+                useGlow = true,
+            )
+            role == "routeAccess" -> LineStyle(
+                widthCss = maxOf(cssWidth * 2.5, 11.0),
+                color = if (traveled) rawColor else "#ffcb65",
+                opacity = if (traveled) minOf(rawOpacity, 0.78) else rawOpacity * 0.78,
+                dash = null,
+                useGlow = true,
+            )
+            else -> LineStyle(
+                widthCss = cssWidth,
+                color = rawColor,
+                opacity = rawOpacity,
+                dash = properties.optJSONArray("dash")?.let { JSONArray(it.toString()) },
+                useGlow = false,
+            )
+        }
+    }
+
     fun sync(geometry: JSONObject) {
         val next = linkedSetOf<String>()
         for (group in listOf("routes", "tracks", "guidance", "cad", "transient")) {
@@ -77,12 +123,9 @@ class NativeBridgeOverlayRenderer(
                 minZooms[id] = feature.optJSONObject("properties")?.optDouble("minZoom", 0.0) ?: 0.0
                 if (NativeOverlayStyle.scalesRouteAppearance(role.orEmpty())) {
                     val properties = feature.optJSONObject("properties") ?: JSONObject()
-                    val baseWidthCss = properties.optDouble("width", 2.0)
-                    val baseColor = properties.optString("color", "#d0f76b")
-                    val baseOpacity = properties.optDouble("opacity", 1.0)
-                    val dash = properties.optJSONArray("dash")?.let { JSONArray(it.toString()) }
+                    val style = resolveLineStyle(role.orEmpty(), properties)
                     routeStrokes[id] = rendered.filterIsInstance<Path>().map { path ->
-                        RouteStroke(path, path.attributes.outlineWidth, baseWidthCss, baseColor, baseOpacity, role.orEmpty(), dash)
+                        RouteStroke(path, path.attributes.outlineWidth, style.widthCss, style.color, style.opacity, role.orEmpty(), style.dash)
                     }
                     applyRouteAppearance(routeWidthScale, routeOpacityScale, routeStrokes[id].orEmpty())
                 }
@@ -134,6 +177,9 @@ class NativeBridgeOverlayRenderer(
         val properties = feature.optJSONObject("properties") ?: JSONObject()
         val coordinates = geometry.optJSONArray("coordinates") ?: return emptyList()
         val role = properties.optString("role")
+        val traveled = properties.optString("navigationState") == "traveled"
+        if (role in skippedGlowSubRoles) return emptyList()
+        if (role == "routeOutline" && !traveled) return emptyList()
         val color = NativeOverlayStyle.color(properties.optString("color", "#d0f76b"), properties.optDouble("opacity", 1.0))
         val delegate = properties.optJSONObject("nativePick")?.let { "shantu-bridge:$it" }
         val label = properties.optString("label").takeIf { it.isNotBlank() && it != "null" }
@@ -154,7 +200,7 @@ class NativeBridgeOverlayRenderer(
                     role == "routePoint" -> routePointPresentation.imageScale
                     isTrackNode -> NativeOverlayStyle.imageScaleForCssSize(nodeCssSize, cssScale, trackNodeImageSize)
                     properties.optBoolean("arrow") -> NativeOverlayStyle.imageScaleForCssSize(
-                        properties.optDouble("pointSize", 16.0), cssScale, 64,
+                        properties.optDouble("pointSize", 16.0), cssScale, CHEVRON_BITMAP_SIZE,
                     )
                     else -> properties.optDouble("pointSize", 8.0)
                 }
@@ -196,17 +242,23 @@ class NativeBridgeOverlayRenderer(
             if (positions.size < 2) return
             val smooth = role in smoothCornerRoles
             val pathPositions = if (smooth) smoothCornerPositions(positions) else positions
-            if (role != "note") result += Path(pathPositions, ShapeAttributes().apply {
-                isDrawInterior = false; isDrawOutline = true; isDepthTest = true; outlineColor = color
-                outlineWidth = NativeOverlayStyle.widthInPixels(properties.optDouble("width", 2.0), cssScale)
-                properties.optJSONArray("dash")?.let { NativeOverlayStyle.dashStyle(it, properties.optDouble("width", 2.0), cssScale) }?.let { dash ->
-                    outlineImageSource = ImageSource.fromLineStipple(dash.factor, dash.pattern)
+            if (role != "note") {
+                val style = resolveLineStyle(role, properties)
+                val attrs = ShapeAttributes().apply {
+                    isDrawInterior = false; isDrawOutline = true; isDepthTest = true
+                    outlineColor = NativeOverlayStyle.color(style.color, style.opacity)
+                    outlineWidth = NativeOverlayStyle.widthInPixels(style.widthCss, cssScale)
+                    style.dash?.let { NativeOverlayStyle.dashStyle(it, style.widthCss, cssScale) }?.let { dash ->
+                        outlineImageSource = ImageSource.fromLineStipple(dash.factor, dash.pattern)
+                    }
                 }
-            }).apply {
-                altitudeMode = AltitudeMode.CLAMP_TO_GROUND
-                pickDelegate = delegate
-                isFollowTerrain = true
-                if (smooth) pathType = PathType.LINEAR
+                val path = if (style.useGlow) NativeGlowPath(pathPositions, attrs) else Path(pathPositions, attrs)
+                result += path.apply {
+                    altitudeMode = AltitudeMode.CLAMP_TO_GROUND
+                    pickDelegate = delegate
+                    isFollowTerrain = true
+                    if (smooth) pathType = PathType.LINEAR
+                }
             }
             if (label != null) point(values.getJSONArray(values.length() / 2))
         }
@@ -264,6 +316,12 @@ class NativeBridgeOverlayRenderer(
     }
 
     companion object {
+        private const val CHEVRON_BITMAP_SIZE = 96
+
+        private val skippedGlowSubRoles = setOf(
+            "ribbonGlow", "ribbonOutline", "ribbonCore", "routeGlow",
+        )
+
         private val smoothCornerRoles = setOf(
             "routePath", "routeOutline", "routeGlow", "routeAccess",
             "ribbon", "ribbonGlow", "ribbonOutline", "ribbonCore",
@@ -328,57 +386,83 @@ class NativeBridgeOverlayRenderer(
         }
 
         private fun buildChevronBitmap(stacked: Boolean): Bitmap {
-            val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+            val bitmap = Bitmap.createBitmap(CHEVRON_BITMAP_SIZE, CHEVRON_BITMAP_SIZE, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
-            val paths = if (stacked) {
+            val waves = if (stacked) {
                 listOf(
-                    sweptChevronPath(apexY = 7f, outerY = 31f, notchY = 34f, innerApexY = 19f, wingHalfWidth = 19f, innerHalfWidth = 12f),
-                    sweptChevronPath(apexY = 27f, outerY = 51f, notchY = 54f, innerApexY = 39f, wingHalfWidth = 19f, innerHalfWidth = 12f),
+                    Triple(
+                        curvedChevronPath(apexY = 40f, tipY = 73f, innerApexY = 60f, wingHalfWidth = 28f),
+                        40f to 76.5f,
+                        0.72f,
+                    ),
+                    Triple(
+                        curvedChevronPath(apexY = 13f, tipY = 46f, innerApexY = 33f, wingHalfWidth = 28f),
+                        13f to 49.5f,
+                        1.0f,
+                    ),
                 )
             } else {
                 listOf(
-                    sweptChevronPath(apexY = 11f, outerY = 47f, notchY = 51f, innerApexY = 29f, wingHalfWidth = 20f, innerHalfWidth = 12f),
+                    Triple(
+                        curvedChevronPath(apexY = 16.5f, tipY = 65f, innerApexY = 44f, wingHalfWidth = 29f),
+                        16.5f to 68.5f,
+                        1.0f,
+                    ),
                 )
             }
-            val outerGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.argb(72, 0xf5, 0xb8, 0x36)
-                style = Paint.Style.STROKE
-                strokeWidth = 9f
-                strokeJoin = Paint.Join.ROUND
-                strokeCap = Paint.Cap.ROUND
+            val outerAura = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                maskFilter = BlurMaskFilter(11f, BlurMaskFilter.Blur.NORMAL)
             }
-            val innerGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.argb(145, 0xff, 0xe4, 0x8c)
-                style = Paint.Style.STROKE
-                strokeWidth = 4.5f
-                strokeJoin = Paint.Join.ROUND
-                strokeCap = Paint.Cap.ROUND
+            val innerBloom = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                maskFilter = BlurMaskFilter(4.5f, BlurMaskFilter.Blur.NORMAL)
             }
             val coreFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.rgb(0xff, 0xf7, 0xdd)
                 style = Paint.Style.FILL
             }
-            paths.forEach { canvas.drawPath(it, outerGlow) }
-            paths.forEach { canvas.drawPath(it, innerGlow) }
-            paths.forEach { canvas.drawPath(it, coreFill) }
+            for ((path, verticalRange, alphaScale) in waves) {
+                outerAura.color = android.graphics.Color.argb((125 * alphaScale).toInt(), 0xf5, 0xb8, 0x3d)
+                innerBloom.color = android.graphics.Color.argb((195 * alphaScale).toInt(), 0xff, 0xe4, 0x8c)
+                coreFill.shader = LinearGradient(
+                    0f,
+                    verticalRange.first,
+                    0f,
+                    verticalRange.second,
+                    android.graphics.Color.argb((0xf2 * alphaScale).toInt(), 0xff, 0xfd, 0xf5),
+                    android.graphics.Color.argb((0x88 * alphaScale).toInt(), 0xff, 0xe7, 0xa8),
+                    Shader.TileMode.CLAMP,
+                )
+                canvas.drawPath(path, outerAura)
+                canvas.drawPath(path, innerBloom)
+                canvas.drawPath(path, coreFill)
+            }
             return bitmap
         }
 
-        private fun sweptChevronPath(
+        private fun curvedChevronPath(
             apexY: Float,
-            outerY: Float,
-            notchY: Float,
+            tipY: Float,
             innerApexY: Float,
             wingHalfWidth: Float,
-            innerHalfWidth: Float,
         ) = android.graphics.Path().apply {
-            val cx = 32f
-            moveTo(cx, apexY)
-            lineTo(cx + wingHalfWidth, outerY)
-            lineTo(cx + innerHalfWidth, notchY)
-            lineTo(cx, innerApexY)
-            lineTo(cx - innerHalfWidth, notchY)
-            lineTo(cx - wingHalfWidth, outerY)
+            val cx = CHEVRON_BITMAP_SIZE / 2f
+            val noseY = apexY + 3.5f
+            val tipSpread = wingHalfWidth - 5.5f
+            val tipTailY = tipY + 3.5f
+            val wingCtrlX = wingHalfWidth * 0.62f
+            val wingCtrlY = apexY + (tipY - apexY) * 0.44f
+            val innerCtrlX = wingHalfWidth * 0.45f
+            val innerCtrlY = innerApexY + (tipTailY - innerApexY) * 0.34f
+            moveTo(cx - 2.6f, noseY)
+            quadTo(cx, apexY - 1.0f, cx + 2.6f, noseY)
+            quadTo(cx + wingCtrlX, wingCtrlY, cx + wingHalfWidth, tipY)
+            quadTo(cx + wingHalfWidth + 1.5f, tipTailY + 0.5f, cx + tipSpread, tipTailY)
+            quadTo(cx + innerCtrlX, innerCtrlY, cx + 2.4f, innerApexY + 1.5f)
+            quadTo(cx, innerApexY - 0.5f, cx - 2.4f, innerApexY + 1.5f)
+            quadTo(cx - innerCtrlX, innerCtrlY, cx - tipSpread, tipTailY)
+            quadTo(cx - wingHalfWidth - 1.5f, tipTailY + 0.5f, cx - wingHalfWidth, tipY)
+            quadTo(cx - wingCtrlX, wingCtrlY, cx - 2.6f, noseY)
             close()
         }
     }

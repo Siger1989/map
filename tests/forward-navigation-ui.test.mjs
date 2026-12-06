@@ -119,8 +119,11 @@ test('navigation card and route summary expose first-person camera and route pre
   await React.act(async () => root.render(React.createElement(GuidanceCard, { ...cardProps(), cameraMode: undefined })));
   assert.equal(host.querySelector('.guidance-compact-primary'), null, 'ordinary navigation defaults to a clear top view');
   assert.equal(host.querySelector('.guidance-cockpit-dock'), null, 'top view does not render the forward cockpit dock');
-  assert.equal(host.querySelectorAll('.guidance-header-actions button').length, 2, 'the collapsed header retains the first-person action and more button');
-  assert.match(host.querySelector('.guidance-follow-status')?.textContent, /恢复跟随步行/);
+  assert.equal(host.querySelector('.guidance-compass-tape')?.getAttribute('data-compact'), 'true', 'collapsed top navigation renders compact compass strip');
+  assert.equal(host.querySelector('.guidance-header-actions .guidance-view-toggle')?.textContent, '第一人称', 'the collapsed header exposes the clear 第一人称 toggle');
+  assert.equal(host.querySelector('.guidance-header-actions .guidance-header-stop')?.textContent, '结束');
+  assert.equal(host.querySelector('.guidance-header-actions .guidance-expand')?.getAttribute('aria-label'), '展开导航详情');
+  assert.match(host.querySelector('.guidance-follow-status')?.textContent, /回位/);
   await React.act(async () => root.render(React.createElement(GuidanceCard, {
     ...cardProps(),
     bearing: 18,
@@ -138,13 +141,12 @@ test('navigation card and route summary expose first-person camera and route pre
     [...host.querySelectorAll('.guidance-cockpit-telemetry > div')].map((col) => `${col.querySelector('small')?.textContent}:${col.querySelector('strong')?.textContent}`),
     ['坡度:+6%', '海拔:1420m', '预计:1h 15m'],
   );
-  assert.equal(host.querySelector('.guidance-cockpit-actions .guidance-first-person')?.getAttribute('aria-pressed'), 'true', 'the first-person action stays available in the cockpit dock');
-  assert.equal(host.querySelector('.guidance-cockpit-actions .guidance-first-person')?.textContent, '俯视');
+  assert.equal(host.querySelector('.guidance-cockpit-actions .guidance-cockpit-view')?.textContent, '切回俯视', 'cockpit dock offers a clean 切回俯视 button');
   assert.equal(host.querySelector('.guidance-cockpit-actions .guidance-cockpit-stop')?.textContent, '结束');
-  assert.ok(host.querySelector('.guidance-actions button:last-child'), 'ending navigation remains available in details');
+  assert.ok(host.querySelector('.guidance-actions button:last-child'), 'secondary navigation actions remain available in details');
 
   await React.act(async () => root.render(React.createElement(GuidanceCard, { ...cardProps(), cameraMode: 'top', following: true })));
-  assert.match(host.querySelector('.guidance-follow-status')?.textContent, /当前位置步行/);
+  assert.match(host.querySelector('.guidance-follow-status')?.textContent, /步行/);
   session.last = { coordinates: [104.001, 30], accuracy: 8, timestamp: Date.now() };
   session.offset = 20;
   guidance.remaining = 700;
@@ -185,15 +187,17 @@ test('navigation card and route summary expose first-person camera and route pre
   delete session.positionAssessment;
   session.offset = 0;
   await React.act(async () => root.render(React.createElement(GuidanceCard, cardProps())));
-  assert.deepEqual([...host.querySelectorAll('.guidance-cockpit-actions .guidance-first-person')].map((button) => button.getAttribute('aria-label')),
-    ['切换俯视视角']);
+  assert.equal(host.querySelector('.guidance-cockpit-actions .guidance-cockpit-view')?.textContent, '切回俯视');
   assert.equal(host.querySelector('.guidance-cockpit-top .guidance-expand')?.getAttribute('aria-label'), '展开导航详情');
   await React.act(async () => host.querySelector('[aria-label="展开导航详情"]').click());
   assert.equal(host.querySelector('.guidance-card')?.getAttribute('data-cockpit'), null, 'expanding forward view reveals the detailed card');
-  assert.deepEqual([...host.querySelectorAll('.guidance-header-actions button')].map((button) => button.getAttribute('aria-label')),
-    ['当前前视，点击切换俯视', '收起导航详情']);
-  await React.act(async () => host.querySelector('.guidance-header-actions .guidance-first-person').click());
-  assert.deepEqual(firstPersonCalls, ['first-person'], 'the header action calls the first-person callback');
+  assert.equal(host.querySelector('.guidance-compass-tape')?.getAttribute('data-compact'), 'false', 'expanded card keeps compass strip aligned across states');
+  assert.deepEqual(
+    [...host.querySelectorAll('.guidance-header-actions button')].map((button) => button.getAttribute('aria-label') || button.textContent),
+    ['切换俯视视角', '结束导航', '收起导航详情'],
+  );
+  await React.act(async () => host.querySelector('.guidance-header-actions .guidance-view-toggle').click());
+  assert.deepEqual(firstPersonCalls, ['first-person'], 'the header toggle calls the first-person callback to switch back to top view');
   await React.act(async () => host.querySelector('[aria-label="收起导航详情"]').click());
   await React.act(async () => root.render(React.createElement(GuidanceCard, {
     ...cardProps(), viewNotice: '第一人称路线预览 · 非定位导航，等待准确定位',
@@ -214,23 +218,23 @@ test('navigation card and route summary expose first-person camera and route pre
     [...host.querySelectorAll('.guidance-cockpit-telemetry > div')].map((col) => `${col.querySelector('small')?.textContent}:${col.querySelector('strong')?.textContent}`),
     ['速度:5 km/h', '剩余:700 米', '预计:4 分钟'],
   );
-  let cameraButton = host.querySelector('.guidance-cockpit-actions .guidance-first-person');
-  assert.equal(cameraButton.textContent, '俯视');
-  assert.equal(cameraButton.getAttribute('aria-label'), '切换俯视视角');
-  await React.act(async () => cameraButton.click());
-  assert.equal(firstPersonCalls.length, 2, 'the shared toggle requests returning to top view');
+  let topOption = host.querySelector('.guidance-cockpit-actions .guidance-cockpit-view');
+  assert.equal(topOption?.textContent, '切回俯视');
+  await React.act(async () => topOption.click());
+  assert.equal(firstPersonCalls.length, 2, 'the cockpit button requests returning to top view');
   cameraMode = 'top';
   await React.act(async () => root.render(React.createElement(GuidanceCard, cardProps())));
-  assert.equal(host.querySelector('.guidance-first-person').getAttribute('aria-pressed'), 'false');
+  assert.equal(host.querySelector('.guidance-header-actions .guidance-view-toggle')?.textContent, '第一人称');
+  assert.equal(host.querySelector('.guidance-compass-tape')?.getAttribute('data-compact'), 'true');
   assert.equal(host.querySelector('.guidance-compact-primary'), null, 'top view has no direction panel');
   assert.equal(host.querySelector('.guidance-cockpit-dock'), null, 'top view has no cockpit dock');
   assert.equal(host.querySelector('.guidance-trip-summary'), null, 'no bottom metrics overlay in either mode');
   await React.act(async () => host.querySelector('[aria-label="展开导航详情"]').click());
   assert.equal(host.querySelector('.guidance-card')?.getAttribute('data-expanded'), 'true');
-  cameraButton = host.querySelector('.guidance-header-actions .guidance-first-person');
-  assert.equal(cameraButton.textContent, '俯视');
-  assert.equal(cameraButton.getAttribute('aria-label'), '当前俯视，点击切换前视');
-  await React.act(async () => cameraButton.click());
+  assert.equal(host.querySelector('.guidance-compass-tape')?.getAttribute('data-compact'), 'false');
+  const forwardOption = host.querySelector('.guidance-header-actions .guidance-view-toggle');
+  assert.equal(forwardOption?.textContent, '第一人称');
+  await React.act(async () => forwardOption.click());
   assert.equal(firstPersonCalls.length, 3, 'the same first-layer toggle requests forward view');
   assert.equal(host.querySelector('.guidance-card')?.getAttribute('data-expanded'), 'false', 'switching from expanded top view to forward view auto-collapses into the clean cockpit');
   cameraMode = 'forward';
@@ -238,7 +242,7 @@ test('navigation card and route summary expose first-person camera and route pre
   assert.equal(host.querySelector('.guidance-card')?.getAttribute('data-cockpit'), 'forward');
 
   const css = await readFile('modules/guidance/guidance.css', 'utf8');
-  assert.match(css, /\.guidance-card \.guidance-heading-row button\s*\{[^}]*min-width:\s*44px;[^}]*height:\s*44px;[^}]*min-height:\s*44px;/s);
+  assert.match(css, /\.guidance-card \.guidance-heading-row button\s*\{[^}]*min-width:\s*30px;[^}]*height:\s*30px;[^}]*min-height:\s*30px;/s);
   assert.match(css, /\.guidance-content\s*\{[\s\S]*?overflow:\s*auto;/);
   assert.match(css, /\.guidance-card\s*\{[\s\S]*?overflow:hidden;/);
   assert.match(css, /\.guidance-card\s*\{[^}]*width:min\(300px/s);

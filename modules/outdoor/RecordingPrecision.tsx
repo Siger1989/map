@@ -45,7 +45,7 @@ export function RecordingPrecision({
         </button>
       </div>
       <p className="route-note">
-        可设5–80米，默认5米；保存后对新定位点生效。数值越小筛选越严格，弱信号时可能长时间不记点。这是接受门槛，不是定位精度保证。
+        可设5–80米，默认30米；保存后对新定位点生效。数值越小筛选越严格，弱信号时会长时间不记点，轨迹出现长直线。这是接受门槛，不是定位精度保证。
       </p>
       {!preferences.supported && (
         <p className="route-note">{window.ShantuMac?.version === 1 ? 'macOS 记录配置尚未确认，暂不能修改。' : '当前安装包仍使用80米门槛，请升级后设置。'}</p>

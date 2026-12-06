@@ -1,5 +1,17 @@
 import { readRecording, type Recording } from './recording.ts';
 
+/** Native accuracy/recovery notices are status text and never a recording error. */
+export function nativeQualityNote(raw: string): string {
+  const match = /,"quality":("(?:[^"\\]|\\.)*")\}\s*$/.exec(raw);
+  if (!match) return '';
+  try {
+    const note = JSON.parse(match[1]);
+    return typeof note === 'string' ? note : '';
+  } catch {
+    return '';
+  }
+}
+
 /** Native polling must not replace unchanged records and retile their map overlays. */
 export function nativeRecordingSnapshot() {
   let previousRaw: string | undefined;

@@ -8,6 +8,8 @@
   <uses-feature android:name="android.hardware.camera" android:required="false" />
   <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
   <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+  <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+  <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
   <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
@@ -24,6 +26,12 @@
     <service android:name="com.guanyun.weather.SocialLocationService" android:exported="false" android:foregroundServiceType="location" />
     <service android:name="com.guanyun.weather.SocialInboxJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
     <service android:name="com.guanyun.weather.RecordingService" android:exported="false" android:foregroundServiceType="location" />
+    <receiver android:name="com.guanyun.weather.RecordingWatchdog" android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+      </intent-filter>
+    </receiver>
     <service android:name="com.guanyun.weather.RecordingTileService" android:exported="true"
       android:icon="@drawable/ic_recording_tile" android:label="@string/recording_tile_label"
       android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">

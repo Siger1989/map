@@ -5,7 +5,8 @@ import { useRecordingStyle } from './useRecordingStyle';
 import { useSamplingPolicy } from './useSamplingPolicy';
 import { useRecordingPreferences } from './useRecordingPreferences';
 import { recordingAccuracyMessage } from './recordingPreferences';
-import { nativeRecordingSnapshot } from './nativeRecordingSnapshot';
+import { nativeQualityNote, nativeRecordingSnapshot } from './nativeRecordingSnapshot';
+import { staleRecordingNote } from './recordingStale';
 import { macBridge, macRequest, readMacRecordingConfig, subscribeMacState } from '../platform/macNative';
 import {
   appendFix,
@@ -59,6 +60,7 @@ export function useRecording() {
   const maximum = useRef(preferences.maximum);
   maximum.current = preferences.maximum;
   const [qualityNote, setQualityNote] = useState('');
+  const recordingSince = useRef(Date.now());
   const [finishing,setFinishing]=useState(false);
   const finishingRef=useRef(false);
   useEffect(() => setQualityNote(''), [preferences.maximum]);
@@ -66,6 +68,7 @@ export function useRecording() {
   current.current = record;
   const writable = useRef(true);
   const nativeCommand = useRef<string | null>(null);
+  const nativeQuality = useRef('');
   const persist = (next: Recording) => {
     if (!writable.current) return;
     try {
@@ -117,8 +120,11 @@ export function useRecording() {
             : bridge.recordState();
           if (!raw) return;
           const next = snapshot(raw);
+          const quality = nativeQualityNote(raw);
+          nativeQuality.current = quality;
           current.current = next;
           setRecord(next);
+          setQualityNote(quality || staleRecordingNote(next, Date.now(), recordingSince.current));
           nativeCommand.current = null;
         } catch {
           nativeCommand.current = null;
@@ -169,6 +175,30 @@ export function useRecording() {
       }));
     }
   }, []);
+  useEffect(() => {
+    if (!native || typeof window === 'undefined' || !window.GuanyunNative) return;
+    if (record.phase !== 'recording') {
+      if (!nativeQuality.current) setQualityNote('');
+      return;
+    }
+    recordingSince.current = Date.now();
+    const checkStale = () => {
+      if (document.hidden || nativeQuality.current) return;
+      const note = staleRecordingNote(current.current, Date.now(), recordingSince.current);
+      if (note) setQualityNote(note);
+    };
+    checkStale();
+    const timer = window.setInterval(checkStale, 15000);
+    const onVisibility = () => {
+      if (!document.hidden) checkStale();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (!nativeQuality.current) setQualityNote('');
+    };
+  }, [native, record.phase]);
   useEffect(() => {
     if (native) return;
     const onVisibilityChange = () => {

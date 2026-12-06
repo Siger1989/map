@@ -74,9 +74,9 @@ export class NavigationCueLayer {
         layout: { 'line-join': 'round', 'line-cap': 'round', visibility: shouldShowRibbon ? 'visible' : 'none' },
         paint: {
           'line-color': '#f59e0b',
-          'line-width': routeLineWidthExpression(24),
-          'line-blur': 14,
-          'line-opacity': routeLineOpacityExpression(0.38),
+          'line-width': routeLineWidthExpression(28),
+          'line-blur': 18,
+          'line-opacity': routeLineOpacityExpression(0.44),
         },
       });
     }
@@ -89,10 +89,10 @@ export class NavigationCueLayer {
         minzoom: NAVIGATION_CUE_MIN_ZOOM,
         layout: { 'line-join': 'round', 'line-cap': 'round', visibility: shouldShowRibbon ? 'visible' : 'none' },
         paint: {
-          'line-color': '#d97706',
-          'line-width': routeLineWidthExpression(11),
-          'line-blur': 3,
-          'line-opacity': routeLineOpacityExpression(0.82),
+          'line-color': '#f5b83d',
+          'line-width': routeLineWidthExpression(14),
+          'line-blur': 7,
+          'line-opacity': routeLineOpacityExpression(0.54),
         },
       });
     }
@@ -120,10 +120,10 @@ export class NavigationCueLayer {
         minzoom: NAVIGATION_CUE_MIN_ZOOM,
         layout: { 'line-join': 'round', 'line-cap': 'round', visibility: shouldShowRibbon ? 'visible' : 'none' },
         paint: {
-          'line-color': '#fff5cf',
-          'line-width': routeLineWidthExpression(2.2),
-          'line-blur': 0.8,
-          'line-opacity': routeLineOpacityExpression(0.72),
+          'line-color': '#fff8e2',
+          'line-width': routeLineWidthExpression(2.6),
+          'line-blur': 1.6,
+          'line-opacity': routeLineOpacityExpression(0.85),
         },
       });
     }

@@ -1,7 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeRecordingSnapshot } from '../modules/outdoor/nativeRecordingSnapshot.ts';
+import { nativeQualityNote, nativeRecordingSnapshot } from '../modules/outdoor/nativeRecordingSnapshot.ts';
 import { emptyRecording } from '../modules/outdoor/recording.ts';
+
+test('native accuracy notices arrive as quality text and never become a recording error', () => {
+  const raw = JSON.stringify({ ...emptyRecording(), id: 'q', phase: 'recording', segments: [[]], error: '', quality: '当前估计误差 42 米，超过设置的 30 米；该点未记录，等待更好信号' });
+  assert.match(nativeQualityNote(raw), /42 米/);
+  assert.equal(nativeRecordingSnapshot()(raw).error, '');
+  assert.equal(nativeQualityNote(JSON.stringify({ ...emptyRecording(), quality: '' })), '');
+  assert.equal(nativeQualityNote(JSON.stringify(emptyRecording())), '');
+});
 
 test('unchanged native polls preserve record and geometry identity in every phase', () => {
   const read = nativeRecordingSnapshot();

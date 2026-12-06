@@ -281,7 +281,7 @@ export function useGuidanceWorkflow({
     }
     if (
       recordingEnabled &&
-      recorder.sampling.policy.recordOnNavigation &&
+      recorder.sampling.policy.recordOnNavigation === true &&
       recorder.record.phase === 'idle'
     )
       recorder.command('start');

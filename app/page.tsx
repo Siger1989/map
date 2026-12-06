@@ -109,7 +109,7 @@ import {
 import { RouteShare } from '@/modules/routeShare/RouteShare';
 import { RouteQrReader } from '@/modules/routeShare/RouteQrReader';
 import type { DirectionMode, PositionFix } from '@/modules/position/types';
-import type { Endpoint, RoutePlace } from '@/modules/navigation/types';
+import { coordinate, type Endpoint, type RoutePlace } from '@/modules/navigation/types';
 import { estimatedPlanningPosition, planningFix } from '@/modules/position/planningFix';
 import { reliableGpsFix } from '@/modules/guidance/session';
 import {
@@ -2482,7 +2482,12 @@ export default function Home() {
           <button className="global-focus-lock" aria-label={focusLock.locked ? '解除界面隐藏锁定' : '隐藏界面并锁定视角'} aria-pressed={focusLock.locked}
             onClick={focusLock.toggle}>{focusLock.locked ? '解锁' : '锁定'}<small>{focusLock.locked && focusLock.browsing ? '10秒回位' : focusLock.locked ? '显示UI' : '隐藏UI'}</small></button>
         )}
-        {focusLock.locked && guidance.session && !panel && <section className="navigation-live-strip" aria-label="实时导航数据"><NavigationTelemetry session={guidance.session} fix={position.fix} compact /></section>}
+        {focusLock.locked && guidance.session && !panel && !navForwardCockpit && (
+          <section className="navigation-live-strip" aria-label="实时导航数据">
+            <CompassTape bearing={view.bearing} compact />
+            <NavigationTelemetry session={guidance.session} fix={position.fix} compact />
+          </section>
+        )}
         {focusLock.locked && !guidance.session && recorder.record.phase === 'recording' && <section className="focus-live-data" aria-label="锁定实时数据"><span>正在记录 · {cameraFix ? `${cameraFix.coordinates[1].toFixed(5)}, ${cameraFix.coordinates[0].toFixed(5)}` : '等待定位'}</span>{lockedMarkerNotice && <span role="status" aria-live="polite"> · {lockedMarkerNotice}</span>}</section>}
         <MapComparisonHost session={comparison} primary={map} view={view} search={comparison ? placeSearch : null}
           editorOverlay={comparison ? routeEditorOverlay : null}
@@ -4554,25 +4559,38 @@ export default function Home() {
               onCurrentPosition={(slot: Endpoint = 'start') => {
                 const slotName = slot === 'end' ? '终点' : typeof slot === 'number' && slot > 0 ? '途经点' : '起点';
                 const selectTarget = (fix: PositionFix) => {
-                  if (!planningFix(fix)) {
+                  if (!fix || !coordinate(fix.coordinates)) {
                     setRoutePositionNonce((n) => n + 1);
                     setRoutePositionStatus({
-                      message: `当前仅有 IP 估算位置，无法直接设为${slotName}；请等待 GPS 定位或点右侧「选点」`,
+                      message: `尚无可用位置坐标，无法设为${slotName}；请等待定位或点右侧「选点」`,
                       place: navigation.start,
                       forced: true,
                     });
                     return;
                   }
-                  const place = { name: '当前位置', coordinates: fix.coordinates };
-                  setRoutePositionStatus(reliableGpsFix(fix) ? null : { message: estimatedPlanningPosition(fix), place });
+                  const estimatedByIp = fix.provider === 'ip';
+                  const place = {
+                    name: planningFix(fix) ? '当前位置' : estimatedByIp ? '当前位置（IP估算）' : '当前位置（估算）',
+                    coordinates: fix.coordinates,
+                  };
+                  setRoutePositionStatus(
+                    reliableGpsFix(fix)
+                      ? null
+                      : {
+                          message: estimatedByIp
+                            ? '已使用 IP 估算位置（精度较低，可点右侧「选点」微调）'
+                            : estimatedPlanningPosition(fix),
+                          place,
+                        },
+                  );
                   navigation.place(slot, place);
                   map.current?.focusPoint(fix.coordinates);
                 };
-                if (planningFix(position.fix) && !position.locationError) selectTarget(position.fix);
+                if (position.fix && coordinate(position.fix.coordinates)) selectTarget(position.fix);
                 else {
                   setRoutePositionNonce((n) => n + 1);
                   setRoutePositionStatus({
-                    message: position.locationError || `当前仅有 IP 估算位置，无法直接设为${slotName}；已重试 GPS，也可点右侧「选点」`,
+                    message: position.locationError || `尚无可用位置坐标，无法直接设为${slotName}；正在尝试获取定位，也可点右侧「选点」`,
                     place: navigation.start,
                     forced: true,
                   });

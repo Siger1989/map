@@ -8,6 +8,8 @@ import type { useRecording } from './useRecording';
 import { recordingTransfer, saveRecording } from './savedRecording';
 import { RecordingCompactSettings } from './RecordingCompactSettings';
 import { RecordingSystemSettings } from './RecordingSystemSettings';
+import { RecordingPermissionPrompt } from './RecordingPermissionPrompt';
+import { useRecordingPermissionGate } from './useRecordingPermissionGate';
 import './recordingConsole.css';
 
 export function RecordingPanel({ recorder, onShow, onSavedTrack, onTrackRemapped, onPhotos, onMarkCurrent, locationStatus, locationError = false }: {
@@ -19,6 +21,7 @@ export function RecordingPanel({ recorder, onShow, onSavedTrack, onTrackRemapped
   const [message, setMessage] = useState('');
   const [ending,setEnding]=useState(false);
   const { record, command } = recorder;
+  const gate = useRecordingPermissionGate(command);
   const segments = record.segments.filter(s => s.length > 0).map(s => s.map(p => p.coordinates));
   const count = record.segments.reduce((n, line) => n + line.length, 0);
   const status = { idle: '未开始', recording: '记录中', paused: '已暂停', finished: '待处理' }[record.phase];
@@ -42,7 +45,7 @@ export function RecordingPanel({ recorder, onShow, onSavedTrack, onTrackRemapped
         <small>独立保存的照片和标记保留。</small>
         {record.phase!=='finished' && <button disabled={recorder.finishing} onClick={()=>setEnding(false)}>返回记录</button>}
       </> : <div className="record-console-actions">
-        <button className="is-primary" onClick={()=>command(record.phase==='idle'?'start':record.phase==='recording'?'pause':'resume')}>
+        <button className="is-primary" onClick={()=>record.phase==='recording'?command('pause'):gate.request(record.phase==='idle'?'start':'resume')}>
           {record.phase==='recording'?<Pause size={15}/>:<Play size={15}/>}{record.phase==='idle'?'开始记录':record.phase==='recording'?'暂停':'继续'}</button>
         <button disabled={record.phase==='idle'} onClick={()=>setEnding(true)}><Square size={15}/>结束</button>
         <button disabled={!segments.length} onClick={()=>onShow(segments.flat())}>全程</button>
@@ -53,10 +56,37 @@ export function RecordingPanel({ recorder, onShow, onSavedTrack, onTrackRemapped
       <button onClick={()=>setMessage(onMarkCurrent())}><MapPinPlus size={16}/>位置标记</button>
       <button onClick={onPhotos}><Images size={16}/>拍摄 / 导入照片</button>
     </div></div>
+    <label className="record-nav-sync-toggle" title="没有待处理记录时，开始导航自动开始新记录">
+      <input
+        type="checkbox"
+        checked={recorder.sampling.policy.recordOnNavigation}
+        disabled={!recorder.sampling.supported || recorder.sampling.pending}
+        onChange={(e) => recorder.sampling.update({ ...recorder.sampling.policy, recordOnNavigation: e.target.checked })}
+      />
+      <span>开始导航时同步记录轨迹（默认关闭）</span>
+    </label>
+    {gate.bridge && record.phase !== 'finished' && gate.issues.length > 0 && (
+      <div className="record-system-warn" role="status">
+        <span>权限不足，锁屏可能中断记录：</span>
+        {gate.issues.map(issue => (
+          <span key={issue.key} className="record-system-warn-item">
+            {issue.label ? <span>{issue.label}</span> : null}
+            <button type="button" onClick={() => gate.openSetting(issue.setting)}>{issue.actionLabel}</button>
+          </span>
+        ))}
+      </div>
+    )}
     <details className="record-function-group record-group-settings"><summary>轨迹样式与采样设置</summary>
     <RecordingCompactSettings recorder={recorder} />
     </details>
     <RecordingSystemSettings />
     <div className="record-console-footer"><span title="精度是接受新定位点的误差门槛，不是设备定位能力保证。">{recorder.native ? '设置对新记录点生效' : '网页仅前台记录'}</span><button disabled={!segments.length} onClick={() => act(() => saveFile('Shantu-recording.gpx', 'application/gpx+xml', exportGPX(recordingTransfer(record))))}>导出GPX</button></div>
+    <RecordingPermissionPrompt
+      open={gate.promptOpen}
+      issues={gate.issues}
+      onOpenSetting={gate.openSetting}
+      onProceed={gate.proceed}
+      onCancel={gate.cancel}
+    />
   </section>;
 }

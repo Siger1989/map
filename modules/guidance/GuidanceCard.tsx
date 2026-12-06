@@ -1,4 +1,4 @@
-import { Navigation, RefreshCw, LocateFixed, ChevronDown, ChevronUp, ArrowLeft, ArrowUp, CornerUpLeft, CornerUpRight, Undo2, Flag, PersonStanding, Map as MapIcon, SlidersHorizontal, X } from 'lucide-react';
+import { Navigation, RefreshCw, LocateFixed, ChevronDown, ChevronUp, ArrowLeft, ArrowUp, CornerUpLeft, CornerUpRight, Undo2, Flag, SlidersHorizontal, X, Map as MapIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { formatDistance, TRAVEL_MODES } from '../navigation/types';
 import type { GuidanceState } from './useGuidance';
@@ -24,6 +24,17 @@ function formatDurationBrief(sec?: number | null): string {
   if (sec < 60) return '1 分钟';
   if (sec < 3600) return `${Math.round(sec / 60)} 分钟`;
   return `${Math.floor(sec / 3600)}h ${Math.round((sec % 3600) / 60)}m`;
+}
+
+function compactNoticeText(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) return '';
+  if (/^正在获取当前位置/.test(trimmed)) return '定位中…';
+  if (/^(?:网络)?估算位置/.test(trimmed) || /等待准确\s*GPS/.test(trimmed)) {
+    const acc = trimmed.match(/±\s*\d+(?:\.\d+)?/);
+    return acc ? `弱定位 ${acc[0].replace(/\s+/g, '')}m · 待GPS精确` : '弱定位 · 待GPS精确';
+  }
+  return trimmed;
 }
 
 export function GuidanceCard({
@@ -129,7 +140,10 @@ export function GuidanceCard({
   const compactContextStatus = compactPriorityStatus
     ? forwardNavigation ? '' : compactPriorityStatus
     : motionNotice || positionStatus || viewNotice || '';
-  const visibleCompactContextStatus = compactContextStatus;
+  const compactCard = compact && !expanded && !displayPanel;
+  const visibleCompactContextStatus = compactContextStatus
+    ? (compactCard ? compactNoticeText(compactContextStatus) : compactContextStatus)
+    : '';
   const showCompactTelemetry = !!compactTelemetry && !cameraWaiting && !s.quality && !s.arrived;
   const kind = s.arrived ? 'arrival' : showCompactInstruction ? instructionKind : 'unknown';
   const nextCheckpoint = s.checkpoints[s.nextCheckpoint];
@@ -146,8 +160,38 @@ export function GuidanceCard({
       : kind === 'uturn' ? Undo2
         : kind === 'arrival' ? Flag
           : kind === 'straight' ? ArrowUp : Navigation;
-  const compactCard = compact && !expanded && !displayPanel;
   const duplicateQualityNotice = Boolean(s.quality && motionNotice && /IP|GPS|定位/.test(motionNotice));
+  const travelModeLabel = TRAVEL_MODES.find((m) => m.id === s.route.mode)?.label ?? '步行';
+  const viewToggle = onFirstPerson ? (
+    cameraMode === 'forward' ? (
+      <button
+        type="button"
+        className="guidance-view-toggle"
+        aria-label="切换俯视视角"
+        data-camera-target="top"
+        title={`切换俯视视角${cameraWaiting ? '；定位就绪后跟随' : ''}`}
+        onClick={onFirstPerson}
+      >
+        <MapIcon size={12} />
+        <span>切回俯视</span>
+      </button>
+    ) : (
+      <button
+        type="button"
+        className="guidance-view-toggle"
+        aria-label="切换第一人称视角"
+        data-camera-target="forward"
+        title={`切换第一人称视角${cameraWaiting ? '；定位就绪后跟随' : ''}`}
+        onClick={() => {
+          setExpanded(false);
+          onFirstPerson();
+        }}
+      >
+        <Navigation size={12} />
+        <span>第一人称</span>
+      </button>
+    )
+  ) : null;
   const statusPillText = status || (motionNotice && s.quality ? (s.quality || motionNotice) : '');
   const canPlanFromPosition = g.planningPositionReady ?? !s.quality;
   const showReturnShortcut = compactCard && s.offRoute && !s.arrived &&
@@ -277,7 +321,7 @@ export function GuidanceCard({
         </>
       ) : (
         <>
-          {!displayPanel && (cameraMode === 'forward' || expanded) && (
+          {!displayPanel && !s.arrived && (
             <CompassTape bearing={bearing ?? 0} compact={compactCard} />
           )}
           <header>
@@ -286,28 +330,22 @@ export function GuidanceCard({
                 <Navigation size={17} />
                 {displayPanel ? '路线显示' : s.arrived
                   ? '导航完成'
-                  : `导航中 · ${TRAVEL_MODES.find((m) => m.id === s.route.mode)?.label}`}
+                  : `导航中 · ${travelModeLabel}`}
               </strong> : <button className="guidance-resume guidance-follow-status" type="button" aria-label={following ? '当前位置' : '恢复跟随'} title={following ? '回到当前位置并继续跟随' : '恢复定位跟随'} aria-pressed={following} onClick={onFollow}>
-                <LocateFixed size={15} />
-                <span className="guidance-follow-label">{following ? '当前位置' : '恢复跟随'}</span>
-                <span className="guidance-mode-tag">{TRAVEL_MODES.find(m => m.id === s.route.mode)?.label}</span>
+                <LocateFixed size={13} />
+                <span className="guidance-follow-label">{following ? travelModeLabel : '回位'}</span>
               </button>}
               <div className="guidance-header-actions">
                 {showFinishShortcut && <span className="guidance-quick-action">{quickFinishButton}</span>}
                 {showReturnShortcut && <span className="guidance-quick-action">{quickAccessButton}</span>}
-                {!displayPanel && !s.arrived && !showReturnShortcut && onFirstPerson && <button
-                  className="guidance-first-person"
-                  type="button"
-                  aria-label={cameraMode === 'forward' ? '当前前视，点击切换俯视' : '当前俯视，点击切换前视'}
-                  title={`${cameraMode === 'forward' ? '当前前视，点击切换俯视' : '当前俯视，点击切换前视'}${cameraWaiting ? '；定位就绪后跟随' : ''}`}
-                  aria-pressed={cameraMode === 'forward'}
-                  data-waiting={cameraWaiting}
-                  onClick={() => {
-                    if (cameraMode === 'top') setExpanded(false);
-                    onFirstPerson();
-                  }}
-                >{cameraMode === 'forward' ? <PersonStanding size={16} /> : <MapIcon size={16} />}<span>{cameraMode === 'forward' ? '前视' : '俯视'}</span></button>}
-                {displayPanel ? <button aria-label="返回导航详情" title="返回导航详情" onClick={onCloseDisplay}><ArrowLeft size={18} /></button> : compact && <button className="guidance-expand" aria-label={expanded ? '收起导航详情' : '展开导航详情'} title={expanded ? '收起导航详情' : '展开导航详情'} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? <ChevronUp size={18} /> : <ChevronDown size={18} />}</button>}
+                {!displayPanel && !s.arrived && viewToggle}
+                {!displayPanel && !showFinishShortcut && (
+                  <button type="button" className="guidance-header-stop" aria-label="结束导航" title="结束导航" onClick={onStop}>
+                    <X size={13} />
+                    <span>结束</span>
+                  </button>
+                )}
+                {displayPanel ? <button aria-label="返回导航详情" title="返回导航详情" onClick={onCloseDisplay}><ArrowLeft size={18} /></button> : compact && <button className="guidance-expand" aria-label={expanded ? '收起导航详情' : '展开导航详情'} title={expanded ? '收起导航详情' : '展开导航详情'} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}</button>}
               </div>
             </div>
             {compact && !expanded && !displayPanel && forwardNavigation && <div className="guidance-compact-primary" data-maneuver={kind}>
@@ -328,7 +366,7 @@ export function GuidanceCard({
             {compact && !expanded && !displayPanel && (showCompactTelemetry || visibleCompactContextStatus || (g.error && !forwardNavigation)) && <div className="guidance-compact-context">
               {showCompactTelemetry && <div className="guidance-compact-telemetry">{compactTelemetry}</div>}
               {g.error && !forwardNavigation ? <button className="guidance-error-open" type="button" onClick={() => setExpanded(true)}>接入路线失败 · 查看详情</button>
-                : visibleCompactContextStatus && <span className="guidance-inline-status" role="status" data-priority={!!compactPriorityStatus} data-position-assessment={effectivePositionAssessment?.kind}>{visibleCompactContextStatus}</span>}
+                : visibleCompactContextStatus && <span className="guidance-inline-status" role="status" title={compactContextStatus} data-priority={!!compactPriorityStatus} data-position-assessment={effectivePositionAssessment?.kind}>{visibleCompactContextStatus}</span>}
             </div>}
             {motionNotice && !duplicateQualityNotice && !displayPanel && expanded && <span className="guidance-inline-status" role="status" data-position-assessment={effectivePositionAssessment?.kind}>{motionNotice}</span>}
             {positionStatus && !motionNotice && !displayPanel && expanded && <span className="guidance-inline-status" role="status" data-position-assessment={effectivePositionAssessment?.kind}>{positionStatus}</span>}
@@ -414,7 +452,7 @@ export function GuidanceCard({
             </button>
           )}
           {!showReturnShortcut && accessButton}
-          {!showFinishShortcut && finishButton}
+          {displayPanel && !showFinishShortcut && finishButton}
         </div>
         {s.gap && (
           <p className="guidance-note">定位中断或精度不足期间未累加距离。</p>
@@ -447,15 +485,14 @@ export function GuidanceCard({
             {onFirstPerson && (
               <button
                 type="button"
-                className="guidance-first-person guidance-cockpit-mode"
-                aria-pressed={true}
+                className="guidance-cockpit-view"
                 aria-label="切换俯视视角"
+                data-camera-target="top"
                 title={`切换俯视视角${cameraWaiting ? '；定位就绪后跟随' : ''}`}
-                data-waiting={cameraWaiting}
                 onClick={onFirstPerson}
               >
-                <MapIcon size={16} />
-                <span>俯视</span>
+                <MapIcon size={14} />
+                <span>切回俯视</span>
               </button>
             )}
             <button type="button" className="guidance-cockpit-stop" onClick={onStop}>结束</button>

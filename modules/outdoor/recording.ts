@@ -72,7 +72,7 @@ export function appendFix(
     record.phase !== 'recording' ||
     !validFix(fix) ||
     fix.accuracy > readRecordingAccuracy(maximumAccuracy) ||
-    now - fix.time > 20000 ||
+    now - fix.time > 120000 ||
     fix.time > now + 5000
   )
     return record;
@@ -80,13 +80,15 @@ export function appendFix(
   const last = previous?.at(-1);
   if (last) {
     const seconds = (fix.time - last.time) / 1000,
-      distance = metresBetween(last.coordinates, fix.coordinates);
+      distance = metresBetween(last.coordinates, fix.coordinates),
+      jitter = Math.min(15, Math.ceil(fix.accuracy * 0.5)),
+      movementMetres = Math.max(sampling ? sampling.distanceMetres : 5, jitter);
     if (
       seconds <= 0 ||
       distance / seconds > 80 ||
       (sampling
-        ? !acceptsSample(distance, seconds, sampling)
-        : distance < 5 && seconds < 30)
+        ? !acceptsSample(distance, seconds, { ...sampling, distanceMetres: movementMetres })
+        : distance < movementMetres && seconds < 30)
     )
       return record;
   }
