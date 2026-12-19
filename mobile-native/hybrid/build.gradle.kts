@@ -11,8 +11,11 @@ plugins {
 // Runtime probes stay isolated. Delivery reuses the existing personal app identity and key.
 val personalDelivery = providers.gradleProperty("hybridDelivery").map(String::toBoolean).getOrElse(false)
 val isolatedOldEngine = providers.gradleProperty("isolatedOldEngine").map(String::toBoolean).getOrElse(false)
-check(!(personalDelivery && isolatedOldEngine)) { "Choose the existing personal app or the isolated old-engine app, never both." }
-val usePersonalSignature = personalDelivery || isolatedOldEngine
+val vulkanEngine = providers.gradleProperty("vulkanEngine").map(String::toBoolean).getOrElse(false)
+check(listOf(personalDelivery, isolatedOldEngine, vulkanEngine).count { it } <= 1) {
+    "Choose at most one delivery mode: hybridDelivery, isolatedOldEngine, or vulkanEngine."
+}
+val usePersonalSignature = personalDelivery || isolatedOldEngine || vulkanEngine
 val signingIdentity = rootProject.file("../config/android-standalone-signing.json").readText()
 fun identityField(name: String): String = Regex("\"$name\"\\s*:\\s*\"([^\"]+)\"").find(signingIdentity)?.groupValues?.get(1)
     ?: error("Missing personal Android signing identity field: $name")
@@ -21,6 +24,8 @@ val personalSigningKey = providers.environmentVariable("GUANYUN_SIGNING_KEY").or
 val productIdentity = rootProject.file("../config/product.ts").readText()
 val personalVersionName = Regex("APP_VERSION = '([^']+)'").find(productIdentity)?.groupValues?.get(1) ?: error("Missing app version")
 val personalVersionCode = Regex("APP_VERSION_CODE = ([0-9]+)").find(productIdentity)?.groupValues?.get(1)?.toInt() ?: error("Missing app version code")
+val vulkanVersionName = providers.gradleProperty("vulkanVersionName").orElse("0.2.258").get()
+val vulkanVersionCode = providers.gradleProperty("vulkanVersionCode").map(String::toInt).orElse(personalVersionCode + 2).get()
 if (usePersonalSignature) {
     check(personalSigningKey.isFile) { "The existing personal Android signing key is unavailable; refusing a replacement identity." }
     val keyStore = KeyStore.getInstance("JKS").apply {
@@ -177,14 +182,42 @@ android {
     buildFeatures { resValues = true }
     compileSdk = 37
     ndkVersion = "28.2.13676358"
+    if (vulkanEngine) {
+        externalNativeBuild {
+            cmake {
+                path = file("../vulkan-engine/CMakeLists.txt")
+                version = "3.22.1"
+                buildStagingDirectory = file("$buildStage/vulkan-cxx")
+            }
+        }
+    }
     defaultConfig {
-        applicationId = if (isolatedOldEngine) "com.shantu.oldengine" else if (personalDelivery) identityField("package") else "com.shantu.hybridprobe"
+        applicationId = when {
+            vulkanEngine -> "com.shantu.vulkan"
+            isolatedOldEngine -> "com.shantu.oldengine"
+            personalDelivery -> identityField("package")
+            else -> "com.shantu.hybridprobe"
+        }
         minSdk = 26
         targetSdk = 35
-        versionCode = if (usePersonalSignature) personalVersionCode else 1
-        versionName = if (usePersonalSignature) personalVersionName else "0.1.0-hybrid-internal"
-        manifestPlaceholders["hybridApplicationLabel"] = if (isolatedOldEngine) "山兔·优化" else if (personalDelivery) identityField("applicationLabel") else "山兔·混合验证"
+        versionCode = when {
+            vulkanEngine -> vulkanVersionCode
+            usePersonalSignature -> personalVersionCode
+            else -> 1
+        }
+        versionName = when {
+            vulkanEngine -> "${vulkanVersionName}-vulkan"
+            usePersonalSignature -> personalVersionName
+            else -> "0.1.0-hybrid-internal"
+        }
+        manifestPlaceholders["hybridApplicationLabel"] = when {
+            vulkanEngine -> "山兔·VK${vulkanVersionName.substringAfterLast('.')}"
+            isolatedOldEngine -> "山兔·优化"
+            personalDelivery -> identityField("applicationLabel")
+            else -> "山兔·混合验证"
+        }
         resValue("string", "shantu_social_api_url", socialEndpoint)
+        resValue("bool", "shantu_vulkan_engine", vulkanEngine.toString())
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64") }
     }
     if (usePersonalSignature) {

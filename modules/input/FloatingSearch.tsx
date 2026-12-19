@@ -72,21 +72,42 @@ export function FloatingSearch({
             }
             const safeTop = viewport.top + 4;
             const safeBottom = viewport.top + viewport.height - 4;
-            const aboveHeight = Math.max(0, Math.min(safeBottom, panelRect.top) - safeTop);
-            const belowTop = Math.max(safeTop, panelRect.bottom);
+            const aboveHeight = Math.max(0, Math.min(safeBottom, panelRect.top - 4) - safeTop);
+            const belowTop = Math.max(safeTop, panelRect.bottom + 4);
             const belowHeight = Math.max(0, safeBottom - belowTop);
-            const useAbove = aboveHeight >= Math.min(maxHeight, belowHeight) || aboveHeight >= belowHeight;
-            routeSegment = useAbove
-              ? { top: safeTop, height: aboveHeight }
-              : { top: belowTop, height: belowHeight };
-            viewport.top = routeSegment.top;
-            viewport.height = routeSegment.height;
+            const outsideBest = Math.max(aboveHeight, belowHeight);
+            const minComfortableHeight = Math.min(maxHeight, 132);
+            if (outsideBest < minComfortableHeight) {
+              const activeBlock = anchor.closest<HTMLElement>('.route-stop-block');
+              const activeBlockRect = activeBlock?.getBoundingClientRect();
+              const anchorBottom = Math.max(anchorBounds.bottom, activeBlockRect?.bottom ?? anchorBounds.bottom);
+              const anchorBelowTop = Math.max(safeTop, anchorBottom + 4);
+              const anchorBelowHeight = Math.max(0, safeBottom - anchorBelowTop);
+              const anchorAboveHeight = Math.max(0, Math.min(safeBottom, anchorBounds.top - 4) - safeTop);
+              const anchorBest = Math.max(anchorBelowHeight, anchorAboveHeight);
+              if (anchorBest > outsideBest + 20) {
+                const useAnchorBelow = anchorBelowHeight >= Math.min(maxHeight, anchorAboveHeight) || anchorBelowHeight >= anchorAboveHeight;
+                routeSegment = useAnchorBelow
+                  ? { top: anchorBelowTop, height: anchorBelowHeight }
+                  : { top: safeTop, height: anchorAboveHeight };
+              }
+            }
+            if (!routeSegment) {
+              const useAbove = aboveHeight >= Math.min(maxHeight, belowHeight) || aboveHeight >= belowHeight;
+              routeSegment = useAbove
+                ? { top: safeTop, height: aboveHeight }
+                : { top: belowTop, height: belowHeight };
+            }
+            const nextTop = Math.max(0, routeSegment.top - 4);
+            const nextBottom = routeSegment.top + routeSegment.height + 4;
+            viewport.top = nextTop;
+            viewport.height = Math.max(0, nextBottom - nextTop);
           }
         }
       }
       const popupMaxHeight = Math.min(maxHeight, Math.max(0, viewport.height - 8));
       const geometry = floatingGeometry(anchorBounds, viewport, popupMaxHeight);
-      const widthValue = Number.parseFloat(getComputedStyle(anchor).getPropertyValue('--ui-search-width'));
+      const widthValue = Number.parseFloat(getComputedStyle(anchor).getPropertyValue?.('--ui-search-width') ?? '');
       const requestedWidth = Number.isFinite(widthValue) ? Math.max(240, Math.min(360, widthValue)) : 300;
       if (owner === 'place' || owner === 'route') {
         geometry.width = Math.max(0, Math.min(requestedWidth, viewport.width - 8));
@@ -126,7 +147,7 @@ export function FloatingSearch({
     sizingObserver?.observe(anchor);
     sizingObserver?.observe(document.documentElement);
     const tokenObserver = typeof MutationObserver !== 'undefined' ? new MutationObserver(update) : null;
-    tokenObserver?.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-ui-theme'] });
+    tokenObserver?.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-ui-theme', 'data-shantu-keyboard', 'data-shantu-layout-band'] });
     const themedHost = anchor.closest<HTMLElement>('.observatory');
     if (themedHost && themedHost !== document.documentElement) {
       tokenObserver?.observe(themedHost, { attributes: true, attributeFilter: ['class', 'style', 'data-ui-theme'] });

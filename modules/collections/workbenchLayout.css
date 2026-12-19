@@ -129,8 +129,8 @@
 .observatory.home-map:has(:where(.control-popover)[data-panel-kind='favorites']):has(.collection-workbench) {
   --collection-split: min(52dvh, 440px, calc(100% - 236px - var(--safe-bottom)));
 }
-.observatory.home-map:has(:where(.control-popover)[data-panel-kind='favorites']):has(.collection-workbench) :is(.home-topbar,.weather-summary,.map-layer-control,.home-map-actions) { display: none; }
-.observatory.home-map:has(:where(.control-popover)[data-panel-kind='favorites']):has(.collection-workbench)::before { display: none; }
+.observatory.home-map:has(:where(.control-popover)[data-panel-kind='favorites']):has(.collection-workbench) :is(.home-topbar,.weather-summary,.map-layer-control,.home-map-actions) { display: none; opacity: 0 !important; transition: none !important; }
+.observatory.home-map:has(:where(.control-popover)[data-panel-kind='favorites']):has(.collection-workbench)::before { display: none; opacity: 0 !important; transition: none !important; }
 .observatory.home-map:has(.collection-workbench) #map-control-panel[data-panel-kind='favorites'] {
   z-index: 30; height: var(--collection-split) !important;
   max-height: var(--collection-split) !important; border-radius: 0;

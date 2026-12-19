@@ -22,18 +22,26 @@ type FocusPointMap = {
 
 type FollowPositionMap = {
   easeTo: (
-    options: { center: CameraSnapshot['center']; duration: number },
+    options: { center: CameraSnapshot['center']; bearing?: number; duration: number },
     eventData: { positionFollow: true },
   ) => unknown;
 };
 
-/** Move the followed fix into the center while leaving the current zoom alone. */
+/** Move the followed fix into the center while leaving zoom and pitch alone; optionally re-align bearing. */
 export function followPositionCamera(
   map: FollowPositionMap,
   center: CameraSnapshot['center'],
   animate = true,
+  bearing?: number,
 ) {
-  map.easeTo({ center, duration: animate ? 650 : 0 }, { positionFollow: true });
+  map.easeTo(
+    {
+      center,
+      ...(typeof bearing === 'number' && Number.isFinite(bearing) ? { bearing } : {}),
+      duration: animate ? 650 : 0,
+    },
+    { positionFollow: true },
+  );
 }
 
 /** Focuses a coordinate while leaving the current zoom untouched unless requested. */

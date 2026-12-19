@@ -8,6 +8,7 @@ import {
   MapPin,
   Palette,
   ChevronRight,
+  Plane,
 } from 'lucide-react';
 import type { LayerSettings } from '../map/types';
 import { CONTOUR_INTERVALS, contourInterval } from '../terrain/contourInterval';
@@ -73,18 +74,27 @@ const ITEMS = [
     color: 'green',
   },
 ] as const;
+export type TripsLayerControl = {
+  visible: boolean;
+  count: number;
+  onToggle: (visible: boolean) => void;
+  onManage: () => void;
+};
+
 export function LayerPanel({
   settings,
   onChange,
   onOpenSources,
   customSource,
   onGeologyDetails,
+  tripsLayer,
 }: {
   settings: LayerSettings;
   onChange: (patch: Partial<LayerSettings>) => void;
   onOpenSources?: () => void;
   customSource?: string;
   onGeologyDetails?: () => void;
+  tripsLayer?: TripsLayerControl;
 }) {
   const [expandedLayer, setExpandedLayer] = useState<
     (typeof ITEMS)[number]['key'] | null
@@ -95,8 +105,59 @@ export function LayerPanel({
     typeof window.ShantuNativeMap?.postMessage === 'function';
   const parameters = (key: (typeof ITEMS)[number]['key']) => (
     <div className="layer-display-content">
+      {key === 'terrain' && settings.terrain && (
+        <div className="elevation-opacity layer-visual-options">
+          <span className="slider-label">三维视觉增强</span>
+          <div className="layer-chip-group" role="group" aria-label="三维视觉增强选项">
+            <button
+              id="terrain-atmospheric-haze"
+              type="button"
+              className="layer-chip-toggle"
+              aria-pressed={settings.atmosphericHaze !== false}
+              onClick={() =>
+                onChange({ atmosphericHaze: settings.atmosphericHaze === false })
+              }
+            >
+              远山大气雾
+            </button>
+            <button
+              id="terrain-micro-hillshade"
+              type="button"
+              className="layer-chip-toggle"
+              aria-pressed={settings.microHillshade !== false}
+              onClick={() =>
+                onChange({ microHillshade: settings.microHillshade === false })
+              }
+            >
+              卫星微山影
+            </button>
+          </div>
+          <p>近中景保持锐利；开启微山影可增强卫星图山脊立体感。</p>
+        </div>
+      )}
       {key === 'elevationColors' && settings.elevationColors && (
         <div className="elevation-opacity">
+          <span className="slider-label">海拔色带风格</span>
+          <div className="layer-chip-group" role="group" aria-label="海拔色带风格">
+            <button
+              id="elevation-palette-natural"
+              type="button"
+              className="layer-chip-toggle"
+              aria-pressed={(settings.elevationPalette ?? 'natural') === 'natural'}
+              onClick={() => onChange({ elevationPalette: 'natural' })}
+            >
+              自然地貌
+            </button>
+            <button
+              id="elevation-palette-vivid"
+              type="button"
+              className="layer-chip-toggle"
+              aria-pressed={settings.elevationPalette === 'vivid'}
+              onClick={() => onChange({ elevationPalette: 'vivid' })}
+            >
+              高对比彩虹
+            </button>
+          </div>
           <label className="slider-label" htmlFor="elevation-colors-opacity">
             海拔着色不透明度{' '}
             <span>
@@ -216,6 +277,7 @@ export function LayerPanel({
             const hasParameters =
               key === 'roads' ||
               ([
+                'terrain',
                 'elevationColors',
                 'contours',
                 'geology',
@@ -292,6 +354,45 @@ export function LayerPanel({
               </div>
             );
           },
+        )}
+        {tripsLayer && (
+          <div className="layer-item" data-layer="trips">
+            <div className="layer-row">
+              <div className="layer-icon amber">
+                <Plane size={18} />
+              </div>
+              <div className="layer-text">
+                <label id="trips-label" htmlFor="trips-toggle" title="航班 · 高铁 · 普速火车 · 可长期常驻显示">
+                  行程图层
+                </label>
+                {tripsLayer.visible && (
+                  <p>
+                    {tripsLayer.count > 0
+                      ? `已常驻显示 ${tripsLayer.count} 条（航班/高铁/火车）`
+                      : '暂无行程 · 点右侧「管理」同步日历或导入'}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                className="layer-parameters-toggle"
+                aria-label="管理行程图层"
+                onClick={tripsLayer.onManage}
+              >
+                管理
+                <ChevronRight size={12} aria-hidden="true" />
+              </button>
+              <MapSwitch
+                inputId="trips-toggle"
+                ariaLabelledBy="trips-label"
+                label={null}
+                checked={tripsLayer.visible}
+                onChange={tripsLayer.onToggle}
+                size="map"
+                className="layer-panel-switch"
+              />
+            </div>
+          </div>
         )}
       </div>
       <div className="layer-settings-actions">

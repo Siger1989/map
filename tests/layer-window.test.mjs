@@ -213,15 +213,17 @@ test('each parameter group follows its layer and opening another preserves exist
     onChange: patch => changes.push(patch), onOpenSources() {},
     onGeologyDetails: () => legends++, mapStatus: 'ready',
   })));
-  for (const [key, id] of [['elevationColors', 'elevation-colors-opacity'], ['contours', 'contour-interval'], ['geology', 'geology-opacity'], ['roads', 'roads-opacity']]) {
+  for (const [key, id] of [['terrain', 'terrain-atmospheric-haze'], ['elevationColors', 'elevation-colors-opacity'], ['contours', 'contour-interval'], ['geology', 'geology-opacity'], ['roads', 'roads-opacity']]) {
     assert.equal(document.getElementById(id).closest('.layer-item').getAttribute('data-layer'), key);
     assert.ok(document.querySelector(`[data-layer="${key}"] [aria-controls="${key}-parameters"]`));
   }
   assert.equal(document.querySelector('[data-layer="satellite"] .imagery-selector'), null);
   assert.equal(document.querySelector('[data-layer="outdoorContours"] .layer-parameters-toggle'), null, 'no empty settings entry');
   assert.equal(document.querySelector('[data-layer="labels"] .layer-parameters-toggle'), null, 'no invented independent label opacity');
-  assert.equal(document.querySelector('[data-layer="terrain"] .layer-parameters-toggle'), null);
   assert.equal(document.getElementById('terrain-exaggeration'), null);
+  assert.ok(document.getElementById('terrain-micro-hillshade'));
+  assert.ok(document.getElementById('elevation-palette-natural'));
+  assert.ok(document.getElementById('elevation-palette-vivid'));
   await React.act(async () => document.querySelector('[aria-controls="elevationColors-parameters"]').click());
   assert.equal(document.getElementById('elevationColors-parameters').hidden, false);
   await React.act(async () => document.querySelector('[aria-controls="geology-parameters"]').click());
@@ -260,7 +262,6 @@ test('comparison inline settings change only the selected pane and retain values
   assert.equal(current[1].roadsOpacity, 0.9);
   await React.act(async () => document.querySelector('.comparison-layer-tabs button:nth-child(2)').click());
   assert.equal(document.getElementById('roads-parameters').hidden, true, 'new pane starts with closed parameter groups');
-  assert.equal(document.querySelector('[data-layer="terrain"] .layer-parameters-toggle'), null);
   assert.equal(document.getElementById('terrain-exaggeration'), null);
   await React.act(async () => document.querySelector('[aria-controls="roads-parameters"]').click());
   await React.act(async () => renderedProps(document.getElementById('roads-opacity')).onChange({ target: { value: '0.8' } }));

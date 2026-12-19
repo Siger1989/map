@@ -699,7 +699,8 @@ class NativeTerrainOverlaysTest {
             .get(batches.single()) as List<MvtBatchedLineTile.BatchLineFeature>
         assertTrue(features.any { it.attributes.outlineWidth == NativeContourVectorGeometry.MAJOR_WIDTH })
         assertTrue(features.any { it.attributes.outlineWidth == NativeContourVectorGeometry.MINOR_WIDTH })
-        assertTrue(features.all { kotlin.math.abs(it.attributes.outlineColor.alpha - 0.8f) < 1e-6f })
+        assertTrue(features.any { kotlin.math.abs(it.attributes.outlineColor.alpha - NativeContourVectorGeometry.LINE_OPACITY) < 1e-6f })
+        assertTrue(features.any { kotlin.math.abs(it.attributes.outlineColor.alpha - NativeContourVectorGeometry.MINOR_LINE_OPACITY) < 1e-6f })
         assertTrue(features.all { it.coords.isEmpty() }) // Pre-assembled coordinates are released, not duplicated.
         assertTrue(renderables.byteWeight >= batches.single().gpuByteEstimate)
         assertTrue(labels.isNotEmpty())
@@ -716,8 +717,8 @@ class NativeTerrainOverlaysTest {
         batches.forEach { NativeContourVectorTileBuilder.applyScreenDensity(it, 2f) }
         labels.forEach { it.setCssScale(2f) }
         assertEquals(2f, batches.single().widthScale, 0.0f)
-        assertTrue(features.any { it.attributes.outlineWidth == 1.05f })
-        assertTrue(features.any { it.attributes.outlineWidth == 0.45f })
+        assertTrue(features.any { it.attributes.outlineWidth == NativeContourVectorGeometry.MAJOR_WIDTH })
+        assertTrue(features.any { it.attributes.outlineWidth == NativeContourVectorGeometry.MINOR_WIDTH })
         assertTrue(labels.all { it.cssScale == 2f })
     }
 

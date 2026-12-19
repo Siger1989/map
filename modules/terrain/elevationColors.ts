@@ -1,4 +1,5 @@
 import type { ExpressionSpecification } from 'maplibre-gl';
+import type { ElevationPalette } from '../map/types';
 
 // Stable absolute-elevation palette anchors shared with the native terrain renderer.
 export const ELEVATION_COLORS = [
@@ -18,15 +19,34 @@ export const ELEVATION_COLORS = [
   [9000, '#afc5db'],
 ] as const;
 
+// Muted Swiss/alpine natural relief palette aligned with the Shantu Neo aesthetic.
+export const NATURAL_ELEVATION_COLORS = [
+  [-500, '#1f3b40'],
+  [0, '#2e514a'],
+  [400, '#456852'],
+  [900, '#627c5c'],
+  [1500, '#828b67'],
+  [2200, '#9c9272'],
+  [3000, '#a68d74'],
+  [3800, '#968a82'],
+  [4500, '#a9b1b8'],
+  [5300, '#d8e0e8'],
+  [6200, '#eef3f8'],
+  [9000, '#ffffff'],
+] as const;
+
 export const ELEVATION_STEP = 50;
 export const ELEVATION_FILL_STEP_METERS = 25;
 
-function interpolatedBandColor(band: number) {
-  const index = ELEVATION_COLORS.findIndex(([anchor]) => anchor > band);
-  if (index === 0) return ELEVATION_COLORS[0][1];
-  if (index < 0) return ELEVATION_COLORS.at(-1)![1];
-  const [low, from] = ELEVATION_COLORS[index - 1];
-  const [high, to] = ELEVATION_COLORS[index];
+function interpolatedAnchorColor(
+  anchors: readonly (readonly [number, string])[],
+  band: number,
+) {
+  const index = anchors.findIndex(([anchor]) => anchor > band);
+  if (index === 0) return anchors[0][1];
+  if (index < 0) return anchors.at(-1)![1];
+  const [low, from] = anchors[index - 1];
+  const [high, to] = anchors[index];
   const fraction = (band - low) / (high - low);
   return (
     '#' +
@@ -41,6 +61,10 @@ function interpolatedBandColor(band: number) {
       )
       .join('')
   );
+}
+
+function interpolatedBandColor(band: number) {
+  return interpolatedAnchorColor(ELEVATION_COLORS, band);
 }
 
 export function elevationColor(height: number, step = ELEVATION_STEP) {
@@ -98,28 +122,61 @@ const fillExpression = [
 ] as ExpressionSpecification;
 export const elevationFillExpression = fillExpression;
 
+export const naturalElevationFillExpression: ExpressionSpecification = [
+  'interpolate',
+  ['linear'],
+  ['elevation'],
+  ...NATURAL_ELEVATION_COLORS.flatMap(([height, color]) => [height, color]),
+] as ExpressionSpecification;
+
+export function elevationFillExpressionForPalette(
+  palette: ElevationPalette = 'natural',
+): ExpressionSpecification {
+  return palette === 'vivid' ? elevationFillExpression : naturalElevationFillExpression;
+}
+
 function relativeLuminance(color: string) {
   const channels = [1, 3, 5].map((offset) => parseInt(color.slice(offset, offset + 2), 16) / 255)
     .map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
   return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
 }
 
-/** Select pure black/white using WCAG contrast against the fixed fill palette. */
-export function contrastContourColor(heightMeters: number) {
-  const luminance = relativeLuminance(elevationFillColor(heightMeters));
+function contrastForColor(color: string) {
+  const luminance = relativeLuminance(color);
   const blackContrast = (luminance + 0.05) / 0.05;
   const whiteContrast = 1.05 / (luminance + 0.05);
   return whiteContrast >= blackContrast ? '#FFFFFF' : '#000000';
 }
 
+/** Select pure black/white using WCAG contrast against the fixed fill palette. */
+export function contrastContourColor(heightMeters: number, palette: ElevationPalette = 'vivid') {
+  const color = palette === 'natural'
+    ? interpolatedAnchorColor(NATURAL_ELEVATION_COLORS, heightMeters)
+    : elevationFillColor(heightMeters);
+  return contrastForColor(color);
+}
+
 const contrastContourExpression: ExpressionSpecification = [
   'step',
   ['to-number', ['get', 'ele']],
-  contrastContourColor(ELEVATION_FILL_COLORS_25[0][0]),
-  ...ELEVATION_FILL_COLORS_25.slice(1).flatMap(([height]) => [height, contrastContourColor(height)]),
+  contrastContourColor(ELEVATION_FILL_COLORS_25[0][0], 'vivid'),
+  ...ELEVATION_FILL_COLORS_25.slice(1).flatMap(([height]) => [height, contrastContourColor(height, 'vivid')]),
+];
+
+const naturalContrastContourExpression: ExpressionSpecification = [
+  'step',
+  ['to-number', ['get', 'ele']],
+  contrastContourColor(ELEVATION_FILL_COLORS_25[0][0], 'natural'),
+  ...ELEVATION_FILL_COLORS_25.slice(1).flatMap(([height]) => [height, contrastContourColor(height, 'natural')]),
 ];
 
 export const highContrastContourColorExpression = contrastContourExpression;
+
+export function highContrastContourColorExpressionForPalette(
+  palette: ElevationPalette = 'natural',
+): ExpressionSpecification {
+  return palette === 'vivid' ? contrastContourExpression : naturalContrastContourExpression;
+}
 const contourExpressionCache = new Map<number, ExpressionSpecification>();
 
 export function contourColorExpressionForInterval(interval: number): ExpressionSpecification {

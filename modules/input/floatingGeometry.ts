@@ -16,8 +16,20 @@ export function searchViewport() {
   const top = v?.offsetTop ?? 0, left = v?.offsetLeft ?? 0;
   const keyboard = (navigator as Navigator & { virtualKeyboard?: EventTarget & { boundingRect: DOMRectReadOnly } }).virtualKeyboard;
   const rect = keyboard?.boundingRect;
-  const bottom = Math.min(top + (v?.height ?? innerHeight), rect && rect.height > 0 ? rect.top : Infinity);
-  return { top, left, width: v?.width ?? innerWidth, height: Math.max(0, bottom - top) };
+  let cssVisualHeight = 0;
+  if (typeof document !== 'undefined' && document.documentElement) {
+    const raw = document.documentElement.style?.getPropertyValue?.('--shantu-visual-height') ?? '';
+    const parsed = Number.parseFloat(raw);
+    if (Number.isFinite(parsed) && parsed > 0) cssVisualHeight = parsed;
+  }
+  const heightCandidates = [
+    v?.height,
+    typeof innerHeight === 'number' ? innerHeight : window.innerHeight,
+    cssVisualHeight || undefined,
+  ].filter((value): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0);
+  const visibleHeight = heightCandidates.length ? Math.min(...heightCandidates) : 0;
+  const bottom = Math.min(top + visibleHeight, rect && rect.height > 0 ? rect.top : Infinity);
+  return { top, left, width: v?.width ?? (typeof innerWidth === 'number' ? innerWidth : window.innerWidth), height: Math.max(0, bottom - top) };
 }
 export function observeSearchViewport(update: () => void) {
   const keyboard = (navigator as Navigator & { virtualKeyboard?: EventTarget }).virtualKeyboard;

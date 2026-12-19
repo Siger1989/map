@@ -24,8 +24,9 @@ export function parseLayerPreferences(raw: string | null, fallback: LayerSetting
     if (envelope.version !== 1 || !envelope.layers || typeof envelope.layers !== 'object' || Array.isArray(envelope.layers)) return null;
     const value = envelope.layers as Record<string, unknown>;
     const result = normalizeLayerPreferences(fallback);
-    const booleans = ['terrain', 'satellite', 'offlineBasemap', 'tiandituBoundaries', 'contours', 'outdoorContours', 'elevationColors', 'geology', 'roads', 'labels'] as const;
+    const booleans = ['terrain', 'atmosphericHaze', 'microHillshade', 'satellite', 'offlineBasemap', 'tiandituBoundaries', 'contours', 'outdoorContours', 'elevationColors', 'geology', 'roads', 'labels'] as const;
     for (const key of booleans) if (typeof value[key] === 'boolean') Object.assign(result, { [key]: value[key] });
+    if (value.elevationPalette === 'natural' || value.elevationPalette === 'vivid') result.elevationPalette = value.elevationPalette;
     if (value.satelliteProvider === 'sentinel' || value.satelliteProvider === 'tianditu') result.satelliteProvider = value.satelliteProvider;
     if (value.tiandituBase === 'vec' || value.tiandituBase === 'img' || value.tiandituBase === 'ter') result.tiandituBase = value.tiandituBase;
     if (['auto', 'cva', 'cia', 'cta', 'vector', 'none'].includes(String(value.tiandituLabels))) result.tiandituLabels = value.tiandituLabels as LayerSettings['tiandituLabels'];

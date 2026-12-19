@@ -28,46 +28,201 @@ internal object NativeReactGlassPolicy {
     fun blur(source: IntArray, width: Int, height: Int, radius: Int): IntArray {
         require(width > 0 && height > 0 && source.size == width * height)
         if (radius <= 0) return source.copyOf()
-        val r = radius.coerceAtMost(32)
-        var pixels = IntArray(source.size) { index ->
-            val c = source[index]; val a = c ushr 24
-            (a shl 24) or ((((c ushr 16) and 255) * a / 255) shl 16) or
-                ((((c ushr 8) and 255) * a / 255) shl 8) or ((c and 255) * a / 255)
-        }
+        val output = IntArray(source.size)
         val scratch = IntArray(source.size)
-        repeat(3) {
-            box(pixels, scratch, width, height, r, true)
-            box(scratch, pixels, width, height, r, false)
-        }
-        for (i in pixels.indices) {
-            val c = pixels[i]; val a = c ushr 24
-            pixels[i] = if (a == 0) 0 else (a shl 24) or
-                (((((c ushr 16) and 255) * 255 / a).coerceAtMost(255)) shl 16) or
-                (((((c ushr 8) and 255) * 255 / a).coerceAtMost(255)) shl 8) or
-                (((c and 255) * 255 / a).coerceAtMost(255))
-        }
-        return pixels
+        blurInto(source, width, height, radius, output, scratch)
+        return output
     }
 
-    private fun box(source: IntArray, output: IntArray, width: Int, height: Int, radius: Int, horizontal: Boolean) {
-        val lines = if (horizontal) height else width
-        val length = if (horizontal) width else height
+    /** Allocation-free blur entry for the single-threaded glass worker. Output is written to [output]. */
+    fun blurInto(
+        source: IntArray,
+        width: Int,
+        height: Int,
+        radius: Int,
+        output: IntArray,
+        scratch: IntArray,
+    ) {
+        val size = width * height
+        require(width > 0 && height > 0 && source.size >= size && output.size >= size && scratch.size >= size)
+        if (radius <= 0) {
+            System.arraycopy(source, 0, output, 0, size)
+            return
+        }
+        val r = radius.coerceAtMost(32)
+        for (index in 0 until size) {
+            val c = source[index]
+            val a = c ushr 24
+            output[index] = if (a == 255) {
+                c
+            } else if (a == 0) {
+                0
+            } else {
+                (a shl 24) or ((((c ushr 16) and 255) * a / 255) shl 16) or
+                    ((((c ushr 8) and 255) * a / 255) shl 8) or ((c and 255) * a / 255)
+            }
+        }
+        repeat(3) {
+            boxHorizontal(output, scratch, width, height, r)
+            boxVertical(scratch, output, width, height, r)
+        }
+        for (i in 0 until size) {
+            val c = output[i]
+            val a = c ushr 24
+            output[i] = if (a == 0) {
+                0
+            } else if (a == 255) {
+                c
+            } else {
+                (a shl 24) or
+                    (((((c ushr 16) and 255) * 255 / a).coerceAtMost(255)) shl 16) or
+                    (((((c ushr 8) and 255) * 255 / a).coerceAtMost(255)) shl 8) or
+                    (((c and 255) * 255 / a).coerceAtMost(255))
+            }
+        }
+    }
+
+    private fun boxHorizontal(source: IntArray, output: IntArray, width: Int, height: Int, radius: Int) {
         val count = radius * 2 + 1
-        fun index(line: Int, position: Int) = if (horizontal) line * width + position else position * width + line
-        for (line in 0 until lines) {
+        // 21-bit fixed-point reciprocal is bit-identical to integer division (sum / count)
+        // for every sum in [0, 255 * 65] and count in [1, 65], eliminating 4 divisions per pixel.
+        val invCount = ((1L shl 21) + count - 1) / count
+        val lastX = width - 1
+        for (y in 0 until height) {
+            val rowBase = y * width
             var a = 0; var r = 0; var g = 0; var b = 0
             for (p in -radius..radius) {
-                val c = source[index(line, p.coerceIn(0, length - 1))]
+                val c = source[rowBase + p.coerceIn(0, lastX)]
                 a += c ushr 24; r += (c ushr 16) and 255; g += (c ushr 8) and 255; b += c and 255
             }
-            for (position in 0 until length) {
-                output[index(line, position)] = ((a / count) shl 24) or ((r / count) shl 16) or ((g / count) shl 8) or (b / count)
-                val remove = source[index(line, (position - radius).coerceIn(0, length - 1))]
-                val add = source[index(line, (position + radius + 1).coerceIn(0, length - 1))]
-                a += (add ushr 24) - (remove ushr 24)
-                r += ((add ushr 16) and 255) - ((remove ushr 16) and 255)
-                g += ((add ushr 8) and 255) - ((remove ushr 8) and 255)
-                b += (add and 255) - (remove and 255)
+            val fastEnd = width - radius - 1
+            if (radius < fastEnd) {
+                for (x in 0 until radius) {
+                    output[rowBase + x] = ((((a * invCount) ushr 21).toInt()) shl 24) or
+                        ((((r * invCount) ushr 21).toInt()) shl 16) or
+                        ((((g * invCount) ushr 21).toInt()) shl 8) or
+                        (((b * invCount) ushr 21).toInt())
+                    val remove = source[rowBase]
+                    val add = source[rowBase + x + radius + 1]
+                    a += (add ushr 24) - (remove ushr 24)
+                    r += ((add ushr 16) and 255) - ((remove ushr 16) and 255)
+                    g += ((add ushr 8) and 255) - ((remove ushr 8) and 255)
+                    b += (add and 255) - (remove and 255)
+                }
+                for (x in radius until fastEnd) {
+                    output[rowBase + x] = ((((a * invCount) ushr 21).toInt()) shl 24) or
+                        ((((r * invCount) ushr 21).toInt()) shl 16) or
+                        ((((g * invCount) ushr 21).toInt()) shl 8) or
+                        (((b * invCount) ushr 21).toInt())
+                    val remove = source[rowBase + x - radius]
+                    val add = source[rowBase + x + radius + 1]
+                    a += (add ushr 24) - (remove ushr 24)
+                    r += ((add ushr 16) and 255) - ((remove ushr 16) and 255)
+                    g += ((add ushr 8) and 255) - ((remove ushr 8) and 255)
+                    b += (add and 255) - (remove and 255)
+                }
+                for (x in fastEnd until width) {
+                    output[rowBase + x] = ((((a * invCount) ushr 21).toInt()) shl 24) or
+                        ((((r * invCount) ushr 21).toInt()) shl 16) or
+                        ((((g * invCount) ushr 21).toInt()) shl 8) or
+                        (((b * invCount) ushr 21).toInt())
+                    val remove = source[rowBase + (x - radius).coerceIn(0, lastX)]
+                    val add = source[rowBase + lastX]
+                    a += (add ushr 24) - (remove ushr 24)
+                    r += ((add ushr 16) and 255) - ((remove ushr 16) and 255)
+                    g += ((add ushr 8) and 255) - ((remove ushr 8) and 255)
+                    b += (add and 255) - (remove and 255)
+                }
+            } else {
+                for (x in 0 until width) {
+                    output[rowBase + x] = ((((a * invCount) ushr 21).toInt()) shl 24) or
+                        ((((r * invCount) ushr 21).toInt()) shl 16) or
+                        ((((g * invCount) ushr 21).toInt()) shl 8) or
+                        (((b * invCount) ushr 21).toInt())
+                    val remove = source[rowBase + (x - radius).coerceIn(0, lastX)]
+                    val add = source[rowBase + (x + radius + 1).coerceIn(0, lastX)]
+                    a += (add ushr 24) - (remove ushr 24)
+                    r += ((add ushr 16) and 255) - ((remove ushr 16) and 255)
+                    g += ((add ushr 8) and 255) - ((remove ushr 8) and 255)
+                    b += (add and 255) - (remove and 255)
+                }
+            }
+        }
+    }
+
+    private fun boxVertical(source: IntArray, output: IntArray, width: Int, height: Int, radius: Int) {
+        val count = radius * 2 + 1
+        val invCount = ((1L shl 21) + count - 1) / count
+        val lastY = height - 1
+        val lastRowOffset = lastY * width
+        val fastEnd = height - radius - 1
+        for (x in 0 until width) {
+            var a = 0; var r = 0; var g = 0; var b = 0
+            for (p in -radius..radius) {
+                val c = source[p.coerceIn(0, lastY) * width + x]
+                a += c ushr 24; r += (c ushr 16) and 255; g += (c ushr 8) and 255; b += c and 255
+            }
+            if (radius < fastEnd) {
+                var outIdx = x
+                var addIdx = (radius + 1) * width + x
+                for (y in 0 until radius) {
+                    output[outIdx] = ((((a * invCount) ushr 21).toInt()) shl 24) or
+                        ((((r * invCount) ushr 21).toInt()) shl 16) or
+                        ((((g * invCount) ushr 21).toInt()) shl 8) or
+                        (((b * invCount) ushr 21).toInt())
+                    val remove = source[x]
+                    val add = source[addIdx]
+                    a += (add ushr 24) - (remove ushr 24)
+                    r += ((add ushr 16) and 255) - ((remove ushr 16) and 255)
+                    g += ((add ushr 8) and 255) - ((remove ushr 8) and 255)
+                    b += (add and 255) - (remove and 255)
+                    outIdx += width
+                    addIdx += width
+                }
+                var remIdx = x
+                for (y in radius until fastEnd) {
+                    output[outIdx] = ((((a * invCount) ushr 21).toInt()) shl 24) or
+                        ((((r * invCount) ushr 21).toInt()) shl 16) or
+                        ((((g * invCount) ushr 21).toInt()) shl 8) or
+                        (((b * invCount) ushr 21).toInt())
+                    val remove = source[remIdx]
+                    val add = source[addIdx]
+                    a += (add ushr 24) - (remove ushr 24)
+                    r += ((add ushr 16) and 255) - ((remove ushr 16) and 255)
+                    g += ((add ushr 8) and 255) - ((remove ushr 8) and 255)
+                    b += (add and 255) - (remove and 255)
+                    outIdx += width
+                    remIdx += width
+                    addIdx += width
+                }
+                for (y in fastEnd until height) {
+                    output[outIdx] = ((((a * invCount) ushr 21).toInt()) shl 24) or
+                        ((((r * invCount) ushr 21).toInt()) shl 16) or
+                        ((((g * invCount) ushr 21).toInt()) shl 8) or
+                        (((b * invCount) ushr 21).toInt())
+                    val remove = source[(y - radius).coerceIn(0, lastY) * width + x]
+                    val add = source[lastRowOffset + x]
+                    a += (add ushr 24) - (remove ushr 24)
+                    r += ((add ushr 16) and 255) - ((remove ushr 16) and 255)
+                    g += ((add ushr 8) and 255) - ((remove ushr 8) and 255)
+                    b += (add and 255) - (remove and 255)
+                    outIdx += width
+                }
+            } else {
+                var outIdx = x
+                for (y in 0 until height) {
+                    output[outIdx] = ((((a * invCount) ushr 21).toInt()) shl 24) or
+                        ((((r * invCount) ushr 21).toInt()) shl 16) or
+                        ((((g * invCount) ushr 21).toInt()) shl 8) or
+                        (((b * invCount) ushr 21).toInt())
+                    val remove = source[(y - radius).coerceIn(0, lastY) * width + x]
+                    val add = source[(y + radius + 1).coerceIn(0, lastY) * width + x]
+                    a += (add ushr 24) - (remove ushr 24)
+                    r += ((add ushr 16) and 255) - ((remove ushr 16) and 255)
+                    g += ((add ushr 8) and 255) - ((remove ushr 8) and 255)
+                    b += (add and 255) - (remove and 255)
+                    outIdx += width
+                }
             }
         }
     }

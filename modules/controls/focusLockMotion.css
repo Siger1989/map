@@ -1,6 +1,6 @@
 /* Focus lock changes business state immediately; this only animates the UI leaving view. */
 @media (prefers-reduced-motion: no-preference) {
-  .observatory.home-map > :not(.map-canvas):not(.global-focus-lock):not(.focus-live-data):not(.navigation-live-strip):not(.guidance-progress-rail):not(.route-weather-rail):not(.home-position-dock):not(.home-camera-control):not(.map-center-cursor):not(.guidance-card[data-cockpit='forward']) {
+  .observatory.home-map > :not(.map-canvas):not(.trip-map-overlay):not(.global-focus-lock):not(.focus-live-data):not(.navigation-live-strip):not(.guidance-progress-rail):not(.route-weather-rail):not(.home-position-dock):not(.home-camera-control):not(.map-center-cursor):not(.guidance-card[data-cockpit='forward']) {
     transition-property: opacity, translate, display;
     transition-duration: 210ms, 210ms, 210ms;
     transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1), cubic-bezier(0.22, 1, 0.36, 1), ease;
@@ -8,14 +8,14 @@
     transition-delay: var(--focus-lock-delay, 0ms);
   }
 
-  .observatory.home-map[data-focus-locked='true'] > :not(.map-canvas):not(.global-focus-lock):not(.focus-live-data):not(.navigation-live-strip):not(.guidance-progress-rail):not(.route-weather-rail):not(.home-position-dock):not(.home-camera-control):not(.map-center-cursor):not(.guidance-card[data-cockpit='forward']) {
+  .observatory.home-map[data-focus-locked='true'] > :not(.map-canvas):not(.trip-map-overlay):not(.global-focus-lock):not(.focus-live-data):not(.navigation-live-strip):not(.guidance-progress-rail):not(.route-weather-rail):not(.home-position-dock):not(.home-camera-control):not(.map-center-cursor):not(.guidance-card[data-cockpit='forward']) {
     opacity: 0;
     translate: var(--focus-lock-exit-x, 0px) var(--focus-lock-exit-y, 10px);
     pointer-events: none !important;
   }
 
   @starting-style {
-    .observatory.home-map > :not(.map-canvas):not(.global-focus-lock):not(.focus-live-data):not(.navigation-live-strip):not(.guidance-progress-rail):not(.route-weather-rail):not(.home-position-dock):not(.home-camera-control):not(.map-center-cursor):not(.guidance-card[data-cockpit='forward']) {
+    .observatory.home-map > :not(.map-canvas):not(.trip-map-overlay):not(.global-focus-lock):not(.focus-live-data):not(.navigation-live-strip):not(.guidance-progress-rail):not(.route-weather-rail):not(.home-position-dock):not(.home-camera-control):not(.map-center-cursor):not(.guidance-card[data-cockpit='forward']) {
       opacity: 0;
       translate: var(--focus-lock-exit-x, 0px) var(--focus-lock-exit-y, 10px);
     }

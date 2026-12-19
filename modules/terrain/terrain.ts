@@ -141,9 +141,10 @@ export function baseStyle(): StyleSpecification {
         type: 'hillshade',
         source: 'shading',
         paint: {
-          'hillshade-exaggeration': 0.25,
-          'hillshade-shadow-color': '#091e2c',
-          'hillshade-highlight-color': '#c9d7c5',
+          'hillshade-method': 'igor',
+          'hillshade-exaggeration': 0.42,
+          'hillshade-shadow-color': '#081b2e',
+          'hillshade-highlight-color': '#fff4d8',
           'hillshade-illumination-direction': 315,
         },
       },
@@ -234,8 +235,8 @@ export async function addContours(map: Map, interval: unknown = 30, alive = () =
     layout: { visibility: 'none' },
     paint: {
       'line-color': contourColorExpressionForInterval(state.interval),
-      'line-opacity': 0.8,
-      'line-width': ['case', ['>', ['get', 'level'], 0], 1.05, 0.45],
+      'line-opacity': ['case', ['>', ['get', 'level'], 0], 0.84, 0.36],
+      'line-width': ['case', ['>', ['get', 'level'], 0], 1.15, 0.45],
     },
   });
   map.addLayer({

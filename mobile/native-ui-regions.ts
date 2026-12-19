@@ -54,9 +54,32 @@ let cleanupCurrent: (() => void) | null = null;
 let disposeInstalled: (() => void) | null = null;
 let mapIdResolver: ((element: HTMLElement, index: number) => string) | undefined;
 
-function visibleRect(element: Element, interactive = false): Rect | null {
+function visibleRect(
+  element: Element,
+  interactive = false,
+  styleCache?: Map<Element, CSSStyleDeclaration>,
+  rectCache?: Map<Element, DOMRect>,
+): Rect | null {
   if (!(element instanceof HTMLElement || element instanceof SVGElement)) return null;
-  const style = getComputedStyle(element);
+  const getStyle = (node: Element): CSSStyleDeclaration => {
+    if (!styleCache) return getComputedStyle(node);
+    let cached = styleCache.get(node);
+    if (!cached) {
+      cached = getComputedStyle(node);
+      styleCache.set(node, cached);
+    }
+    return cached;
+  };
+  const getRect = (node: Element): DOMRect => {
+    if (!rectCache) return node.getBoundingClientRect();
+    let cached = rectCache.get(node);
+    if (!cached) {
+      cached = node.getBoundingClientRect();
+      rectCache.set(node, cached);
+    }
+    return cached;
+  };
+  const style = getStyle(element);
   const transparentFileInput = interactive && element instanceof HTMLInputElement && element.type === 'file';
   if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0 && !transparentFileInput || element.hasAttribute('hidden')) return null;
   if (interactive && (style.pointerEvents === 'none' || element.closest('[inert]'))) return null;
@@ -67,7 +90,7 @@ function visibleRect(element: Element, interactive = false): Rect | null {
     const colorInput = element.querySelector<HTMLInputElement>('input[type="color"]');
     if (!colorInput || colorInput.matches(':disabled') || colorInput.readOnly) return null;
   }
-  const r = element.getBoundingClientRect();
+  const r = getRect(element);
   const strokePadding = interactive && element instanceof SVGElement && element.matches(STROKE_HIT_SELECTOR)
     ? Math.max(4, (parseFloat(style.strokeWidth) || 8) / 2) : 0;
   let left = Math.max(0, r.left - strokePadding), top = Math.max(0, r.top - strokePadding);
@@ -75,22 +98,28 @@ function visibleRect(element: Element, interactive = false): Rect | null {
   let bottom = Math.min(document.documentElement.clientHeight, r.bottom + strokePadding);
   // Offscreen scroll rows must not intercept map touches outside their clipped panel.
   for (let parent = element.parentElement; parent; parent = parent.parentElement) {
-    const ancestorStyle = getComputedStyle(parent);
+    const ancestorStyle = getStyle(parent);
     if (ancestorStyle.display === 'none' || ancestorStyle.visibility === 'hidden' || Number(ancestorStyle.opacity) === 0 || parent.hasAttribute('hidden')) return null;
-    const bounds = parent.getBoundingClientRect();
-    if (/^(auto|scroll|hidden|clip)$/.test(ancestorStyle.overflowX)) {
-      left = Math.max(left, bounds.left); right = Math.min(right, bounds.right);
-    }
-    if (/^(auto|scroll|hidden|clip)$/.test(ancestorStyle.overflowY)) {
-      top = Math.max(top, bounds.top); bottom = Math.min(bottom, bounds.bottom);
+    if (/^(auto|scroll|hidden|clip)$/.test(ancestorStyle.overflowX) || /^(auto|scroll|hidden|clip)$/.test(ancestorStyle.overflowY)) {
+      const bounds = getRect(parent);
+      if (/^(auto|scroll|hidden|clip)$/.test(ancestorStyle.overflowX)) {
+        left = Math.max(left, bounds.left); right = Math.min(right, bounds.right);
+      }
+      if (/^(auto|scroll|hidden|clip)$/.test(ancestorStyle.overflowY)) {
+        top = Math.max(top, bounds.top); bottom = Math.min(bottom, bounds.bottom);
+      }
     }
   }
   if (![left, top, right, bottom].every(Number.isFinite) || right <= left || bottom <= top) return null;
   return { left, top, right, bottom };
 }
 
-function interactiveRects(element: Element): Rect[] {
-  const clip = visibleRect(element, true);
+function interactiveRects(
+  element: Element,
+  styleCache?: Map<Element, CSSStyleDeclaration>,
+  rectCache?: Map<Element, DOMRect>,
+): Rect[] {
+  const clip = visibleRect(element, true, styleCache, rectCache);
   if (!clip) return [];
   // Publish real stroke cells rather than the empty corners/center of the bounds.
   // A horizontal or vertical survey path also needs stroke padding before clipping
@@ -126,11 +155,14 @@ function stableMapId(element: HTMLElement, index: number): string {
   return index === 0 ? 'primary' : `map-${index + 1}`;
 }
 
-function regionKind(element: Element): Region['kind'] {
+function regionKind(element: Element, styleCache?: Map<Element, CSSStyleDeclaration>): Region['kind'] {
   if (element.matches(MODAL_SELECTOR) || element.closest(MODAL_SELECTOR)) return 'modal';
   if (element.matches('.maplibregl-marker,.maplibregl-popup,.object-gizmo-canvas .gizmo-hit,.object-gizmo-canvas .gizmo-hit-ring,.survey-hit-line,.photo-expand,[data-native-map-interactive]')) return 'overlay';
   const html = element as HTMLElement;
-  if (html.scrollHeight > html.clientHeight + 2 && /(auto|scroll)/.test(getComputedStyle(html).overflowY)) return 'scroll';
+  if (html.scrollHeight > html.clientHeight + 2) {
+    const style = styleCache?.get(html) ?? getComputedStyle(html);
+    if (/(auto|scroll)/.test(style.overflowY)) return 'scroll';
+  }
   return 'control';
 }
 
@@ -178,6 +210,21 @@ function applyNativeMapHostStyle(): () => void {
     body[data-native-map-host="true"] .observatory, body[data-native-map-host="true"] .map-canvas {
       background: transparent !important;
     }
+    html[data-native-map-host="true"], body[data-native-map-host="true"] {
+      user-select: none !important;
+      -webkit-user-select: none !important;
+      -webkit-touch-callout: none !important;
+    }
+    body[data-native-map-host="true"] input,
+    body[data-native-map-host="true"] textarea,
+    body[data-native-map-host="true"] [contenteditable="true"],
+    body[data-native-map-host="true"] .route-endpoint-value,
+    body[data-native-map-host="true"] .friends-code code,
+    body[data-native-map-host="true"] [data-selectable="true"] {
+      user-select: text !important;
+      -webkit-user-select: text !important;
+      -webkit-touch-callout: default !important;
+    }
     body[data-native-map-host="true"] [data-native-reticle-covered="true"] {
       visibility: hidden !important;
     }
@@ -208,26 +255,36 @@ function startPublisher(): void {
     if (!running || !transport || !nativeSession) return;
     const width = document.documentElement.clientWidth;
     const height = document.documentElement.clientHeight;
+    const styleCache = new Map<Element, CSSStyleDeclaration>();
+    const rectCache = new Map<Element, DOMRect>();
     const mapElements = Array.from(document.querySelectorAll<HTMLElement>(MAP_SELECTOR));
     const viewports: Viewport[] = mapElements.flatMap((element, index) => {
-      const rect = visibleRect(element);
+      const rect = visibleRect(element, false, styleCache, rectCache);
       return rect ? [{ ...rect, mapId: mapIdResolver?.(element, index) ?? stableMapId(element, index) }] : [];
     });
     const candidates = new Set<Element>(Array.from(document.querySelectorAll<Element>(INTERACTIVE_SELECTOR)));
     for (const element of Array.from(document.querySelectorAll<HTMLElement>('body *'))) {
-      const style = getComputedStyle(element);
-      if (element.scrollHeight > element.clientHeight + 2 && /(auto|scroll)/.test(style.overflowY)) candidates.add(element);
+      if (candidates.has(element)) continue;
+      if (typeof SVGElement !== 'undefined' && element instanceof SVGElement) continue;
+      if (!(element.scrollHeight > element.clientHeight + 2)) continue;
+      let style = styleCache.get(element);
+      if (!style) {
+        style = getComputedStyle(element);
+        styleCache.set(element, style);
+      }
+      if (/(auto|scroll)/.test(style.overflowY)) candidates.add(element);
     }
     const seen = new Set<Element>();
     const regions: Region[] = [];
     for (const element of candidates) {
       if (seen.has(element)) continue;
       seen.add(element);
-      const rectangles = interactiveRects(element);
+      const rectangles = interactiveRects(element, styleCache, rectCache);
       if (!rectangles.length) continue;
       const html = element as HTMLElement;
       const id = html.dataset.nativeUiId || html.id || `${element.tagName.toLowerCase()}-${regions.length}`;
-      rectangles.forEach((rect, index) => regions.push({ ...rect, id: `${id}:${index}`, kind: regionKind(element) }));
+      const kind = regionKind(element, styleCache);
+      rectangles.forEach((rect, index) => regions.push({ ...rect, id: `${id}:${index}`, kind }));
     }
     const glass = collectNativeGlassRegions();
     reticleOcclusion.update(glass.regions);

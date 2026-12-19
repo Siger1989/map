@@ -50,9 +50,9 @@
 .favorite-source-list > button > svg { flex: 0 0 auto; color: var(--ui-accent, #417d70); }
 .favorite-source-list > button > span:first-of-type {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
 }
 .favorite-source-list > button[aria-current='true'] { outline: 1px solid color-mix(in srgb, var(--ui-accent, #417d70) 50%, transparent); }
 .favorite-source-current { margin-left: auto; color: var(--ui-accent, #417d70); }

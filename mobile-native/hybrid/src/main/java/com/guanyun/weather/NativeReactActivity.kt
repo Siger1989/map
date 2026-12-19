@@ -7,14 +7,16 @@ import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.widget.FrameLayout
+import com.shantu.nativeapp.hybrid.NativeMapHostBridge
 import com.shantu.nativeapp.hybrid.NativeReactMapHost
 import com.shantu.nativeapp.hybrid.NativeReactOverlay
 import com.shantu.nativeapp.hybrid.NativeReactTouchRouter
 import com.shantu.nativeapp.map.NativeTileNetworkPool
+import com.shantu.nativeapp.vulkan.ShantuVulkanMapHost
 
 /** Keeps the existing Java system bridge and React UI; replaces only the map surface. */
 class NativeReactActivity : MainActivity() {
-    private var maps: NativeReactMapHost? = null
+    private var maps: NativeMapHostBridge? = null
     private var overlay: NativeReactOverlay? = null
     private var content: WebView? = null
     private var mapSurfaceRoot: FrameLayout? = null
@@ -22,6 +24,7 @@ class NativeReactActivity : MainActivity() {
     private var skyCamera: SkyCameraBridge? = null
     private var recordingSystem: RecordingSystemBridge? = null
     private var socialNotifications: SocialNotifications? = null
+    private var tripLinkage: TripLinkageBridge? = null
 
     override fun createContentRoot(): FrameLayout = object : FrameLayout(this) {
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -52,18 +55,26 @@ class NativeReactActivity : MainActivity() {
         overlay = NativeReactOverlay.create(content, mapRoot,
             NativeReactTouchRouter.MapTargetLookup { id -> maps?.mapTarget(id) },
             { id -> maps?.mapFrameSequence(id) })
-        maps = NativeReactMapHost(this, mapRoot, { json ->
+        val emitBridge: (String) -> Unit = { json ->
             runOnUiThread {
                 if (trustedForeground()) content.evaluateJavascript(
                     "window.dispatchEvent(new CustomEvent('shantu:native-map',{detail:$json}))", null)
             }
-        }, { trustedForeground() }, { command, payload ->
+        }
+        val globalBridge: (String, org.json.JSONObject) -> Boolean = { command, payload ->
             when (command) {
                 "uiRegions" -> { overlay?.handleUiRegions(payload); true }
                 "viewport" -> { overlay?.updateMapViewports(payload); true }
                 else -> false
             }
-        })
+        }
+        val useVulkan = runCatching { resources.getBoolean(com.shantu.nativeapp.R.bool.shantu_vulkan_engine) }.getOrDefault(false) &&
+            ShantuVulkanMapHost.isVulkanSupported()
+        maps = if (useVulkan) {
+            ShantuVulkanMapHost(this, mapRoot, emitBridge, { trustedForeground() }, globalBridge)
+        } else {
+            NativeReactMapHost(this, mapRoot, emitBridge, { trustedForeground() }, globalBridge)
+        }
         content.addJavascriptInterface(object {
             @JavascriptInterface fun inspectUiRegions(): String =
                 if (packageName == "com.shantu.hybridprobe") {
@@ -93,6 +104,10 @@ class NativeReactActivity : MainActivity() {
         recordingSystem = RecordingSystemBridge(this, content).also {
             content.addJavascriptInterface(it, RecordingSystemBridge.JS_NAME)
             if (intent?.action == RecordingTileService.ACTION_OPEN_RECORDING) it.requestOpenRecording()
+        }
+        tripLinkage = TripLinkageBridge(this, content).also {
+            content.addJavascriptInterface(it, TripLinkageBridge.JS_NAME)
+            it.acceptIntent(intent)
         }
     }
 
@@ -124,6 +139,7 @@ class NativeReactActivity : MainActivity() {
         socialNotifications?.accept(intent)
         if (trustedForeground()) content?.evaluateJavascript("window.dispatchEvent(new Event('shantu:chat-notification'))", null)
         if (intent.action == RecordingTileService.ACTION_OPEN_RECORDING) recordingSystem?.requestOpenRecording()
+        tripLinkage?.acceptIntent(intent)
     }
     override fun onPause() {
         socialNotifications?.pause()
@@ -139,6 +155,7 @@ class NativeReactActivity : MainActivity() {
         skyCamera?.onPermissionResult(requestCode, grantResults)
         floatingNavigation?.onRequestPermissionsResult(requestCode, permissions, grantResults)
         FloatingRecordingCoordinator.onRequestPermissionsResult(requestCode)
+        tripLinkage?.onRequestPermissionsResult(requestCode, grantResults)
     }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -155,6 +172,8 @@ class NativeReactActivity : MainActivity() {
         mapSurfaceRoot = null
         content?.removeJavascriptInterface("ShantuNativeMap")
         content?.removeJavascriptInterface(RecordingSystemBridge.JS_NAME); recordingSystem = null
+        tripLinkage?.close(); tripLinkage = null
+        content?.removeJavascriptInterface(TripLinkageBridge.JS_NAME)
         content?.removeJavascriptInterface(FloatingNavigationBridge.JS_NAME); content = null
         super.onDestroy()
     }

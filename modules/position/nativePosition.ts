@@ -23,8 +23,7 @@ export function canStartNativeStartupLocation(
   }
 }
 
-export function readNativePosition(raw: string, now = Date.now()) {
-  const state = JSON.parse(raw);
+function decodeNativePositionState(state: Record<string, any> | null | undefined, now = Date.now()) {
   let fix: PositionFix | null = null;
   if (state?.fix && ['gps', 'network'].includes(state.fix.source)) {
     const value = positionFix({
@@ -52,6 +51,10 @@ export function readNativePosition(raw: string, now = Date.now()) {
   };
 }
 
+export function readNativePosition(raw: string, now = Date.now()) {
+  return decodeNativePositionState(JSON.parse(raw), now);
+}
+
 /** The activity owns permission/lifecycle; the hook owns this foreground subscription. */
 export function watchNativePosition(
   bridge: NativePositionBridge,
@@ -61,16 +64,24 @@ export function watchNativePosition(
 ) {
   let previous = '',
     previousError = '',
+    lastRaw = '',
+    lastParsed: Record<string, any> | null = null,
     stopped = false;
   bridge.locate(mode);
   const update = () => {
     if (stopped) return;
     try {
       const raw = bridge.locationState();
+      // Reuse parsed snapshot across 250ms polls when bridge JSON is unchanged,
+      // while still evaluating timestamp freshness against Date.now().
+      if (raw !== lastRaw) {
+        lastParsed = JSON.parse(raw);
+        lastRaw = raw;
+      }
+      const state = lastParsed;
       // The UI command is asynchronous; ignore the previous mode's snapshot.
-      const state = JSON.parse(raw);
-      if (state.mode !== mode) return;
-      const result = readNativePosition(raw);
+      if (!state || state.mode !== mode) return;
+      const result = decodeNativePositionState(state);
       if (result.fix && raw !== previous) {
         onFix(result.fix);
         previous = raw;
@@ -80,6 +91,8 @@ export function watchNativePosition(
         previousError = result.error;
       }
     } catch {
+      lastRaw = '';
+      lastParsed = null;
       if (previousError !== '定位读取失败，请重新定位') {
         previousError = '定位读取失败，请重新定位';
         onError(previousError);

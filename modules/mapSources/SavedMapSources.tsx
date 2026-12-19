@@ -172,63 +172,73 @@ export function SavedMapSources({
                   >
                     <span className="saved-map-sources__name">{map.name}</span>
                   </button>
-                  {!isConfirming && <button
-                    className="saved-map-sources__favorite"
-                    type="button"
-                    aria-label={`${isFavorite ? '移出' : '加入'}常用：${map.name}`}
-                    aria-pressed={isFavorite}
-                    title={isFavorite ? '移出常用' : '加入常用'}
-                    disabled={busy}
-                    onClick={() => {
-                      const next = isFavorite ? favoriteKeys.filter(key => key !== favoriteKey) : [...favoriteKeys, favoriteKey];
-                      if (writeFavoriteSourceKeys(next)) {
-                        setFavoriteKeys(next);
-                        setFavoriteError(false);
-                      } else {
-                        setFavoriteError(true);
-                      }
-                    }}
-                  >{isFavorite ? '★' : '☆'}</button>}
-                  {isConfirming ? (
-                    <div className="saved-map-sources__confirm" aria-label={`确认移除${map.name}`}>
-                      <span>移除此图源？</span>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => {
-                          setConfirming('');
-                          onRemove(map.id);
-                        }}
-                      >
-                        确认
-                      </button>
-                      <button type="button" onClick={() => setConfirming('')}>
-                        取消
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      className="saved-map-sources__remove"
+                  <div className="saved-map-sources__actions">
+                    {!isConfirming && <button
+                      className="saved-map-sources__favorite"
+                      type="button"
+                      aria-label={`${isFavorite ? '移出' : '加入'}常用：${map.name}`}
+                      aria-pressed={isFavorite}
+                      title={isFavorite ? '移出常用' : '加入常用'}
+                      disabled={busy}
+                      onClick={() => {
+                        const next = isFavorite ? favoriteKeys.filter(key => key !== favoriteKey) : [...favoriteKeys, favoriteKey];
+                        if (writeFavoriteSourceKeys(next)) {
+                          setFavoriteKeys(next);
+                          setFavoriteError(false);
+                        } else {
+                          setFavoriteError(true);
+                        }
+                      }}
+                    >{isFavorite ? '★' : '☆'}</button>}
+                    {!isConfirming && onProbe && <button
+                      className="saved-map-sources__action"
+                      type="button"
+                      disabled={busy || (probingId !== '' && probingId !== map.id) || map.kind !== 'online'}
+                      onClick={async () => {
+                        if (probingId === map.id) { probeSerial.current++; activeProbe.current?.abort(); activeProbe.current = null; setProbingId(''); return; }
+                        const serial = ++probeSerial.current, controller = new AbortController();
+                        activeProbe.current = controller; setProbingId(map.id);
+                        try { const checked = await onProbe(map, controller.signal); if (serial === probeSerial.current) setHealthById(old => ({ ...old, [map.id]: checked })); }
+                        catch { if (serial === probeSerial.current) setHealthById(old => ({ ...old, [map.id]: { status: controller.signal.aborted ? 'cancelled' : 'unknown', message: controller.signal.aborted ? '图源测试已取消' : '图源测试未完成，具体网络原因未知', successes: 0, missing: 0, failures: 0, sampled: 0 } })); }
+                        finally { if (serial === probeSerial.current) { activeProbe.current = null; setProbingId(''); } }
+                      }}
+                    >{probingId === map.id ? '取消测试' : '测当前位置'}</button>}
+                    {!isConfirming && onSelectKeepView && !isSelected && Boolean(map.bounds) && <button
+                      className="saved-map-sources__action"
                       type="button"
                       disabled={busy}
-                      aria-label={`移除${map.name}`}
-                      onClick={() => setConfirming(map.id)}
-                    >
-                      移除
-                    </button>
-                  )}
-                  {(onProbe || onSelectKeepView) && <div className="saved-map-sources__health-actions">
-                    {onProbe && <button type="button" disabled={busy || (probingId !== '' && probingId !== map.id) || map.kind !== 'online'} onClick={async () => {
-                      if (probingId === map.id) { probeSerial.current++; activeProbe.current?.abort(); activeProbe.current = null; setProbingId(''); return; }
-                      const serial = ++probeSerial.current, controller = new AbortController();
-                      activeProbe.current = controller; setProbingId(map.id);
-                      try { const checked = await onProbe(map, controller.signal); if (serial === probeSerial.current) setHealthById(old => ({ ...old, [map.id]: checked })); }
-                      catch { if (serial === probeSerial.current) setHealthById(old => ({ ...old, [map.id]: { status: controller.signal.aborted ? 'cancelled' : 'unknown', message: controller.signal.aborted ? '图源测试已取消' : '图源测试未完成，具体网络原因未知', successes: 0, missing: 0, failures: 0, sampled: 0 } })); }
-                      finally { if (serial === probeSerial.current) { activeProbe.current = null; setProbingId(''); } }
-                    }}>{probingId === map.id ? '取消测试' : '测当前位置'}</button>}
-                    {onSelectKeepView && !isSelected && <button type="button" disabled={busy} onClick={() => onSelectKeepView(map)}>切换并保留视角</button>}
-                    {healthById[map.id] && <small role="status" data-health={healthById[map.id]!.status}>{healthById[map.id]!.sourceName ? `${healthById[map.id]!.sourceName}：` : ''}{healthById[map.id]!.message}{healthById[map.id]!.testedZoom !== undefined ? ` · z${healthById[map.id]!.testedZoom}` : ''}{healthById[map.id]!.elapsedMs !== undefined ? ` · ${(healthById[map.id]!.elapsedMs! / 1000).toFixed(1)} 秒` : ''}{healthById[map.id]!.testedAt ? ` · ${new Date(healthById[map.id]!.testedAt!).toLocaleTimeString()}` : ''}{healthById[map.id]!.scope === 'base-layer-only' ? ' · 仅测试 OVMAP 底层' : ''}</small>}
-                  </div>}
+                      onClick={() => onSelectKeepView(map)}
+                    >切换并保留视角</button>}
+                    {isConfirming ? (
+                      <div className="saved-map-sources__confirm" aria-label={`确认移除${map.name}`}>
+                        <span>移除此图源？</span>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setConfirming('');
+                            onRemove(map.id);
+                          }}
+                        >
+                          确认
+                        </button>
+                        <button type="button" onClick={() => setConfirming('')}>
+                          取消
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        className="saved-map-sources__remove"
+                        type="button"
+                        disabled={busy}
+                        aria-label={`移除${map.name}`}
+                        onClick={() => setConfirming(map.id)}
+                      >
+                        移除
+                      </button>
+                    )}
+                    {healthById[map.id] && <small className="saved-map-sources__health-status" role="status" data-health={healthById[map.id]!.status}>{healthById[map.id]!.sourceName ? `${healthById[map.id]!.sourceName}：` : ''}{healthById[map.id]!.message}{healthById[map.id]!.testedZoom !== undefined ? ` · z${healthById[map.id]!.testedZoom}` : ''}{healthById[map.id]!.elapsedMs !== undefined ? ` · ${(healthById[map.id]!.elapsedMs! / 1000).toFixed(1)} 秒` : ''}{healthById[map.id]!.testedAt ? ` · ${new Date(healthById[map.id]!.testedAt!).toLocaleTimeString()}` : ''}{healthById[map.id]!.scope === 'base-layer-only' ? ' · 仅测试 OVMAP 底层' : ''}</small>}
+                  </div>
                 </li>
               );
             })}

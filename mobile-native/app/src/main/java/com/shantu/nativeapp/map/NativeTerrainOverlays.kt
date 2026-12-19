@@ -77,6 +77,21 @@ internal object NativeTerrainOverlayMath {
         9_000 to rgb(0xaf, 0xc5, 0xdb),
     )
 
+    private val naturalAnchors = listOf(
+        -500 to rgb(0x1f, 0x3b, 0x40),
+        0 to rgb(0x2e, 0x51, 0x4a),
+        400 to rgb(0x45, 0x68, 0x52),
+        900 to rgb(0x62, 0x7c, 0x5c),
+        1_500 to rgb(0x82, 0x8b, 0x67),
+        2_200 to rgb(0x9c, 0x92, 0x72),
+        3_000 to rgb(0xa6, 0x8d, 0x74),
+        3_800 to rgb(0x96, 0x8a, 0x82),
+        4_500 to rgb(0xa9, 0xb1, 0xb8),
+        5_300 to rgb(0xd8, 0xe0, 0xe8),
+        6_200 to rgb(0xee, 0xf3, 0xf8),
+        9_000 to rgb(0xff, 0xff, 0xff),
+    )
+
     fun contourMinimumZoom(interval: Int): Int {
         require(interval in INTERVALS)
         return when (interval) { 30 -> 11; 50 -> 10; 100 -> 9; else -> 8 }
@@ -85,14 +100,20 @@ internal object NativeTerrainOverlayMath {
     fun elevationColor(heightMeters: Double, interval: Int): Int {
         require(heightMeters.isFinite() && interval in INTERVALS)
         val band = floor(heightMeters / interval) * interval
-        return paletteColor(band)
+        return paletteColor(band, anchors)
     }
 
     /** Fixed absolute-altitude fill bands stay stable when contour spacing changes with zoom. */
     fun elevationFillColor(heightMeters: Double): Int {
         require(heightMeters.isFinite())
         val band = floor(heightMeters / ELEVATION_FILL_STEP_METERS) * ELEVATION_FILL_STEP_METERS
-        return paletteColor(band)
+        return paletteColor(band, anchors)
+    }
+
+    /** Muted Swiss/alpine natural relief color for continuous elevation fills. */
+    fun naturalElevationFillColor(heightMeters: Double): Int {
+        require(heightMeters.isFinite())
+        return paletteColor(heightMeters, naturalAnchors)
     }
 
     /** Chooses pure black or white against the fill RGB using WCAG relative luminance. */
@@ -108,12 +129,12 @@ internal object NativeTerrainOverlayMath {
         return if (whiteContrast >= blackContrast) Color.WHITE else Color.BLACK
     }
 
-    private fun paletteColor(band: Double): Int {
-        val next = anchors.indexOfFirst { it.first > band }
-        if (next == 0) return anchors.first().second
-        if (next < 0) return anchors.last().second
-        val (low, from) = anchors[next - 1]
-        val (high, to) = anchors[next]
+    private fun paletteColor(band: Double, stops: List<Pair<Int, Int>> = anchors): Int {
+        val next = stops.indexOfFirst { it.first > band }
+        if (next == 0) return stops.first().second
+        if (next < 0) return stops.last().second
+        val (low, from) = stops[next - 1]
+        val (high, to) = stops[next]
         val t = ((band - low) / (high - low)).coerceIn(0.0, 1.0)
         val red = mix(Color.red(from), Color.red(to), t)
         val green = mix(Color.green(from), Color.green(to), t)

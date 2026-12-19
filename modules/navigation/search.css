@@ -684,3 +684,11 @@ html[data-ui-theme] .floating-search[data-search-owner='place']:has(.place-searc
   .place-search-options-bar select { max-width: 76px; }
   .floating-search .place-search-heading-actions > .place-search-filter-toggle { min-width: 48px; }
 }
+html[data-shantu-keyboard='open'] .floating-search[data-search-owner='route'] {
+  padding: 6px 8px;
+}
+@media (max-height: 580px) {
+  .floating-search[data-search-owner='route'] {
+    padding: 6px 8px;
+  }
+}

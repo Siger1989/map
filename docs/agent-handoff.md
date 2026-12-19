@@ -1,6 +1,15 @@
 # 山兔交接记录
 
-更换 agent 时先读 [接手交接](../HANDOFF.md)，其中记录了当前工作树、时间戳预览、私人 APK 和待验收事项。本页保留各轮历史。
+更换 agent 时先读 [接手交接](../HANDOFF.md)（已更新至 2026-12-19），其中记录了当前未提交工作树、双引擎并行架构、最新私人 APK、构建方法与待验收事项。本页保留各轮历史。
+
+## 2026-12-19 · 0.2.252–0.2.256-neo 与 Vulkan 1.1 独立引擎线（0.2.256–0.2.258）阶段交接
+
+本轮核对 `D:/山兔地图` 实际工作区与产物，补齐 12-06 至 12-16 的完整进度与交接文档（未改动业务代码，未升版/打包/提交推送）：
+
+- **工作区现状**：`HEAD` 仍为 `d6f5704e`（`0.2.251-neo`），本机工作区累积 51 个已修改文件及多个新增模块，涵盖两阶段未提交成果：
+  1. **稳定 WorldWind 混合线（`0.2.252-neo` → `0.2.256-neo`，2026-12-13~14）**：行程联动（离线机场/车站解析 + 3D 航线/高铁流光轨 + `TripLinkageBridge.kt`）、主图视觉与缓存/拆包性能优化、3D 天空与「日月观星」1:1 天文同步、地球轨道昼夜晨昏线与 NASA 城市夜灯、路线搜索防输入法遮挡、方向箭头手动调角度仅保留倾斜度并在移动后自动回正。最新稳定包为 `.openai/final256-neo/Shantu-0.2.256-oldengine-neo.apk`（构建号 263，SHA-256 `9e0f2703…`）。
+  2. **自研 C++17 + Vulkan 1.1 引擎线（`0.2.256`–`0.2.258-vulkan`，2026-12-16）**：新增 `NativeMapHostBridge.kt` 统一宿主协议，新增 `mobile-native/vulkan-engine/`（C++17 + Vulkan 1.1 + 5 套 GLSL 450 着色器 + HDR/CAS/Reversed-Z/CDLOD 49×49）与 `mobile-native/app/src/main/java/com/shantu/nativeapp/vulkan/`（`ShantuVulkanMapHost`、`ShantuVulkanController`、`VulkanFastTileHttp`），通过 `-PvulkanEngine=true` 独立包名 `com.shantu.vulkan` 与旧引擎共存，零 UI 改动复用全部 React 界面与 39 项私有图源。最新测试包为 `.openai/vulkan-0.2.258/Shantu-0.2.258-vulkan.apk`（`168,480,002` B，SHA-256 `3168d0bf…`）。
+- **接手重点**：先分批清理提交本机未提交源码（排除 `.agents/`、`.stitch/`、`tests/jilin1-source-preparation.test.mjs` 及 `mobile-native/vulkan-engine/.spv_build/`），再跟进 OPPO 真机对比实测 `0.2.256-neo` 与 `0.2.258-vulkan`，并修复既有的 `NativeBridgeCameraScaleTest.kt` / `NativeCollectionTransformTest.kt` 单测编译债。完整说明与命令清单见 [HANDOFF.md](../HANDOFF.md)。
 
 ## 2026-12-06 · 0.2.251-neo 跨品牌防冻结指引与冻结自愈
 

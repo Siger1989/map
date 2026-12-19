@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { AppearanceProvider } from '../modules/appearance/AppearanceProvider';
 import { installLayoutCompatibility } from './compatibility';
+import { installUiTextSelectionGuard } from '../modules/input/preventUiTextSelect';
 import Home from '../app/page';
 import { LayoutCustomization } from '../modules/uiLayout/LayoutCustomization';
 import { installNativeUIRegions } from './native-ui-regions';
@@ -27,10 +28,12 @@ import '../modules/controls/outdoorSurfaces.css';
 import '../modules/controls/outdoorTheme.css';
 import '../modules/appearance/roundedSpring.css';
 import '../modules/appearance/neoTheme.css';
+import '../modules/trips/trips.css';
 import '../modules/controls/focusLockMotion.css';
 
 // The APK owns its local HTTPS asset origin. No RSC server or development URL.
 installLayoutCompatibility();
+installUiTextSelectionGuard();
 installNativeUIRegions();
 installTrackArchiveStorage();
 createRoot(document.getElementById('root')!).render(

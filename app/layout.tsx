@@ -23,6 +23,7 @@ import '@/modules/controls/outdoorSurfaces.css';
 import '@/modules/controls/outdoorTheme.css';
 import '@/modules/appearance/roundedSpring.css';
 import '@/modules/appearance/neoTheme.css';
+import '@/modules/trips/trips.css';
 import '@/modules/controls/focusLockMotion.css';
 export const viewport: Viewport = {
   width: 'device-width',

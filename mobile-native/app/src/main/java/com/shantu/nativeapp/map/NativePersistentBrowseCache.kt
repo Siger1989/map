@@ -10,6 +10,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 /** Durable cache for ordinary map browsing. This is separate from temporary HTTP cache and offline packages. */
 internal class NativePersistentBrowseCache(
@@ -25,7 +28,8 @@ internal class NativePersistentBrowseCache(
 
     private val root = File(context.applicationContext.filesDir, CACHE_DIRECTORY)
     private val tilesRoot = File(root, "tiles")
-    private val lock = locks.computeIfAbsent(root.canonicalPath) { Any() }
+    private val rwLock = locks.computeIfAbsent(root.canonicalPath) { ReentrantReadWriteLock() }
+    private val pendingTouches = ConcurrentHashMap<TouchKey, Long>()
     private val helper = Index(context.applicationContext, File(root, "index.sqlite"))
     @Volatile private var closed = false
 
@@ -37,43 +41,85 @@ internal class NativePersistentBrowseCache(
 
     /** Capture before a network request and pass to write; a clear invalidates responses from older generations. */
     suspend fun generationToken(): Long? = ioOrNull("generationToken") {
-        synchronized(lock) { ensureOpen(); generation(helper.readableDatabase) }
+        rwLock.read { ensureOpen(); generation(helper.readableDatabase) }
     }
 
-    /** Disk work always runs on Dispatchers.IO. Stale bytes remain available when allowStale is true. */
+    /** Disk work always runs on Dispatchers.IO. Hot cache hits stay read-only and perform file I/O outside locks. */
     suspend fun read(url: String, allowStale: Boolean = true, cacheIdentity: String? = null): Entry? = ioOrNull("read") {
         val key = hash(cacheIdentity ?: url)
-        synchronized(lock) {
+        val lookup = rwLock.read {
             ensureOpen()
-            val db = helper.writableDatabase
-            drainDeletes(db)
+            val db = helper.readableDatabase
             val gen = generation(db)
             // Identity-aware callers first read the new permission-scoped key, then retain read-only
             // compatibility with entries saved by earlier releases under the URL hash.
             val currentRow = find(db, key, gen)
             val rowKey = if (currentRow != null) key else hash(url)
             val row = currentRow ?: (if (cacheIdentity != null) find(db, rowKey, gen) else null)
-                ?: return@synchronized null
-            val file = safeFile(row.path)
-            if (file == null || file.length() != row.size || row.size !in 1..MAX_TILE_BYTES) {
+                ?: return@read null
+            LookupResult(rowKey, gen, row, safeFile(row.path))
+        } ?: return@ioOrNull null
+
+        val file = lookup.file
+        val row = lookup.row
+        if (file == null || file.length() != row.size || row.size !in 1..MAX_TILE_BYTES) {
+            removeCorruptEntry(lookup.rowKey, lookup.gen, row)
+            return@ioOrNull null
+        }
+        val bytes = try { file.readBytes() } catch (_: Exception) { null }
+        if (bytes == null || bytes.size.toLong() != row.size) {
+            removeCorruptEntry(lookup.rowKey, lookup.gen, row)
+            return@ioOrNull null
+        }
+        val now = clock()
+        val age = now - row.savedAt
+        val fresh = age >= 0 && age <= ttlMillis
+        if (!fresh && !allowStale) return@ioOrNull null
+        recordTouch(lookup.rowKey, lookup.gen, now)
+        Entry(bytes, row.savedAt, fresh)
+    }
+
+    private fun removeCorruptEntry(rowKey: String, gen: Long, row: Row) {
+        rwLock.write {
+            if (closed) return@write
+            ensureOpen()
+            val db = helper.writableDatabase
+            if (generation(db) == gen) {
                 removeEntry(db, rowKey, gen, row)
-                drainDeletes(db)
-                return@synchronized null
+                pendingTouches.remove(TouchKey(rowKey, gen))
             }
-            val bytes = try { file.readBytes() } catch (_: Exception) { null }
-            if (bytes == null || bytes.size.toLong() != row.size) {
-                removeEntry(db, rowKey, gen, row)
-                drainDeletes(db)
-                return@synchronized null
+            drainDeletes(db)
+        }
+    }
+
+    private fun recordTouch(rowKey: String, gen: Long, now: Long) {
+        pendingTouches.merge(TouchKey(rowKey, gen), now, ::maxOf)
+        if (pendingTouches.size >= TOUCH_FLUSH_THRESHOLD) {
+            rwLock.write {
+                if (!closed) runCatching {
+                    val db = helper.writableDatabase
+                    db.beginTransaction()
+                    try {
+                        flushPendingTouches(db)
+                        db.setTransactionSuccessful()
+                    } finally { db.endTransaction() }
+                }
             }
-            val now = clock()
-            val age = now - row.savedAt
-            val fresh = age >= 0 && age <= ttlMillis
-            if (!fresh && !allowStale) return@synchronized null
-            ContentValues().apply { put("last_accessed", now) }.also {
-                db.update("entries", it, "url_hash=? AND generation=?", arrayOf(rowKey, gen.toString()))
-            }
-            Entry(bytes, row.savedAt, fresh)
+        }
+    }
+
+    private fun flushPendingTouches(db: SQLiteDatabase) {
+        if (pendingTouches.isEmpty()) return
+        val iterator = pendingTouches.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            val touchKey = entry.key
+            val accessedAt = entry.value
+            iterator.remove()
+            db.execSQL(
+                "UPDATE entries SET last_accessed=MAX(last_accessed,?) WHERE url_hash=? AND generation=?",
+                arrayOf<Any>(accessedAt, touchKey.key, touchKey.gen),
+            )
         }
     }
 
@@ -82,29 +128,29 @@ internal class NativePersistentBrowseCache(
         ioOrFalse("write") {
             if (bytes.isEmpty() || bytes.size.toLong() > MAX_TILE_BYTES || bytes.size.toLong() > maxBytes) return@ioOrFalse false
             val key = hash(cacheIdentity ?: url)
-            synchronized(lock) {
+            rwLock.write {
                 ensureOpen()
                 val db = helper.writableDatabase
                 drainDeletes(db)
                 val gen = generation(db)
-                if (generationToken != null && generationToken != gen) return@synchronized false
+                if (generationToken != null && generationToken != gen) return@write false
                 if (!tilesRoot.exists() && !tilesRoot.mkdirs()) {
                     reportCacheFailure("write", "StorageUnavailable")
-                    return@synchronized false
+                    return@write false
                 }
                 if (tilesRoot.usableSpace - bytes.size < minFreeBytes) {
                     reportCacheFailure("write", "InsufficientSpace")
-                    return@synchronized false
+                    return@write false
                 }
                 val rel = "tiles/$gen/${key.take(2)}/$key-${java.util.UUID.randomUUID()}.tile"
-                val file = safeFile(rel) ?: return@synchronized false
+                val file = safeFile(rel) ?: return@write false
                 val atomic = AtomicFile(file)
                 var committed = false
                 try {
                     file.parentFile?.let {
                         if (!it.exists() && !it.mkdirs()) {
                             reportCacheFailure("write", "StorageUnavailable")
-                            return@synchronized false
+                            return@write false
                         }
                     }
                     // A committed pending-delete marker makes a crash during atomic file creation
@@ -121,6 +167,7 @@ internal class NativePersistentBrowseCache(
                         if (generation(db) != gen || (generationToken != null && generationToken != gen)) {
                             throw IllegalStateException("cache generation changed")
                         }
+                        flushPendingTouches(db)
                         var projected = totalBytes(db) - (old?.size ?: 0L) + bytes.size
                         if (projected > maxBytes) {
                             db.rawQuery(
@@ -165,8 +212,9 @@ internal class NativePersistentBrowseCache(
 
     /** Advances generation before clearing rows. In-flight writes carrying an earlier token are rejected. */
     suspend fun clear(): Long? = ioOrNull("clear") {
-        synchronized(lock) {
+        rwLock.write {
             ensureOpen()
+            pendingTouches.clear()
             val db = helper.writableDatabase
             val oldGeneration = generation(db)
             val next = oldGeneration + 1
@@ -187,17 +235,30 @@ internal class NativePersistentBrowseCache(
     }
 
     suspend fun stats(): Stats? = ioOrNull("stats") {
-        synchronized(lock) {
+        rwLock.read {
             ensureOpen()
-            val db = helper.writableDatabase
+            val db = helper.readableDatabase
             val gen = generation(db)
             Stats(totalBytes(db), countEntries(db, gen), maxBytes, gen)
         }
     }
 
     override fun close() {
-        synchronized(lock) {
-            if (!closed) { closed = true; helper.close() }
+        rwLock.write {
+            if (!closed) {
+                if (pendingTouches.isNotEmpty()) {
+                    runCatching {
+                        val db = helper.writableDatabase
+                        db.beginTransaction()
+                        try {
+                            flushPendingTouches(db)
+                            db.setTransactionSuccessful()
+                        } finally { db.endTransaction() }
+                    }
+                }
+                closed = true
+                helper.close()
+            }
         }
     }
 
@@ -228,6 +289,8 @@ internal class NativePersistentBrowseCache(
     }
 
     private data class Row(val path: String, val size: Long, val savedAt: Long)
+    private data class LookupResult(val rowKey: String, val gen: Long, val row: Row, val file: File?)
+    private data class TouchKey(val key: String, val gen: Long)
     private fun find(db: SQLiteDatabase, key: String, gen: Long): Row? = db.rawQuery(
         "SELECT relative_path,size,saved_at FROM entries WHERE url_hash=? AND generation=?", arrayOf(key, gen.toString())
     ).use { if (it.moveToFirst()) Row(it.getString(0), it.getLong(1), it.getLong(2)) else null }
@@ -290,7 +353,8 @@ internal class NativePersistentBrowseCache(
         const val DEFAULT_TTL_MILLIS = 24L * 60 * 60 * 1000
         const val DEFAULT_MIN_FREE_BYTES = 256L * 1024 * 1024
         const val MAX_TILE_BYTES = 4L * 1024 * 1024
-        val locks = ConcurrentHashMap<String, Any>()
+        const val TOUCH_FLUSH_THRESHOLD = 64
+        val locks = ConcurrentHashMap<String, ReentrantReadWriteLock>()
         fun hash(url: String): String = sha256Hex(url.toByteArray(Charsets.UTF_8))
     }
 }

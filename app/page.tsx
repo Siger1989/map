@@ -9,8 +9,6 @@ import { cachePackagePreview } from '@/modules/outdoor/cachePackagePreview';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MapSourceHealthResult } from '@/modules/mapSources/health';
 import { drawingMapProjection } from '@/modules/mapComparison/drawingMapProjection';
-import { AboutPanel } from '@/modules/help/AboutPanel';
-import { AppearanceSettings } from '@/modules/appearance/AppearanceSettings';
 import { PRODUCT_NAME } from '@/config/product';
 import { TextSuggestions } from '@/modules/input/SmartText';
 import { requestAppBack } from '@/modules/input/appBack';
@@ -19,39 +17,31 @@ import { useMapSources } from '@/modules/mapSources/useMapSources';
 import { settingsForBasemapSource, sourcePanelSettings } from '@/modules/mapSources/selection';
 import { readRasterDatums } from '@/modules/mapSources/coordinates';
 import { readContourInterval, saveContourInterval } from '@/modules/terrain/contourInterval';
-import { RouteImportDialog } from '@/modules/dataTransfer/RouteImportDialog';
 import { useIncomingRoute } from '@/modules/dataTransfer/useIncomingRoute';
 import { IncomingPlacePrompt } from '@/modules/incomingPlace/IncomingPlacePrompt';
-import {
-  MapSourcesPanel,
-  type MapSourcesNavigation,
-} from '@/modules/mapSources/MapSourcesPanel';
+import type { MapSourcesNavigation } from '@/modules/mapSources/MapSourcesPanel';
 import { useTripPhotos } from '@/modules/photos/useTripPhotos';
-import { PhotoPanel } from '@/modules/photos/PhotoPanel';
-import { GpsPhotoPanel } from '@/modules/photos/GpsPhotoPanel';
 import { saveGpsPhotoMarkers } from '@/modules/photos/saveGpsMarkers';
 import { focusGpsPhotoMarkers } from '@/modules/photos/focusGpsMarkers';
 import { useRecordingTracks } from '@/modules/outdoor/useRecordingTracks';
 import { composeTrackOverlay } from '@/modules/workbench/trackOverlay';
-import { PhotoViewer } from '@/modules/photos/PhotoViewer';
 import { useMapFocusLock, type CameraSnapshot } from '@/modules/controls/useMapFocusLock';
 import { useScreenAwake } from '@/modules/position/useScreenAwake';
 import { useRecording } from '@/modules/outdoor/useRecording';
 import { OPEN_RECORDING_EVENT, recordingSystem } from '@/modules/outdoor/recordingSystem';
-import { OutdoorPanel } from '@/modules/outdoor/OutdoorPanel';
-import { RouteCachePanel } from '@/modules/outdoor/RouteCachePanel';
 import { OfflineMapProgressPrompt } from '@/modules/outdoor/OfflineMapProgressPrompt';
 import { OfflineModePrompt } from '@/modules/outdoor/OfflineModePrompt';
 import { selectOfflineMapProgressTask } from '@/modules/outdoor/offlineTaskState';
 import { useOffline } from '@/modules/outdoor/useOffline';
 import { useOfflineMapMode } from '@/modules/outdoor/useOfflineMapMode';
-import { ReturnPanel } from '@/modules/returnHome/ReturnPanel';
 import { RecordingQuickAction } from '@/modules/outdoor/RecordingQuickAction';
 import { isDesktopShell } from '@/modules/platform/desktop';
 import { TerrainMap, type MapHandle } from '@/modules/map/TerrainMap';
 import { MapComparisonHost, type ComparisonSession } from '@/modules/mapComparison/MapComparisonHost';
-import { TerrainPrintPanel } from '@/modules/terrainPrint/TerrainPrintPanel';
 import { TerrainPrintSelectionOverlay, useTerrainPrintSelection } from '@/modules/terrainPrint/selection';
+import { TripMapOverlay } from '@/modules/trips/TripMapOverlay';
+import { useTrips } from '@/modules/trips/useTrips';
+import type { TripRecord } from '@/modules/trips/types';
 import { saveTerrainPrintModel } from '@/modules/terrainPrint/modelStore';
 import { selectPrintTracks, type PrintTrack } from '@/modules/terrainPrint/printTracks';
 import { draftTrackRenderItem, savedTrackRenderItem, trackLineFeatures } from '@/modules/tracks/trackFeatures';
@@ -67,7 +57,6 @@ import { RouteNameInput } from '@/modules/navigation/RouteNameInput';
 import { RouteStyleQuickControls } from '@/modules/navigation/RouteStyleQuickControls';
 import { defaultRouteName } from '@/modules/navigation/routeName';
 import { samePlannedRoute } from '@/modules/navigation/routeVisibility';
-import { PlaceShare } from '@/modules/placeShare/PlaceShare';
 import { copyAndOpenPlaceNavigation } from '@/modules/placeShare/delivery';
 import { annotationSharePlace } from '@/modules/annotations/share';
 import { AnnotationCoordinateInfo } from '@/modules/annotations/AnnotationCoordinateInfo';
@@ -78,7 +67,6 @@ import { basemapConfiguration } from '@/modules/cartography/basemaps';
 import { usesSentinel, usesTianditu, SENTINEL_MAXZOOM, SENTINEL_NAME } from '@/modules/cartography/sentinel';
 import { tiandituBase, TIANDITU_LAYERS } from '@/modules/cartography/tianditu';
 import { ControlDock, type ControlPanel } from '@/modules/controls/ControlDock';
-import { FriendsPanel } from '@/modules/social/FriendsPanel';
 import { SocialRailButton } from '@/modules/social/SocialRailButton';
 import { chatNotifications, useHomeInbox } from '@/modules/social/useHomeInbox';
 import { readSocialProfile, SOCIAL_IDENTITY_CHANGED } from '@/modules/social/client';
@@ -89,7 +77,7 @@ import { SOCIAL_ROUTE_ID, socialRouteChoice, socialRouteOverlay, type SocialRout
 import '@/modules/social/home.css';
 import { fixTime, TeamLocationControl, TeamPanel, useTeammates } from '@/modules/social/teammates';
 import { INDUSTRY_TOOLS_ENABLED, mountIndustryToolsPanel, showIndustryToolsEntry } from '@/config/features';
-import { createIndustryToolsState, IndustryTools, type IndustryToolsState } from '@/modules/industry/IndustryTools';
+import type { IndustryToolsState } from '@/modules/industry/IndustryTools';
 import { MapActions } from '@/modules/controls/MapActions';
 import { CameraGizmo } from '@/modules/controls/CameraGizmo';
 import { RoutePanel } from '@/modules/navigation/RoutePanel';
@@ -106,8 +94,6 @@ import {
   shouldClearRouteDiagnostic,
   useGuidanceWorkflow,
 } from '@/modules/workbench/useGuidanceWorkflow';
-import { RouteShare } from '@/modules/routeShare/RouteShare';
-import { RouteQrReader } from '@/modules/routeShare/RouteQrReader';
 import type { DirectionMode, PositionFix } from '@/modules/position/types';
 import { coordinate, type Endpoint, type RoutePlace } from '@/modules/navigation/types';
 import { estimatedPlanningPosition, planningFix } from '@/modules/position/planningFix';
@@ -165,6 +151,7 @@ import { usePosition } from '@/modules/position/usePosition';
 import { reliableGpsCourse } from '@/modules/position/motionHeading';
 import { useMotionHeading } from '@/modules/position/useMotionHeading';
 import { canFollow, isPositionTracking, recordingPosition, positionZoom } from '@/modules/position/follow';
+import { realignPoseOnMove, recordManualPose, type ManualCameraPose } from '@/modules/position/manualPose';
 import { useFollowPosition } from '@/modules/position/useFollowPosition';
 import { useRouteDisplay } from '@/modules/routeDisplay/useRouteDisplay';
 import { RouteDisplaySettings } from '@/modules/routeDisplay/RouteDisplaySettings';
@@ -250,6 +237,24 @@ import {
 
 const JourneyViewer = lazy(() => import('@/modules/sky/JourneyViewer').then(module => ({default:module.JourneyViewer})));
 const SkyViewer = lazy(() => import('@/modules/sky/SkyViewer').then(module => ({ default: module.SkyViewer })));
+const AboutPanel = lazy(() => import('@/modules/help/AboutPanel').then(m => ({ default: m.AboutPanel })));
+const AppearanceSettings = lazy(() => import('@/modules/appearance/AppearanceSettings').then(m => ({ default: m.AppearanceSettings })));
+const RouteImportDialog = lazy(() => import('@/modules/dataTransfer/RouteImportDialog').then(m => ({ default: m.RouteImportDialog })));
+const MapSourcesPanel = lazy(() => import('@/modules/mapSources/MapSourcesPanel').then(m => ({ default: m.MapSourcesPanel })));
+const PhotoPanel = lazy(() => import('@/modules/photos/PhotoPanel').then(m => ({ default: m.PhotoPanel })));
+const GpsPhotoPanel = lazy(() => import('@/modules/photos/GpsPhotoPanel').then(m => ({ default: m.GpsPhotoPanel })));
+const PhotoViewer = lazy(() => import('@/modules/photos/PhotoViewer').then(m => ({ default: m.PhotoViewer })));
+const OutdoorPanel = lazy(() => import('@/modules/outdoor/OutdoorPanel').then(m => ({ default: m.OutdoorPanel })));
+const RouteCachePanel = lazy(() => import('@/modules/outdoor/RouteCachePanel').then(m => ({ default: m.RouteCachePanel })));
+const ReturnPanel = lazy(() => import('@/modules/returnHome/ReturnPanel').then(m => ({ default: m.ReturnPanel })));
+const TerrainPrintPanel = lazy(() => import('@/modules/terrainPrint/TerrainPrintPanel').then(m => ({ default: m.TerrainPrintPanel })));
+const PlaceShare = lazy(() => import('@/modules/placeShare/PlaceShare').then(m => ({ default: m.PlaceShare })));
+const FriendsPanel = lazy(() => import('@/modules/social/FriendsPanel').then(m => ({ default: m.FriendsPanel })));
+const IndustryTools = lazy(() => import('@/modules/industry/IndustryTools').then(m => ({ default: m.IndustryTools })));
+const RouteShare = lazy(() => import('@/modules/routeShare/RouteShare').then(m => ({ default: m.RouteShare })));
+const RouteQrReader = lazy(() => import('@/modules/routeShare/RouteQrReader').then(m => ({ default: m.RouteQrReader })));
+const TripsPanel = lazy(() => import('@/modules/trips/TripsPanel').then(m => ({ default: m.TripsPanel })));
+const createIndustryToolsState = (): IndustryToolsState => ({ selectedKind: 'section', byKind: {} });
 
 export default function Home() {
   const [skyJourney,setSkyJourney]=useState<import('@/modules/sky/journeyPlayback').SkyJourney|null>(null);
@@ -273,6 +278,13 @@ export default function Home() {
   }, []);
   const map = useRef<MapHandle>(null);
   const terrainPrint = useTerrainPrintSelection(map);
+  const focusTripOnMap = useCallback((trip: TripRecord) => {
+    const pts = [trip.from.coordinates, ...(trip.waypoints?.map((w) => w.coordinates) ?? []), trip.to.coordinates];
+    map.current?.fitRoute(pts);
+  }, []);
+  const trips = useTrips((imported) => {
+    focusTripOnMap(imported);
+  });
   const [initialTerrainModelId, setInitialTerrainModelId] = useState<string | null>(null);
   useEffect(() => {
     const focusCad = (event: Event) => {
@@ -793,7 +805,7 @@ export default function Home() {
           (!position.fix || recordingFix.timestamp >= position.fix.timestamp)
         ? recordingFix
         : position.fix;
-  const manualNavigationPose = useRef<{ pitch: number; bearing: number } | null>(null);
+  const manualNavigationPose = useRef<ManualCameraPose | null>(null);
   const manualAngleGesture = useRef(false);
   const motionHeading = useMotionHeading(cameraFix, guidance.active || position.direction === 'motion' || layers.outdoorContours === true);
   const directionHeading = position.direction === 'motion' ? motionHeading.heading : position.heading;
@@ -844,11 +856,27 @@ export default function Home() {
         skipNextFollowKey.current = '';
         return true;
       }
+      const realigned = !initial && manualNavigationPose.current?.bearing !== undefined;
+      if (realigned) {
+        manualNavigationPose.current = realignPoseOnMove(manualNavigationPose.current);
+      }
       if (guidance.active || layers.outdoorContours) {
         setNavigationViewNotice('');
         return followGuidanceCamera(coordinates, true, navigationCameraMode, initial);
       }
-      return map.current?.followPosition(coordinates, position.direction !== 'device' && position.direction !== 'motion') ?? false;
+      const alignHeading =
+        (position.direction === 'motion' || position.direction === 'device') &&
+        manualNavigationPose.current?.bearing === undefined &&
+        directionHeading !== null
+          ? directionHeading
+          : undefined;
+      return map.current?.followPosition(
+        coordinates,
+        realigned && alignHeading !== undefined && position.direction === 'motion'
+          ? true
+          : position.direction !== 'device' && position.direction !== 'motion',
+        alignHeading,
+      ) ?? false;
     },
   });
   const focusLock = useMapFocusLock({ map: () => map.current, following:follow.following, guiding:guidance.active, direction:position.direction,
@@ -1621,12 +1649,13 @@ export default function Home() {
   useEffect(() => {
     if (
       !guidance.active && !layers.outdoorContours &&
-      !manualNavigationPose.current &&
+      !manualAngleGesture.current &&
+      manualNavigationPose.current?.bearing === undefined &&
       (position.direction === 'device' || (position.direction === 'motion' && follow.following)) &&
       directionHeading !== null &&
       !follow.blocked
     )
-      map.current?.view(view.pitch, directionHeading, false);
+      map.current?.view(manualNavigationPose.current?.pitch ?? view.pitch, directionHeading, false);
   }, [guidance.active, layers.outdoorContours, position.direction, directionHeading, follow.following, follow.blocked]);
   const {
     savedNavigationError,
@@ -2711,7 +2740,7 @@ export default function Home() {
           positionNavigating={guidance.active && !!cameraFix}
           onBrowse={userBrowse}
           onManualRotate={() => { if (!follow.following) position.free(); }}
-          onManualView={pose => { manualNavigationPose.current = pose; }}
+          onManualView={pose => { manualNavigationPose.current = recordManualPose(manualNavigationPose.current, pose); }}
           annotations={mapAnnotations}
           roadSnapping={tracks.roadSnapping}
           nodeSnapping={tracks.snapping}
@@ -2955,18 +2984,27 @@ export default function Home() {
           }}
         />
         </MapComparisonHost>
+        {trips.layerVisible && trips.visibleTrips.length > 0 && !comparison && (
+          <TripMapOverlay
+            map={map}
+            trips={trips.visibleTrips}
+            selectedId={trips.selectedId}
+          />
+        )}
         {terrainPrint.open && <>
           <TerrainPrintSelectionOverlay map={map} selection={terrainPrint.selection} anchor={terrainPrint.anchor}
             previewListener={terrainPrint.previewListener} editable={terrainPrint.shape === null} onAdjust={terrainPrint.setSelection} />
-          <TerrainPrintPanel selection={terrainPrint.selection} picking={terrainPrint.shape !== null}
-            tracks={printTracks.paths} trackColors={printTracks.colors}
-            onPick={terrainPrint.pick} onCancelPick={terrainPrint.cancelPicking} onClose={terrainPrint.close}
-            onFavorite={async model => {
-              await saveTerrainPrintModel(model);
-              terrainPrint.close();
-              setInitialTerrainModelId(model.id);
-              setPanelPrepared('favorites');
-            }} />
+          <Suspense fallback={null}>
+            <TerrainPrintPanel selection={terrainPrint.selection} picking={terrainPrint.shape !== null}
+              tracks={printTracks.paths} trackColors={printTracks.colors}
+              onPick={terrainPrint.pick} onCancelPick={terrainPrint.cancelPicking} onClose={terrainPrint.close}
+              onFavorite={async model => {
+                await saveTerrainPrintModel(model);
+                terrainPrint.close();
+                setInitialTerrainModelId(model.id);
+                setPanelPrepared('favorites');
+              }} />
+          </Suspense>
         </>}
         {routeVisible &&
           railTrack &&
@@ -3492,22 +3530,24 @@ export default function Home() {
           />
         )}
         {selectedPhoto && panel === null && (
-          <PhotoViewer
-            photo={selectedPhoto}
-            group={photos.items.filter((p) => photoGroup.includes(p.id))}
-            onSelect={photos.setSelected}
-            onClose={() => {
-              photos.setSelected(null);
-              if (
-                selectedPhoto.kind === 'annotation' &&
-                selectedAnnotation?.id === selectedPhoto.annotationId
-              )
-                setPanel('annotations');
-            }}
-            onRemove={photos.remove}
-            onUpdate={photos.update}
-            track={photoTracks.find((t) => t.id === selectedPhoto.trackId)}
-          />
+          <Suspense fallback={null}>
+            <PhotoViewer
+              photo={selectedPhoto}
+              group={photos.items.filter((p) => photoGroup.includes(p.id))}
+              onSelect={photos.setSelected}
+              onClose={() => {
+                photos.setSelected(null);
+                if (
+                  selectedPhoto.kind === 'annotation' &&
+                  selectedAnnotation?.id === selectedPhoto.annotationId
+                )
+                  setPanel('annotations');
+              }}
+              onRemove={photos.remove}
+              onUpdate={photos.update}
+              track={photoTracks.find((t) => t.id === selectedPhoto.trackId)}
+            />
+          </Suspense>
         )}
         <header className="home-topbar">
           <button
@@ -3638,6 +3678,15 @@ export default function Home() {
           }}
           settings={layers}
           onChange={update}
+          tripsLayer={{
+            visible: trips.layerVisible,
+            count: trips.visibleTrips.length,
+            onToggle: (visible) => {
+              trips.setLayerVisible(visible);
+              if (visible && trips.trips.length === 0) setPanel('trips');
+            },
+            onManage: () => setPanel('trips'),
+          }}
           customSource={mapSources.source?.name}
           onOpenSources={() => {
             setSourcesParent('layers');
@@ -3728,7 +3777,7 @@ export default function Home() {
               }
             }
           }} />}
-          elevationControl={layers.elevationColors && !layers.outdoorContours ? <ElevationLegend interval={layers.contourInterval ?? 30} /> : undefined}
+          elevationControl={layers.elevationColors && !layers.outdoorContours ? <ElevationLegend interval={layers.contourInterval ?? 30} palette={layers.elevationPalette ?? 'natural'} /> : undefined}
           layerControl={<RasterLevelControl name={rasterName} level={layers.rasterLevel ?? null} minLevel={Math.max(1, mapSources.source?.minzoom ?? 1)} maxLevel={rasterMaxLevel} availableLevel={Math.min(rasterMaxLevel, Math.round(view.zoom + Math.log2(512 / (mapSources.source?.tileSize ?? 256)) + ((layers.rasterQuality ?? 'high') === 'high' ? 1 : 0)))} onLevel={rasterLevel => update({ rasterLevel })} quality={layers.rasterQuality ?? 'high'} onQuality={rasterQuality => update({ rasterQuality })} onSources={() => { setSourcesParent('layers'); setPanel('sources'); }} opacity={layers.roadsOpacity ?? 1} onOpacity={roadsOpacity => update({ roadsOpacity })} onOpenChange={(open) => { if (open) setPanel(null); }} />}
           viewControl={
             <CameraGizmo
@@ -3737,13 +3786,21 @@ export default function Home() {
                 manualAngleGesture.current = phase === 'move';
                 if (phase !== 'cancel') {
                   const effectivePitch = layers.terrain ? pitch : 0;
-                  manualNavigationPose.current = { pitch: effectivePitch, bearing };
+                  const bearingChanged = Math.abs(((bearing - view.bearing + 540) % 360) - 180) > 0.2;
+                  manualNavigationPose.current = recordManualPose(
+                    manualNavigationPose.current,
+                    bearingChanged ? { pitch: effectivePitch, bearing } : { pitch: effectivePitch },
+                  );
                 }
                 map.current?.viewGesture(layers.terrain ? pitch : 0, bearing, phase);
               }}
               onView={(pitch, bearing) => {
                 const effectivePitch = layers.terrain ? pitch : 0;
-                manualNavigationPose.current = { pitch: effectivePitch, bearing };
+                const bearingChanged = Math.abs(((bearing - view.bearing + 540) % 360) - 180) > 0.2;
+                manualNavigationPose.current = recordManualPose(
+                  manualNavigationPose.current,
+                  bearingChanged ? { pitch: effectivePitch, bearing } : { pitch: effectivePitch },
+                );
                 map.current?.view(effectivePitch, bearing, false);
               }}
             />
@@ -3827,7 +3884,7 @@ export default function Home() {
           direction={position.direction}
           onDimension={() => {
             const terrain = !(layers.terrain || layers.outdoorContours);
-            manualNavigationPose.current = { pitch: terrain ? 62 : 0, bearing: view.bearing };
+            manualNavigationPose.current = recordManualPose(manualNavigationPose.current, { pitch: terrain ? 62 : 0 });
             update({ terrain });
             const camera = map.current?.cameraSnapshot();
             if (camera) saveLastView({ ...camera, pitch: terrain ? 62 : 0, terrain });
@@ -3893,6 +3950,7 @@ export default function Home() {
             openSocialChat(inbox.unread[0]);
           }}><span>新消息 · {inbox.unread[0].name}</span>{inbox.unread.length > 1 && <small>{inbox.unread.length} 个会话</small>}</button>}
         <SpringPresence open={panel === 'friends' || chatCompact}>
+          <Suspense fallback={null}>
           <FriendsPanel key={friendsVisit}
             onReady={onSocialReady} markers={shareableMarkers} routes={socialRoutes}
             requestedChat={requestedChat} requestedView={requestedView} onConversationRead={inbox.markRead}
@@ -3920,6 +3978,7 @@ export default function Home() {
               onView={point => { userBrowse(); recenterCoordinates([[point.lng, point.lat]], 'marker'); }} />}
             locationControl={peer => <TeamLocationControl peer={peer} team={team} showError
               onView={point => { userBrowse(); recenterCoordinates([[point.lng, point.lat]], 'marker'); }} />} />
+          </Suspense>
         </SpringPresence>
         <ControlDock
           floatingNavigation={floatingNavigation.supported || process.env.NEXT_PUBLIC_SHANTU_APK_PREVIEW === '1' ? <FloatingNavigationControls controls={floatingNavigation} preview={process.env.NEXT_PUBLIC_SHANTU_APK_PREVIEW === '1'} /> : undefined}
@@ -3989,6 +4048,7 @@ export default function Home() {
             }
           }}
           onPhotoMarkers={() => { gpsPhotoPoints.current = []; }}
+          onTrips={() => {}}
           onSection={TERRAIN_SECTION_ENABLED ? toggleSection : undefined}
           sectionActive={sectionEditing || survey.active}
           sectionReady={sectionReady}
@@ -4021,7 +4081,7 @@ export default function Home() {
                 }
               : panel === 'cache'
                 ? routeCacheTarget.returnPanel === null ? undefined : { label: routeCacheTarget.returnPanel === 'route' ? '返回路线' : '返回收藏', onClick: () => setPanel(routeCacheTarget.returnPanel === undefined ? 'favorites' : routeCacheTarget.returnPanel) }
-              : panel === 'industry' || panel === 'photo-markers'
+              : panel === 'industry' || panel === 'photo-markers' || panel === 'trips'
                 ? { label: '返回工具', onClick: () => setPanel('tools'), disabled: panel === 'photo-markers' && gpsPhotoBusy }
                 : routeChild
                 ? {
@@ -4100,8 +4160,8 @@ export default function Home() {
             setPanelPrepared(next);
           }}
         >
-          {mountIndustryToolsPanel(INDUSTRY_TOOLS_ENABLED, panel) && <IndustryTools state={industryToolsState} onStateChange={setIndustryToolsState} />}
-          {panel === 'cache' && <RouteCachePanel routes={routeCacheTarget.batch ? favoriteCacheRoutes : cacheRoutes} sources={mapSources.maps} offline={offline}
+          {mountIndustryToolsPanel(INDUSTRY_TOOLS_ENABLED, panel) && <Suspense fallback={null}><IndustryTools state={industryToolsState} onStateChange={setIndustryToolsState} /></Suspense>}
+          {panel === 'cache' && <Suspense fallback={null}><RouteCachePanel routes={routeCacheTarget.batch ? favoriteCacheRoutes : cacheRoutes} sources={mapSources.maps} offline={offline}
             areas={areas.items} initialAreaId={routeCacheTarget.areaId}
             initialRouteId={routeCacheTarget.routeId} initialTab={routeCacheTarget.tab} focusTripId={routeCacheTarget.focusTripId}
             batch={routeCacheTarget.batch} initialRouteIds={routeCacheTarget.routeIds}
@@ -4114,8 +4174,9 @@ export default function Home() {
               map.current?.fitRoute([[trip.bounds[0], trip.bounds[1]], [trip.bounds[2], trip.bounds[3]]]);
               map.current?.highlightOffline(trip);
               setPanel(null);
-            }} />}
+            }} /></Suspense>}
           {panel === 'sources' && (
+            <Suspense fallback={null}>
             <MapSourcesPanel
               onCaptureProbeView={() => map.current?.cameraSnapshot() ?? null}
               onProbeMapSource={(source, signal, snapshot) => map.current?.probeSourceAt(source, layers, signal, snapshot) ?? Promise.resolve<MapSourceHealthResult>({ status: 'unknown', message: '地图尚未准备好，请稍后测试', successes: 0, missing: 0, failures: 0, sampled: 0 })}
@@ -4150,8 +4211,9 @@ export default function Home() {
                 ])
               }
             />
+            </Suspense>
           )}
-          {panel === 'photo-markers' && <GpsPhotoPanel
+          {panel === 'photo-markers' && <Suspense fallback={null}><GpsPhotoPanel
             onBusyChange={setGpsPhotoBusy}
             onImport={async drafts => {
               const result = await saveGpsPhotoMarkers(drafts);
@@ -4169,8 +4231,56 @@ export default function Home() {
               setPanel(null);
             }}
             onOpenFavorites={() => { setPhotoCollectionOpen(true); setPanel('favorites'); }}
-          />}
+          /></Suspense>}
+          {panel === 'trips' && (
+            <Suspense fallback={null}>
+              <TripsPanel
+                trips={trips.trips}
+                layerVisible={trips.layerVisible}
+                onLayerVisibleChange={(visible) => {
+                  trips.setLayerVisible(visible);
+                  if (visible && trips.visibleTrips.length) {
+                    const target = trips.visibleTrips.find((t) => t.id === trips.selectedId) ?? trips.visibleTrips[0];
+                    if (target) focusTripOnMap(target);
+                  }
+                }}
+                filter={trips.filter}
+                onFilterChange={trips.setFilter}
+                selectedId={trips.selectedId}
+                onSelectTrip={(trip) => {
+                  if (!trip.visible) trips.toggleTripVisible(trip.id);
+                  trips.setLayerVisible(true);
+                  trips.setSelectedId(trip.id);
+                  userBrowse();
+                  focusTripOnMap(trip);
+                }}
+                onToggleTripVisible={trips.toggleTripVisible}
+                onRemoveTrip={trips.removeTrip}
+                onAdjustDelay={trips.adjustTripDelay}
+                onMarkDepartedNow={trips.markTripDepartedNow}
+                onResetDelay={trips.resetTripDelay}
+                onImportText={(text) => {
+                  const imported = trips.importFromText(text, 'paste');
+                  if (imported) {
+                    userBrowse();
+                    focusTripOnMap(imported);
+                  }
+                  return imported;
+                }}
+                onSyncCalendar={trips.syncFromCalendar}
+                onLoadDemo={() => {
+                  trips.loadDemoTrips();
+                  userBrowse();
+                  map.current?.fitRoute([[87.4742, 43.9071], [104.4413, 30.3125], [116.5975, 40.0799]]);
+                }}
+                onClearDemo={trips.clearDemoTrips}
+                statusMessage={trips.statusMessage}
+                nativeSupported={trips.nativeSupported}
+              />
+            </Suspense>
+          )}
           {panel === 'outdoor' && (
+            <Suspense fallback={null}>
             <OutdoorPanel
               onImport={openRouteImportDialog}
               key={`${outdoorPhotos ? 'photos' : 'record'}-${recordingTileRequest}`}
@@ -4245,6 +4355,7 @@ export default function Home() {
                 setPanel(null);
               }}
             />
+            </Suspense>
           )}
           {panel === 'annotations' && !selectedAnnotation && (
             <AnnotationPanel
@@ -4610,9 +4721,13 @@ export default function Home() {
               }}
             />
           )}
-          {panel === 'about' && (appearanceOpen
-            ? <AppearanceSettings />
-            : <AboutPanel onAppearance={() => setAppearanceOpen(true)} />)}
+          {panel === 'about' && (
+            <Suspense fallback={null}>
+              {appearanceOpen
+                ? <AppearanceSettings />
+                : <AboutPanel onAppearance={() => setAppearanceOpen(true)} />}
+            </Suspense>
+          )}
         </ControlDock>
         {sectionSaveError && (
           <p className="section-save-error glass" role="alert">
@@ -4795,6 +4910,7 @@ export default function Home() {
           requestAnimationFrame(() => map.current?.focusPoint(place.coordinates, map.current?.cameraSnapshot()?.zoom ?? view.zoom));
           return true;
         }} />
+        <Suspense fallback={null}>
         {placeShareTarget && <PlaceShare place={placeShareTarget.place} onClose={() => setPlaceShareTarget(null)} onExport={placeShareTarget.markerId ? () => { setCollectionOutputKey(`annotation:${placeShareTarget.markerId}`); setPlaceShareTarget(null); setPanel('favorites'); } : undefined} />}
         {shareTarget && (
           <RouteShare
@@ -4841,6 +4957,7 @@ export default function Home() {
             }}
           />
         )}
+        </Suspense>
         {skyJourney && <Suspense fallback={<div className="journey-viewer" role="status">正在打开行程模拟…</div>}>
           {mapSources.ready ? <JourneyViewer journey={skyJourney} sourceChoices={journeyChoices} onClose={()=>setSkyJourney(null)}/>
             : <div className="journey-viewer" role="status">正在读取当前图源…</div>}

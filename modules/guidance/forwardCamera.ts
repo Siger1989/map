@@ -20,8 +20,8 @@ export type NavigationCameraOptionsInput = {
   /** Only set on explicit entry/resume; ordinary fixes preserve the user's zoom. */
   close?: boolean;
   travelMode?: TravelMode;
-  /** A user-adjusted pose persists while GPS continues moving the center. */
-  pose?: { pitch: number; bearing: number } | null;
+  /** A user-adjusted pose: pitch persists across fixes; optional bearing holds until movement re-aligns heading. */
+  pose?: { pitch: number; bearing?: number } | null;
 };
 
 export type NavigationCameraOptions = {
@@ -132,7 +132,8 @@ export function navigationCameraOptions(input: NavigationCameraOptionsInput): Na
   const center: Coordinate = [input.center[0], input.center[1]];
   const fallbackBearing = finiteAngle(input.bearing) ? input.bearing : undefined;
   if (!input.forward) {
-    return { center, pitch: input.pose ? Math.max(0, Math.min(80, input.pose.pitch)) : 0, ...(input.pose ? { bearing: input.pose.bearing } : fallbackBearing === undefined ? {} : { bearing: fallbackBearing }), offset: [0, viewportOffset(input.height, input.usableRect, false)], duration: input.animate ? 650 : 0 };
+    const manualBearing = input.pose && finiteAngle(input.pose.bearing) ? input.pose.bearing : undefined;
+    return { center, pitch: input.pose ? Math.max(0, Math.min(80, input.pose.pitch)) : 0, ...(manualBearing !== undefined ? { bearing: manualBearing } : fallbackBearing === undefined ? {} : { bearing: fallbackBearing }), offset: [0, viewportOffset(input.height, input.usableRect, false)], duration: input.animate ? 650 : 0 };
   }
 
   const heading = finiteAngle(input.heading)
@@ -141,12 +142,13 @@ export function navigationCameraOptions(input: NavigationCameraOptionsInput): Na
   const bearing = heading === undefined
     ? fallbackBearing
     : fallbackBearing === undefined ? normalizeHeading(heading) : unwrapNear(heading, fallbackBearing);
+  const manualBearing = input.pose && finiteAngle(input.pose.bearing) ? input.pose.bearing : undefined;
 
   return {
     center,
     pitch: input.pose ? Math.max(0, Math.min(80, input.pose.pitch)) : input.outdoorContours ? OUTDOOR_CONTOUR_PITCH : FORWARD_PITCH,
     ...(input.close && !input.outdoorContours ? { zoom: navigationCloseZoom(input.travelMode) } : {}),
-    ...(input.pose ? { bearing: input.pose.bearing } : bearing === undefined ? {} : { bearing }),
+    ...(manualBearing !== undefined ? { bearing: manualBearing } : bearing === undefined ? {} : { bearing }),
     offset: [0, viewportOffset(input.height, input.usableRect, true, input.outdoorContours)],
     duration: input.animate ? 650 : 0,
   };

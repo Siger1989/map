@@ -2,7 +2,7 @@ import { isLayoutInteraction } from '../uiLayout/events';
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Layers } from 'lucide-react';
 import type { LayerSettings } from '../map/types';
-import { LayerPanel } from './LayerPanel';
+import { LayerPanel, type TripsLayerControl } from './LayerPanel';
 import { MapPanelHeader } from '../ui/MapPanelHeader';
 import { SpringPresence } from '../ui/SpringPresence';
 import './layerWindow.css';
@@ -19,6 +19,7 @@ export function LayerWindow({
   detail,
   onDetailBack,
   onGeologyDetails,
+  tripsLayer,
 }: {
   open: boolean;
   onOpen: (open: boolean) => void;
@@ -30,6 +31,7 @@ export function LayerWindow({
   detail?: ReactNode;
   onDetailBack?: () => void;
   onGeologyDetails?: () => void;
+  tripsLayer?: TripsLayerControl;
 }) {
   const root = useRef<HTMLElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -130,6 +132,7 @@ export function LayerWindow({
               settings={settings}
               onChange={onChange}
               onGeologyDetails={onGeologyDetails ? openGeologyDetails : undefined}
+              tripsLayer={tripsLayer}
             />
 
             <p className="map-status" role="status">

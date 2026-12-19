@@ -311,7 +311,7 @@ html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .home-route-c
 .observatory.home-map:not([data-comparing='true']) .map-canvas .maplibregl-ctrl-scale[data-scale-anchor-available='false'] { visibility:hidden; }
 .observatory.home-map:not([data-comparing='true']) > .map-canvas > .map-imagery-date-label,
 .observatory.home-map:not([data-comparing='true']) > .map-canvas .maplibregl-ctrl-attrib { display:none; }
-.observatory.home-map[data-focus-locked=true] > :not(.map-canvas):not(.global-focus-lock):not(.focus-live-data):not(.navigation-live-strip):not(.guidance-progress-rail):not(.route-weather-rail):not(.home-position-dock):not(.home-camera-control):not(.map-center-cursor):not(.guidance-card[data-cockpit='forward']) { display:none !important; }
+.observatory.home-map[data-focus-locked=true] > :not(.map-canvas):not(.trip-map-overlay):not(.global-focus-lock):not(.focus-live-data):not(.navigation-live-strip):not(.guidance-progress-rail):not(.route-weather-rail):not(.home-position-dock):not(.home-camera-control):not(.map-center-cursor):not(.guidance-card[data-cockpit='forward']) { display:none !important; }
 .observatory.home-map[data-focus-locked=true][data-nav-cockpit='forward'] > .guidance-card[data-cockpit='forward'] { pointer-events:none !important; }
 .observatory.home-map[data-focus-locked=true][data-nav-cockpit='forward'] > .guidance-card[data-cockpit='forward'] .guidance-expand { display:none !important; }
 .observatory.home-map[data-focus-locked=true]:not([data-guiding=true]) > .route-weather-rail { display:none !important; }

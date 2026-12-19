@@ -41,6 +41,23 @@ internal class NativeReactGlassBackdrop(
     private val worker = Handler(workerThread.looper)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val path = Path()
+    // Pre-allocated scratch objects keep UI-thread onDraw and region checks allocation-free.
+    private val ourPosition = IntArray(2)
+    private val webPosition = IntArray(2)
+    private val targetPosition = IntArray(2)
+    private val probeBounds = RectF()
+    private val probeRegion = RectF()
+    private val drawRect = RectF()
+    private val destRect = RectF()
+    private val srcRect = RectF()
+    private val cornerRadii = FloatArray(8)
+    private val shaderMatrix = Matrix()
+    private val saturationFilters = HashMap<Int, ColorMatrixColorFilter>(8)
+    private val clampShaders = java.util.IdentityHashMap<Bitmap, BitmapShader>()
+    // Single-threaded worker scratch buffers eliminate ~800 KB of transient IntArray churn per capture.
+    private var workerSourcePixels = IntArray(0)
+    private var workerBlurOutput = IntArray(0)
+    private var workerBlurScratch = IntArray(0)
     private var regions = emptyList<Region>()
     private var mapIds = emptyList<String>()
     private val frames = linkedMapOf<String, Frame>()
@@ -168,11 +185,30 @@ internal class NativeReactGlassBackdrop(
                     worker.post {
                         val variants = linkedMapOf<Int, Bitmap>()
                         try {
-                            val pixels = IntArray(bitmap.width * bitmap.height)
-                            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                            val pixelCount = bitmap.width * bitmap.height
+                            if (workerSourcePixels.size < pixelCount) {
+                                workerSourcePixels = IntArray(pixelCount)
+                                workerBlurOutput = IntArray(pixelCount)
+                                workerBlurScratch = IntArray(pixelCount)
+                            }
+                            bitmap.getPixels(workerSourcePixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
                             for (radius in key.radii) {
-                                val blurred = NativeReactGlassPolicy.blur(pixels, bitmap.width, bitmap.height, radius)
-                                variants[radius] = Bitmap.createBitmap(blurred, bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+                                NativeReactGlassPolicy.blurInto(
+                                    workerSourcePixels,
+                                    bitmap.width,
+                                    bitmap.height,
+                                    radius,
+                                    workerBlurOutput,
+                                    workerBlurScratch,
+                                )
+                                variants[radius] = Bitmap.createBitmap(
+                                    workerBlurOutput,
+                                    0,
+                                    bitmap.width,
+                                    bitmap.width,
+                                    bitmap.height,
+                                    Bitmap.Config.ARGB_8888,
+                                )
                             }
                         } catch (_: RuntimeException) { variants.values.forEach { it.recycle() }; variants.clear() }
                         finally { bitmap.recycle() }
@@ -182,7 +218,7 @@ internal class NativeReactGlassBackdrop(
                                 // Drop our old reference; Android/GC retire that frame safely.
                                 // Keep the pre-copy sequence: a frame rendered during PixelCopy
                                 // or blur must still invalidate this cache on the next poll.
-                                frames[id] = Frame(target, key, variants)
+                                frames.put(id, Frame(target, key, variants))?.variants?.values?.forEach { clampShaders.remove(it) }
                                 copies++
                                 if (context.packageName == "com.shantu.hybridprobe" && (copies <= 4 || copies % 100L == 0L)) {
                                     val location = IntArray(2); target.getLocationInWindow(location)
@@ -199,39 +235,63 @@ internal class NativeReactGlassBackdrop(
     }
 
     private fun finishCapture() { gate.finish(); schedule(NativeReactGlassPolicy.INTERVAL_MS) }
-    private fun clearFrames() { frames.clear() }
+    private fun clearFrames() { frames.clear(); clampShaders.clear() }
+
+    private fun saturationFilter(saturation: Float): ColorMatrixColorFilter {
+        val key = (saturation * 100f).roundToInt()
+        return saturationFilters.getOrPut(key) {
+            ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(key / 100f) })
+        }
+    }
+
+    private fun clampShader(image: Bitmap): BitmapShader =
+        clampShaders.getOrPut(image) { BitmapShader(image, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
 
     private fun hasRegionOver(id: String, target: SurfaceView): Boolean {
         if (cssWidth <= 0 || cssHeight <= 0) return false
-        val mapPosition = IntArray(2); val webPosition = IntArray(2)
-        target.getLocationInWindow(mapPosition); web.getLocationInWindow(webPosition)
-        val bounds = RectF(mapPosition[0].toFloat(), mapPosition[1].toFloat(), (mapPosition[0] + target.width).toFloat(), (mapPosition[1] + target.height).toFloat())
+        target.getLocationInWindow(targetPosition); web.getLocationInWindow(webPosition)
+        probeBounds.set(
+            targetPosition[0].toFloat(), targetPosition[1].toFloat(),
+            (targetPosition[0] + target.width).toFloat(), (targetPosition[1] + target.height).toFloat(),
+        )
         val sx = web.width / cssWidth; val sy = web.height / cssHeight
-        return regions.any { region -> region.chromeMapId == id || (region.chromeMapId == null && RectF.intersects(bounds, RectF(webPosition[0] + region.rect.left * sx, webPosition[1] + region.rect.top * sy,
-            webPosition[0] + region.rect.right * sx, webPosition[1] + region.rect.bottom * sy))) }
+        for (region in regions) {
+            if (region.chromeMapId == id) return true
+            if (region.chromeMapId == null) {
+                probeRegion.set(
+                    webPosition[0] + region.rect.left * sx, webPosition[1] + region.rect.top * sy,
+                    webPosition[0] + region.rect.right * sx, webPosition[1] + region.rect.bottom * sy,
+                )
+                if (RectF.intersects(probeBounds, probeRegion)) return true
+            }
+        }
+        return false
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (!gate.foreground || cssWidth <= 0 || cssHeight <= 0) return
-        val ourPosition = IntArray(2); val webPosition = IntArray(2)
+        if (!gate.foreground || cssWidth <= 0 || cssHeight <= 0 || regions.isEmpty() || frames.isEmpty()) return
         getLocationInWindow(ourPosition); web.getLocationInWindow(webPosition)
         val sx = web.width / cssWidth; val sy = web.height / cssHeight
         val dx = (webPosition[0] - ourPosition[0]).toFloat(); val dy = (webPosition[1] - ourPosition[1]).toFloat()
         for (region in regions) {
-            val rect = RectF(dx + region.rect.left * sx, dy + region.rect.top * sy, dx + region.rect.right * sx, dy + region.rect.bottom * sy)
-            val corners = FloatArray(8) { index -> region.radii[index / 2] * if (index % 2 == 0) sx else sy }
-            path.reset(); path.addRoundRect(rect, corners, Path.Direction.CW)
+            drawRect.set(dx + region.rect.left * sx, dy + region.rect.top * sy, dx + region.rect.right * sx, dy + region.rect.bottom * sy)
+            for (index in 0 until 8) {
+                cornerRadii[index] = region.radii[index / 2] * if (index % 2 == 0) sx else sy
+            }
+            path.reset(); path.addRoundRect(drawRect, cornerRadii, Path.Direction.CW)
             val checkpoint = canvas.save(); canvas.clipPath(path)
             paint.alpha = (region.opacity * 255).roundToInt()
-            paint.colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(region.saturation) })
+            paint.colorFilter = saturationFilter(region.saturation)
             for ((id, frame) in frames) {
                 if (region.chromeMapId != null && region.chromeMapId != id) continue
                 if (targets.lookup(id) !== frame.target || frame.target.width != frame.width || frame.target.height != frame.height || !frame.target.isShown) continue
-                val position = IntArray(2); frame.target.getLocationInWindow(position)
-                val destination = RectF((position[0] - ourPosition[0]).toFloat(), (position[1] - ourPosition[1]).toFloat(),
-                    (position[0] - ourPosition[0] + frame.width).toFloat(), (position[1] - ourPosition[1] + frame.height).toFloat())
-                if (region.chromeMapId == null && !RectF.intersects(rect, destination)) continue
+                frame.target.getLocationInWindow(targetPosition)
+                destRect.set(
+                    (targetPosition[0] - ourPosition[0]).toFloat(), (targetPosition[1] - ourPosition[1]).toFloat(),
+                    (targetPosition[0] - ourPosition[0] + frame.width).toFloat(), (targetPosition[1] - ourPosition[1] + frame.height).toFloat(),
+                )
+                if (region.chromeMapId == null && !RectF.intersects(drawRect, destRect)) continue
                 val sample = frame.variants.values.firstOrNull() ?: continue
                 val radius = NativeReactGlassPolicy.bitmapRadius(region.blur, sx, sample.width, frame.width)
                 val image = frame.variants[radius] ?: frame.variants.minByOrNull { kotlin.math.abs(it.key - radius) }?.value ?: continue
@@ -239,12 +299,14 @@ internal class NativeReactGlassBackdrop(
                     // Only declared comparison bars sample beyond the map viewport.
                     // CLAMP repeats actual blurred edge pixels; projection and touch
                     // bounds stay unchanged, and ordinary windows retain intersection.
-                    val shader = BitmapShader(image, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-                    shader.setLocalMatrix(Matrix().apply { setRectToRect(RectF(0f, 0f, image.width.toFloat(), image.height.toFloat()), destination, Matrix.ScaleToFit.FILL) })
+                    val shader = clampShader(image)
+                    srcRect.set(0f, 0f, image.width.toFloat(), image.height.toFloat())
+                    shaderMatrix.setRectToRect(srcRect, destRect, Matrix.ScaleToFit.FILL)
+                    shader.setLocalMatrix(shaderMatrix)
                     paint.shader = shader
-                    canvas.drawRect(rect, paint)
+                    canvas.drawRect(drawRect, paint)
                     paint.shader = null
-                } else canvas.drawBitmap(image, null, destination, paint)
+                } else canvas.drawBitmap(image, null, destRect, paint)
             }
             canvas.restoreToCount(checkpoint)
         }

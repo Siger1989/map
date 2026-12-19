@@ -53,8 +53,9 @@ internal object NativeContourVectorGeometry {
     const val MAX_PREPARED_TILES = 4
     const val ADMIT_BYTES_PER_FRAME = 6 * 1024 * 1024
     const val MINOR_WIDTH = 0.45f
-    const val MAJOR_WIDTH = 1.05f
-    const val LINE_OPACITY = 0.8f
+    const val MAJOR_WIDTH = 1.15f
+    const val LINE_OPACITY = 0.84f
+    const val MINOR_LINE_OPACITY = 0.36f
     const val LABEL_SIZE = 9f
     const val LABEL_HALO_WIDTH = 0.65f
     const val LABEL_SPACING_PIXELS = 900f
@@ -113,8 +114,13 @@ internal object NativeContourVectorGeometry {
         return Position.fromDegrees(latitude, longitude, 0.0)
     }
 
+    fun isMajorContour(elevationMeters: Int, interval: Int): Boolean =
+        Math.floorMod(elevationMeters / interval, 5) == 0
+
     fun contourColor(elevationMeters: Int, interval: Int): Color =
-        Color(NativeTerrainOverlayMath.elevationColor(elevationMeters.toDouble(), interval)).apply { alpha = LINE_OPACITY }
+        Color(NativeTerrainOverlayMath.elevationColor(elevationMeters.toDouble(), interval)).apply {
+            alpha = if (isMajorContour(elevationMeters, interval)) LINE_OPACITY else MINOR_LINE_OPACITY
+        }
 
     /** Mutates the per-draw-state color copy, selecting the stronger WCAG black/white contrast. */
     fun applyContrastColor(color: Color) {
@@ -129,7 +135,7 @@ internal object NativeContourVectorGeometry {
     }
 
     fun contourWidth(elevationMeters: Int, interval: Int): Float =
-        if (Math.floorMod(elevationMeters / interval, 5) == 0) MAJOR_WIDTH else MINOR_WIDTH
+        if (isMajorContour(elevationMeters, interval)) MAJOR_WIDTH else MINOR_WIDTH
 }
 
 /** Uses the additive public SDK setter without requiring new Kotlin module metadata. */

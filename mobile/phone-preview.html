@@ -30,7 +30,7 @@ if(check){
 }
 frame.style.width=width+'px';frame.style.height=height+'px';
 let keyboard,material;
-function fit(){const stage=document.querySelector('#preview-stage').getBoundingClientRect();const availableWidth=Math.max(1,stage.width-16),availableHeight=Math.max(1,stage.height-16);const scale=Math.min(1,availableWidth/width,availableHeight/screenHeight);phone.style.width=width*scale+'px';phone.style.height=screenHeight*scale+'px';frame.style.top=statusBarHeight*scale+'px';frame.style.transform='scale('+scale+')';keyboard?.setScale(scale)}
+function fit(){const stage=document.querySelector('#preview-stage').getBoundingClientRect();const availableWidth=Math.max(1,stage.width-16),availableHeight=Math.max(1,stage.height-16);const rawScale=Math.min(1,availableWidth/width,availableHeight/screenHeight);const scale=rawScale>=0.995?1:Math.floor(rawScale*200)/200;phone.style.width=Math.round(width*scale)+'px';phone.style.height=Math.round(screenHeight*scale)+'px';frame.style.top=Math.round(statusBarHeight*scale)+'px';frame.style.transform=scale===1?'none':'scale('+scale+')';keyboard?.setScale(scale)}
 const params=new URLSearchParams(location.search);
 const preview=phonePreviewRoute(params);
 const scenePreview=preview.scenePreview;

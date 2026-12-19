@@ -17,6 +17,7 @@ import {
   Images,
   Sunrise,
   Box,
+  Plane,
 } from 'lucide-react';
 import { DocumentTextIcon, MapIcon as SolidMapIcon, PencilIcon, StarIcon, BriefcaseIcon } from '@heroicons/react/24/solid';
 import { MapPanelHeader } from '../ui/MapPanelHeader';
@@ -36,6 +37,7 @@ export type ControlPanel =
   | 'sources'
   | 'cache'
   | 'photo-markers'
+  | 'trips'
   | null;
 const PANELS = [
   { id: 'outdoor', label: '记录', icon: NotebookPen },
@@ -73,6 +75,7 @@ export function ControlDock({
   floatingNavigation,
   onPhotoMarkers,
   onSky,
+  onTrips,
 }: {
   active: ControlPanel;
   onActive: (panel: ControlPanel) => void;
@@ -98,11 +101,21 @@ export function ControlDock({
   floatingNavigation?: ReactNode;
   onPhotoMarkers?: () => void;
   onSky?: () => void;
+  onTrips?: () => void;
 }) {
   const [floatingOpen, setFloatingOpen] = useState(false);
   const floatingSubview = active === 'tools' && floatingOpen && !!floatingNavigation;
   const panelBack: typeof back = floatingSubview ? { label: '返回工具', onClick: () => setFloatingOpen(false) } : back;
   useEffect(() => { setFloatingOpen(false); }, [active]);
+  const lastPanelKind = useRef<ControlPanel>(active);
+  if (active) lastPanelKind.current = active;
+  const dockGroup = (kind: ControlPanel) =>
+    kind === 'favorites'
+      ? 'favorites'
+      : kind === 'outdoor' || kind === 'tools' || kind === 'track'
+        ? 'bottom'
+        : 'top';
+  const presenceKey = dockGroup(active ?? lastPanelKind.current);
   const root = useRef<HTMLElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const [indicator, setIndicator] = useState<{ x: number; width: number; visible: boolean; glide: boolean }>({
@@ -122,13 +135,17 @@ export function ControlDock({
     onActive(null);
     root.current
       ?.querySelector<HTMLButtonElement>(
-        `[data-panel-toggle="${active === 'cache' ? 'favorites' : active === 'sources' || active === 'industry' ? 'tools' : active}"]`,
+        `[data-panel-toggle="${active === 'cache' ? 'favorites' : active === 'sources' || active === 'industry' || active === 'trips' ? 'tools' : active}"]`,
       )
       ?.focus({ preventScroll: true });
   };
   useEffect(() => {
     if (!active) return;
-    closeButton.current?.focus({ preventScroll: true });
+    const focusTarget =
+      closeButton.current && closeButton.current.offsetParent !== null
+        ? closeButton.current
+        : panelDock.current?.querySelector<HTMLElement>('button[aria-label*="关闭"]');
+    focusTarget?.focus({ preventScroll: true });
     const dismiss = (event: PointerEvent) => {
       if (isLayoutInteraction(event)) return;
       if (
@@ -180,7 +197,7 @@ export function ControlDock({
         }
       }}
     >
-      <SpringPresence open={Boolean(active)}>
+      <SpringPresence key={presenceKey} open={Boolean(active)}>
         <section
           className={`control-popover glass${floatingSubview ? ' control-popover--floating-map' : ''}`}
           data-spring-presence
@@ -205,6 +222,8 @@ export function ControlDock({
                             ? '路线规划'
                           : active === 'photo-markers'
                             ? '照片标记'
+                          : active === 'trips'
+                            ? '行程联动'
                           : PANELS.find((p) => p.id === active)?.label)}
             </>}
             titleId="dock-title"
@@ -250,6 +269,7 @@ export function ControlDock({
                 {onCompare && <button onClick={onCompare}><PanelsTopLeft size={18} />双图源对比</button>}
                 {onArea && <button onClick={onArea}>▱ 划区域</button>}
                 {onTerrainPrint && <button onClick={onTerrainPrint}><Box size={18} />地形打印</button>}
+                {onTrips && <button onClick={() => { onActive('trips'); onTrips(); }}><Plane size={18} />行程联动</button>}
                 {floatingNavigation && <button onClick={() => setFloatingOpen(true)}><PictureInPicture2 size={18} />悬浮小地图</button>}
                 {industryEnabled && <button onClick={() => onActive('industry')} aria-label="行业工具">行业工具</button>}
               </div>
@@ -285,9 +305,12 @@ export function ControlDock({
               aria-expanded={active === id || (id === 'track' && drawingActive)}
               data-home-selected={active === id || (id === 'track' && drawingActive)}
               aria-controls={active === id ? 'map-control-panel' : undefined}
-              onClick={() => onActive(
-                id === 'track' ? 'track' : active === id ? null : id,
-              )}
+              onClick={(event) => {
+                if (event.detail > 0) event.currentTarget.blur();
+                onActive(
+                  id === 'track' ? 'track' : active === id ? null : id,
+                );
+              }}
             >
               {id === 'route' ? <SolidMapIcon aria-hidden="true" /> : id === 'favorites' ? <StarIcon aria-hidden="true" /> : id === 'tools' ? <BriefcaseIcon aria-hidden="true" /> : id === 'track' ? <PencilIcon aria-hidden="true" /> : <DocumentTextIcon aria-hidden="true" />}
               <span>{label}</span>

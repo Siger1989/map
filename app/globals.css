@@ -27,6 +27,10 @@ body {
   overscroll-behavior: none;
   /* Keep panel scrolling; MapLibre handles its own multi-touch camera gestures. */
   touch-action: pan-x pan-y;
+  /* App-like chrome: prevent webpage text highlight/handles on buttons and panels. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 body {
   margin: 0;
@@ -38,6 +42,14 @@ body {
 button,
 input {
   font: inherit;
+}
+input,
+textarea,
+[contenteditable='true'],
+[data-selectable='true'] {
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
 }
 button {
   cursor: pointer;

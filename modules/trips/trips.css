@@ -1,0 +1,318 @@
+.trip-map-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  overflow: hidden;
+  transform: translateZ(0);
+}
+
+.trip-map-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  will-change: contents;
+}
+
+.trips-panel__times {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--neo-heading, #fec343);
+  line-height: 1.35;
+}
+
+.trips-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.trips-panel__top {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.trips-panel__quick-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.trips-panel__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--neo-radius-control, 8px);
+  background: var(--neo-control, rgba(34, 38, 42, 0.84));
+  color: var(--neo-ink, #f5efe2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.trips-panel__action.is-primary {
+  background: var(--neo-accent, #ebb432);
+  color: var(--neo-on-accent, #221809);
+}
+
+.trips-panel__import {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.trips-panel__import textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: none;
+  padding: 7px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: var(--neo-radius-control, 8px);
+  background: var(--neo-field, rgba(12, 15, 19, 0.74));
+  color: var(--neo-ink, #f5efe2);
+  font: 13px/1.4 system-ui, sans-serif;
+}
+
+.trips-panel__import-btn {
+  min-height: 32px;
+  border: 0;
+  border-radius: var(--neo-radius-control, 8px);
+  background: var(--neo-toggle-bg, rgba(235, 180, 50, 0.24));
+  color: var(--neo-heading, #fec343);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.trips-panel__import-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.trips-panel__status {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(235, 180, 50, 0.12);
+  color: var(--neo-heading, #fec343);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.trips-panel__filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(8, 11, 16, 0.56);
+}
+
+.trips-panel__filters > button {
+  min-height: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--neo-muted, rgba(245, 239, 226, 0.72));
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.trips-panel__filters > button[aria-selected='true'] {
+  background: var(--neo-toggle-bg, rgba(235, 180, 50, 0.24));
+  color: var(--neo-heading, #fec343);
+  font-weight: 650;
+}
+
+.trips-panel__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.trips-panel__empty {
+  margin: 4px 0;
+  padding: 10px;
+  border-radius: 9px;
+  background: rgba(8, 11, 15, 0.44);
+  color: var(--neo-muted, rgba(245, 239, 226, 0.7));
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.trips-panel__card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  background: rgba(8, 11, 15, 0.54);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-left: 3px solid var(--trip-accent, #fec343);
+}
+
+.trips-panel__card.is-selected {
+  background: rgba(235, 180, 50, 0.1);
+  border-color: var(--trip-accent, #fec343);
+}
+
+.trips-panel__card.is-hidden {
+  opacity: 0.52;
+}
+
+.trips-panel__card-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.trips-panel__card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.trips-panel__code {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--trip-accent, #fec343);
+  font-size: 12.5px;
+}
+
+.trips-panel__code small {
+  font-size: 10px;
+  opacity: 0.85;
+}
+
+.trips-panel__countdown {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--trip-accent, #fec343);
+  white-space: nowrap;
+}
+
+.trips-panel__route {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--neo-ink, #f5efe2);
+  line-height: 1.3;
+}
+
+.trips-panel__meta {
+  font-size: 11px;
+  color: var(--neo-muted, rgba(245, 239, 226, 0.68));
+  line-height: 1.3;
+}
+
+.trips-panel__card-tools {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+}
+
+.trips-panel__card-tools > button {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--neo-ink, #f5efe2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.trips-panel__card-tools > button.is-danger {
+  color: var(--neo-danger, #ff7e70);
+}
+
+.trips-panel__hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--neo-muted, rgba(245, 239, 226, 0.62));
+}
+
+.trips-panel__progress {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 3px 0 2px;
+}
+
+.trips-panel__progress-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.trips-panel__progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--trip-accent, #fec343);
+}
+
+.trips-panel__progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--neo-muted, rgba(245, 239, 226, 0.78));
+}
+
+.trips-panel__calibrate {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.trips-panel__calibrate-label {
+  font-size: 10.5px;
+  color: var(--neo-muted, rgba(245, 239, 226, 0.68));
+  margin-right: auto;
+}
+
+.trips-panel__calibrate > button {
+  min-height: 24px;
+  height: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--neo-ink, #f5efe2);
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+}

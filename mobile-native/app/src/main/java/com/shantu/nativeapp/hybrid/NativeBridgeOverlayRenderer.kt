@@ -43,6 +43,7 @@ class NativeBridgeOverlayRenderer(
     )
 
     @Volatile private var cssScale = window.context.resources.displayMetrics.density.toDouble()
+    private var currentZoom = 0.0
     private var routeWidthScale = 1.0
     private var routeOpacityScale = 1.0
     val layer = RenderableLayer("React track and navigation geometry")
@@ -120,7 +121,9 @@ class NativeBridgeOverlayRenderer(
                 val rendered = if (suppressShareTrackPaths && role in setOf("track", "shareTrackHalo")) emptyList() else build(feature)
                 groups[id] = rendered
                 fingerprints[id] = fingerprint
-                minZooms[id] = feature.optJSONObject("properties")?.optDouble("minZoom", 0.0) ?: 0.0
+                val minZoom = feature.optJSONObject("properties")?.optDouble("minZoom", 0.0) ?: 0.0
+                minZooms[id] = minZoom
+                rendered.forEach { it.isEnabled = currentZoom >= minZoom }
                 if (NativeOverlayStyle.scalesRouteAppearance(role.orEmpty())) {
                     val properties = feature.optJSONObject("properties") ?: JSONObject()
                     val style = resolveLineStyle(role.orEmpty(), properties)
@@ -139,6 +142,7 @@ class NativeBridgeOverlayRenderer(
     }
 
     fun setZoom(zoom: Double) {
+        currentZoom = zoom
         groups.forEach { (id, renderables) -> renderables.forEach { it.isEnabled = zoom >= (minZooms[id] ?: 0.0) } }
         val nextWidthScale = NativeOverlayStyle.routeWidthScale(zoom)
         val nextOpacityScale = NativeOverlayStyle.routeOpacityScale(zoom)

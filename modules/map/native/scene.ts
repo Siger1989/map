@@ -50,7 +50,7 @@ export function createNativeSceneGeometry(props: Pick<TerrainMapProps, 'trackOve
       role: 'note', label: f.properties?.note, color: '#fff4cd', minZoom: 10,
       nativePick: { kind: 'track', trackId: f.properties?.trackId } } })));
     for (const warning of state.analysisMarkers ?? []) tracks.push(feature({ type: 'Point', coordinates: warning.coordinate },
-      { role: 'warning', color: '#d84240', pointSize: 10, label: warning.label }));
+      { role: 'warning', color: '#d84240', pointSize: 10, label: warning.label, minZoom: 14.5 }));
     if (state.linePoint) tracks.push(feature({ type: 'Point', coordinates: state.linePoint.coordinate },
       { role: 'linePoint', color: '#fff3a0', pointSize: 12 }));
   }

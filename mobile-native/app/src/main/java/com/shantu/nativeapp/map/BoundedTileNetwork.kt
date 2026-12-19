@@ -98,10 +98,11 @@ internal fun interface TileHttpClient {
     }
 }
 
-/** Build the registered Tianditu WMTS endpoint without exposing the key to logs/status text. */
+/** Build the registered Tianditu WMTS endpoint across t0-t7 subdomains without exposing the key. */
 internal fun tiandituTileUrl(layer: String, x: Int, y: Int, z: Int, encodedKey: String): String {
     require(layer in setOf("img", "cia", "vec", "cva", "ter", "cta"))
-    return "https://t0.tianditu.gov.cn/${layer}_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0" +
+    val subdomain = Math.floorMod(x + y, 8)
+    return "https://t$subdomain.tianditu.gov.cn/${layer}_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0" +
         "&LAYER=$layer&STYLE=default&TILEMATRIXSET=w&TILEMATRIX=$z&TILEROW=$y&TILECOL=$x&FORMAT=tiles&tk=$encodedKey"
 }
 
@@ -186,7 +187,7 @@ internal class BoundedTileNetwork(
     private val overflowBulkHostSemaphore=Semaphore(MAX_CUSTOM_BULK_PER_HOST)
     // A single global gate owns every image request. Server Retry-After is the only rate-limit backoff.
     private val queuedNetworkRequests = AtomicInteger()
-    private val memory = object : LruCache<String, MemoryTile>(MEMORY_CACHE_BYTES) {
+    private val memory = object : LruCache<String, MemoryTile>(adaptiveMemoryCacheBytes()) {
         override fun sizeOf(key: String, value: MemoryTile) = value.bytes.size
     }
     private val inFlight = ConcurrentHashMap<String, SharedTileRequest>()
@@ -963,27 +964,12 @@ internal class BoundedTileNetwork(
             if (isFresh(cached.savedAtMillis)) { memoryHits.incrementAndGet(); return cached.bytes }
             memory.remove(file.name)
         }
-        var bytes = synchronized(diskCacheLock) {
-            if (!file.isFile || file.length() > MAX_TILE_BYTES) null
-            else {
-                val diskAge = System.currentTimeMillis() - file.lastModified()
-                if (diskAge !in 0L..CACHE_TTL_MS) null
-                else runCatching { AtomicFile(file).openRead().use { it.readBytes() } }.getOrNull()
-                    ?.takeIf { it.size <= MAX_TILE_BYTES && acceptCachedTile(url, it, identity) && isValidImageMeasured(it) }
-            }
-        }
+        // Read file bytes and validate/decode outside diskCacheLock so multiple tile workers run in parallel.
+        var bytes = readFreshDiskTile(file)?.takeIf { acceptCachedTile(url, it, identity) && isValidImageMeasured(it) }
         if (bytes == null && identity != null) {
             // Read-only compatibility path for the legacy URL-hash directory. New writes use identity keys.
             val legacyFile = cacheFile(url)
-            bytes = synchronized(diskCacheLock) {
-                if (!legacyFile.isFile || legacyFile.length() > MAX_TILE_BYTES) null
-                else {
-                    val age = System.currentTimeMillis() - legacyFile.lastModified()
-                    if (age !in 0L..CACHE_TTL_MS) null
-                    else runCatching { AtomicFile(legacyFile).openRead().use { it.readBytes() } }.getOrNull()
-                        ?.takeIf { it.size <= MAX_TILE_BYTES && acceptCachedTile(url, it, identity) && isValidImageMeasured(it) }
-                }
-            }
+            bytes = readFreshDiskTile(legacyFile)?.takeIf { acceptCachedTile(url, it, identity) && isValidImageMeasured(it) }
         }
         if (bytes != null) {
             diskHits.incrementAndGet()
@@ -994,6 +980,14 @@ internal class BoundedTileNetwork(
         legacyReader?.invoke(url)?.takeIf { acceptCachedTile(url, it, identity) && isValidImageMeasured(it) }?.let { diskHits.incrementAndGet(); return it }
         archive?.read(url)?.takeIf { acceptCachedTile(url, it, identity) && isValidImageMeasured(it) }?.let { diskHits.incrementAndGet(); return it }
         return null
+    }
+
+    private fun readFreshDiskTile(file: File): ByteArray? {
+        if (!file.isFile || file.length() > MAX_TILE_BYTES) return null
+        val age = System.currentTimeMillis() - file.lastModified()
+        if (age !in 0L..CACHE_TTL_MS) return null
+        return runCatching { AtomicFile(file).openRead().use { it.readBytes() } }.getOrNull()
+            ?.takeIf { it.size <= MAX_TILE_BYTES }
     }
 
     private fun memoryEntry(url: String, identity: TileRequestIdentity? = null): MemoryTile? = memory.get(cacheFile(url, identity).name)
@@ -1140,6 +1134,15 @@ internal class BoundedTileNetwork(
         const val TIANDITU_SERVER_CLASS="tianditu-shared"
         const val MAX_TILE_BYTES = 4 * 1024 * 1024
         const val MEMORY_CACHE_BYTES = 12 * 1024 * 1024
+        const val MIN_ADAPTIVE_MEMORY_CACHE_BYTES = 16 * 1024 * 1024
+        const val MAX_ADAPTIVE_MEMORY_CACHE_BYTES = 48 * 1024 * 1024
+
+        internal fun adaptiveMemoryCacheBytes(maxHeapBytes: Long = Runtime.getRuntime().maxMemory()): Int {
+            if (maxHeapBytes <= 0L || maxHeapBytes == Long.MAX_VALUE) return MIN_ADAPTIVE_MEMORY_CACHE_BYTES
+            return (maxHeapBytes / 12L)
+                .coerceIn(MIN_ADAPTIVE_MEMORY_CACHE_BYTES.toLong(), MAX_ADAPTIVE_MEMORY_CACHE_BYTES.toLong())
+                .toInt()
+        }
         const val MAX_DISK_CACHE_BYTES = 64L * 1024 * 1024
         const val MAX_REFRESH_QUEUE = 64
         const val MAX_REFRESH_FACTORIES_PER_URL = 32

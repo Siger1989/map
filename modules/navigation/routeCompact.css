@@ -40,11 +40,55 @@
 }
 /* An IME does not turn a portrait planner into a short-screen planner. Truly
    short layouts retain their existing scrolling area while the keyboard is up. */
+html[data-shantu-keyboard='open'] .observatory.home-map #map-control-panel:has(.route-panel:not(.route-summary)) {
+  max-height: calc(var(--shantu-visual-height, 100dvh) - var(--home-top, 0px) - var(--home-header-height, 48px) - 16px) !important;
+}
 html[data-shantu-keyboard='open'][data-shantu-layout-band='short'] .observatory.home-map #map-control-panel:has(.route-panel:not(.route-summary)) .dock-content {
   max-height: 172px !important;
 }
 html[data-shantu-keyboard='open'] .observatory.home-map #map-control-panel:has(.route-panel:not(.route-summary)) .dock-content {
   padding-bottom: var(--route-keyboard-scroll-space, 0px) !important;
+}
+/* While typing a route search query with the IME open (or on short viewports),
+   temporarily collapse non-active planner rows so the search dropdown sits
+   cleanly below the active stop and completely above the keyboard. */
+html[data-shantu-keyboard='open'] .observatory.home-map #map-control-panel:has(.route-panel[data-search-active='true']:not([data-search-expanded='true'])) {
+  padding: 6px 8px 6px !important;
+}
+html[data-shantu-keyboard='open'] .observatory.home-map #map-control-panel .route-panel[data-search-active='true']:not([data-search-expanded='true']) > :is(
+  .route-load,
+  .route-modes,
+  .route-next-step,
+  .route-edit-actions,
+  .route-primary,
+  .route-provider-note
+),
+html[data-shantu-keyboard='open'] .observatory.home-map #map-control-panel .route-panel[data-search-active='true']:not([data-search-expanded='true']) .route-stop-block:not(.is-active) {
+  display: none !important;
+}
+html[data-shantu-keyboard='open'] .observatory.home-map #map-control-panel .route-panel[data-search-active='true']:not([data-search-expanded='true']) .stop-edit-options button {
+  min-height: 28px !important;
+  height: 28px !important;
+}
+@media (max-height: 580px) {
+  .observatory.home-map #map-control-panel:has(.route-panel[data-search-active='true']:not([data-search-expanded='true'])) {
+    padding: 6px 8px 6px !important;
+  }
+  .observatory.home-map #map-control-panel .route-panel[data-search-active='true']:not([data-search-expanded='true']) > :is(
+    .route-load,
+    .route-modes,
+    .route-next-step,
+    .route-edit-actions,
+    .route-primary,
+    .route-provider-note
+  ),
+  .observatory.home-map #map-control-panel .route-panel[data-search-active='true']:not([data-search-expanded='true']) .route-stop-block:not(.is-active) {
+    display: none !important;
+  }
+  .observatory.home-map #map-control-panel .route-panel[data-search-active='true']:not([data-search-expanded='true']) .stop-edit-options button {
+    min-height: 28px !important;
+    height: 28px !important;
+  }
 }
 .observatory #map-control-panel .route-panel .routing-mode-control {
   margin: 0 !important;

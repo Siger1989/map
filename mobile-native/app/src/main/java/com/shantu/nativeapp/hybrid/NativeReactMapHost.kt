@@ -101,7 +101,7 @@ class NativeReactMapHost(
     private val emit: (String) -> Unit,
     private val trustedForeground: () -> Boolean,
     private val globalCommand: (String, JSONObject) -> Boolean = { _, _ -> false },
-) : AutoCloseable {
+) : NativeMapHostBridge {
     private val appContext = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val maps = linkedMapOf<String, MapEntry>()
@@ -244,7 +244,7 @@ class NativeReactMapHost(
     )
 
     /** Called by the trusted WebView bridge. The method is safe from non-main callers. */
-    fun handleMessage(rawJson: String) {
+    override fun handleMessage(rawJson: String) {
         if (rawJson.length > MAX_MESSAGE_CHARS) {
             postError(null, null, "message_too_large", "地图请求超出大小限制")
             return
@@ -256,7 +256,7 @@ class NativeReactMapHost(
         if (Looper.myLooper() == Looper.getMainLooper()) dispatch(request) else main.post { dispatch(request) }
     }
 
-    fun onHostResume() = onMain {
+    override fun onHostResume() = onMain {
         if (!closed) {
             hostResumed = true
             maps.values.forEach {
@@ -268,24 +268,24 @@ class NativeReactMapHost(
         }
     }
 
-    fun onHostPause() = onMain {
+    override fun onHostPause() = onMain {
         hostResumed = false
         maps.values.forEach { it.controller.onPause() }
     }
 
     /** Invalidates a WebView document session before a same-Activity page reload. */
-    fun invalidateSession() = onMain {
+    override fun invalidateSession() = onMain {
         clearSession()
         sessionId = null
     }
 
     /** View used by the Activity touch router for an independent map surface. */
-    fun mapTarget(mapId: String): View? = if (Looper.myLooper() == Looper.getMainLooper()) maps[mapId]?.controller?.view else null
+    override fun mapTarget(mapId: String): View? = if (Looper.myLooper() == Looper.getMainLooper()) maps[mapId]?.controller?.view else null
     /** Cheap, exact draw sequence; also changes for new tiles at an unchanged camera. */
-    fun mapFrameSequence(mapId: String): Long? = if (Looper.myLooper() == Looper.getMainLooper()) maps[mapId]?.actualFrameCount?.get() else null
+    override fun mapFrameSequence(mapId: String): Long? = if (Looper.myLooper() == Looper.getMainLooper()) maps[mapId]?.actualFrameCount?.get() else null
 
     /** URL-free probe-only render/network snapshot, read on main because maps are main-thread owned. */
-    fun inspectMapDiagnostics(): JSONObject {
+    override fun inspectMapDiagnostics(): JSONObject {
         if (appContext.packageName != "com.shantu.hybridprobe" ||
             appContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return JSONObject()
         if (Looper.myLooper() == Looper.getMainLooper()) return inspectMapDiagnosticsOnMain()
@@ -2774,8 +2774,10 @@ internal object NativeBridgeFollowCamera {
         require(lon.isFinite() && lon in -180.0..180.0 && lat.isFinite() && lat in -90.0..90.0) { "中心坐标无效" }
         return JSONObject(current.toString()).apply {
             put("center", JSONArray().put(lon).put(lat))
+            val bearing = payload.optDouble("bearing", Double.NaN)
+            if (bearing.isFinite()) put("bearing", bearing)
             put("duration", if (payload.optBoolean("animate", true)) 650L else 0L)
-            // Preserve camera zoom and user angles, rather than a stale range or navigation offset.
+            // Preserve camera zoom and user pitch, rather than a stale range or navigation offset.
             remove("rangeMeters"); remove("offset")
         }
     }

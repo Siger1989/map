@@ -13,8 +13,9 @@ export function syncRouteWarnings(map: Map, warnings: RouteWarning[]) {
       id: 'route-grade-warning-dot',
       type: 'circle',
       source: 'route-grade-warnings',
+      minzoom: 14.5,
       paint: {
-        'circle-radius': 5,
+        'circle-radius': 4.5,
         'circle-color': '#d84240',
         'circle-stroke-color': '#fff',
         'circle-stroke-width': 1,
@@ -24,10 +25,12 @@ export function syncRouteWarnings(map: Map, warnings: RouteWarning[]) {
       id: 'route-grade-warning-label',
       type: 'symbol',
       source: 'route-grade-warnings',
+      minzoom: 14.5,
       layout: {
         'text-field': ['get', 'label'],
         'text-font': ['Noto Sans Regular'],
         'text-size': 10,
+        'text-padding': 14,
         'text-allow-overlap': false,
         'text-ignore-placement': false,
         'text-anchor': 'left',

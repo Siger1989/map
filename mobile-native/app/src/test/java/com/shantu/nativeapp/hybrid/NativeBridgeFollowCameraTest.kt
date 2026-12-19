@@ -62,6 +62,24 @@ class NativeBridgeFollowCameraTest {
         assertEquals(2, callbacks.size)
     }
 
+    @Test fun `follow with explicit bearing realigns heading while keeping current zoom and pitch`() {
+        val current = camera().put("pitch", 54.0).put("bearing", 160.0)
+        val target = NativeBridgeFollowCamera.target(
+            current,
+            JSONObject()
+                .put("coordinate", JSONArray().put(104.2).put(31.8))
+                .put("bearing", 22.5),
+        )
+        assertEquals(650L, target.getLong("duration"))
+        assertEquals(12.25, target.getDouble("zoom"), 0.0)
+        assertEquals(54.0, target.getDouble("pitch"), 0.0)
+        assertEquals(22.5, target.getDouble("bearing"), 0.0)
+        assertEquals(104.2, target.getJSONArray("center").getDouble(0), 0.0)
+        assertEquals(31.8, target.getJSONArray("center").getDouble(1), 0.0)
+        assertFalse(target.has("rangeMeters"))
+        assertFalse(target.has("offset"))
+    }
+
     @Test fun `invalid follow coordinate fails without modifying live camera`() {
         val current = camera()
         val previous = current.toString()

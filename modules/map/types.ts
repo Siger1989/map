@@ -1,6 +1,11 @@
+export type ElevationPalette = 'natural' | 'vivid';
 export type LayerSettings = {
   rasterDatums?: Record<string, import('../mapSources/coordinates').RasterDatum>;
   terrain: boolean;
+  /** Soft distant horizon aerial perspective in 3D view; defaults to true. */
+  atmosphericHaze?: boolean;
+  /** Subtle DEM relief shading over satellite and terrain basemaps; defaults to true. */
+  microHillshade?: boolean;
   satellite: boolean;
   satelliteProvider?: 'sentinel' | 'tianditu';
   offlineBasemap?: boolean;
@@ -14,6 +19,8 @@ export type LayerSettings = {
   contourInterval?: import('../terrain/contourInterval').ContourInterval;
   elevationColors: boolean;
   elevationColorsOpacity: number;
+  /** Elevation color ramp style: muted Swiss-like 'natural' or legacy high-contrast 'vivid'. */
+  elevationPalette?: ElevationPalette;
   geology: boolean;
   geologySource: 'world' | 'geocloud20w';
   geologyOpacity: number;
@@ -30,6 +37,8 @@ export const DEFAULT_TIANDITU_LABELS = 'vector' as const;
 export const TRUE_TERRAIN_SCALE = 1;
 export const DEFAULT_LAYERS: LayerSettings = {
   terrain: true,
+  atmosphericHaze: true,
+  microHillshade: true,
   satellite: false,
   satelliteProvider: 'sentinel',
   contours: false,
@@ -37,6 +46,7 @@ export const DEFAULT_LAYERS: LayerSettings = {
   contourInterval: 30,
   elevationColors: false,
   elevationColorsOpacity: 1,
+  elevationPalette: 'natural',
   geology: false,
   geologySource: 'world',
   geologyOpacity: 0.85,

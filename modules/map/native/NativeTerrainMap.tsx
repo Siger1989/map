@@ -574,7 +574,7 @@ export const NativeTerrainMap = forwardRef<MapHandle, TerrainMapProps>(function 
     if (fromUser && previous) {
       const pitchChanged = Math.abs(camera.pitch - previous.pitch) > 0.01;
       const bearingChanged = Math.abs(((camera.bearing - previous.bearing + 540) % 360) - 180) > 0.01;
-      if (pitchChanged || bearingChanged) safeCallback(() => latest.onManualView?.({ pitch: camera.pitch, bearing: camera.bearing }));
+      if (pitchChanged || bearingChanged) safeCallback(() => latest.onManualView?.({ pitch: camera.pitch, ...(bearingChanged ? { bearing: camera.bearing } : {}) }));
       if (bearingChanged) safeCallback(() => latest.onManualRotate());
     }
     runtime.cameraPersistence.update(camera);
@@ -1771,9 +1771,13 @@ function makeHandle(
       const offset = runtime.element && visibleMapFocusOffset(runtime.element);
       fire('applyCamera', { ...camera, ...(offset ? { offset } : {}), duration: 0 });
     },
-    followPosition: (coordinates, animate = true) => {
+    followPosition: (coordinates, animate = true, bearing?: number) => {
       if (!runtime.created) return false;
-      fire('followPosition', { coordinate: coordinates, animate });
+      fire('followPosition', {
+        coordinate: coordinates,
+        animate,
+        ...(typeof bearing === 'number' && Number.isFinite(bearing) ? { bearing } : {}),
+      });
       return true;
     },
     followNavigation: (coordinates, options: NavigationCameraRequest) => {
