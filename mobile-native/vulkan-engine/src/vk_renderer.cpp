@@ -17,12 +17,6 @@ namespace {
 
 constexpr double kImageFadeSeconds = 0.10;
 
-// Give the nearest real imagery first access to workers. A small number of
-// preview tiles can then fill the periphery before off-screen details.
-float previewPriority(float priority) {
-    return 0.001f * std::max(0.0f, priority);
-}
-
 struct alignas(16) SceneUBO {
     Mat4f viewProjRte;
     Mat4f invViewProjRte;
@@ -1976,12 +1970,16 @@ bool VulkanRenderer::drawFrame() {
     // The first tile contains the camera target. Share its preview level
     // across the viewport so mixed LODs can use the same coarse ancestor.
     auto addImageryPreview = [&](const TileKey& key, int centerZ, float priority, int residentZ) {
-        if (key.z < 9) return;
-        const int previewZ = std::max(6, std::min(key.z - 3, centerZ - 4));
-        if (residentZ >= previewZ) return;
+        const int previewZ = TileSystem::previewLevel(key.z, centerZ, residentZ,
+                                                       priority < TileSystem::kSafetyMarginPriority);
+        if (previewZ < 0) return;
         const int shift = key.z - previewZ;
         const TileKey preview{previewZ, key.x >> shift, key.y >> shift};
-        addMissingUnique(TileKind::Imagery, preview, previewPriority(priority));
+        // Center detail is -1. A broad overview precedes the remaining
+        // imagery, while intermediate repairs share bandwidth with detail.
+        const float rank = std::max(0.0f, priority);
+        const float previewRank = previewZ <= centerZ - 4 ? rank * 0.001f : 160.f + rank * 0.65f;
+        addMissingUnique(TileKind::Imagery, preview, previewRank);
     };
     const int focusZ = visibleTiles.empty() ? 0 : std::min(visibleTiles.front().key.z, cfg.maxImageryZoom);
 
@@ -2042,6 +2040,10 @@ bool VulkanRenderer::drawFrame() {
     drawList.reserve(visibleTiles.size());
     std::unordered_map<TileKey, int, TileKeyHash> resolvedImgZoomMap;
     resolvedImgZoomMap.reserve(visibleTiles.size() * 2);
+    int targetImgMin = cfg.maxImageryZoom, targetImgMax = 0;
+    int actualImgMin = cfg.maxImageryZoom, actualImgMax = 0;
+    int targetLblMin = 30, targetLblMax = 0, actualLblMin = 30, actualLblMax = 0;
+    size_t noImg = 0, coarseImg = 0, noLabel = 0, coarseLabel = 0;
 
     for (const auto& vt : visibleTiles) {
         ResolvedTileDraw r{};
@@ -2049,7 +2051,19 @@ bool VulkanRenderer::drawFrame() {
 
         TileKey imgReq = vt.key;
         while (imgReq.z > cfg.maxImageryZoom) imgReq = {imgReq.z - 1, imgReq.x >> 1, imgReq.y >> 1};
+        if (cfg.imageryEnabled) {
+            targetImgMin = std::min(targetImgMin, imgReq.z);
+            targetImgMax = std::max(targetImgMax, imgReq.z);
+        }
         r.hasImg = cfg.imageryEnabled && resolveTile(imageryCache_, imgReq, r.imgTex, r.imgKey, r.parentTex, r.parentKey);
+        if (cfg.imageryEnabled) {
+            if (!r.hasImg) ++noImg;
+            else {
+                actualImgMin = std::min(actualImgMin, r.imgKey.z);
+                actualImgMax = std::max(actualImgMax, r.imgKey.z);
+                if (r.imgKey.z < imgReq.z) ++coarseImg;
+            }
+        }
         resolvedImgZoomMap[vt.key] = r.hasImg ? r.imgKey.z : -1;
 
         if (cfg.imageryEnabled && (!r.hasImg || !(r.imgKey == imgReq))) {
@@ -2060,6 +2074,16 @@ bool VulkanRenderer::drawFrame() {
         GpuTexture* lblParent = nullptr;
         TileKey lblPKey{};
         r.hasLbl = cfg.labelsEnabled && (cfg.labelOpacity > 0.01f) && resolveTile(labelCache_, vt.labelKey, r.lblTex, r.lblKey, lblParent, lblPKey);
+        if (cfg.labelsEnabled && cfg.labelOpacity > 0.01f) {
+            targetLblMin = std::min(targetLblMin, vt.labelKey.z);
+            targetLblMax = std::max(targetLblMax, vt.labelKey.z);
+            if (!r.hasLbl) ++noLabel;
+            else {
+                actualLblMin = std::min(actualLblMin, r.lblKey.z);
+                actualLblMax = std::max(actualLblMax, r.lblKey.z);
+                if (!(r.lblKey == vt.labelKey)) ++coarseLabel;
+            }
+        }
         if (cfg.labelsEnabled && (cfg.labelOpacity > 0.01f) && (!r.hasLbl || !(r.lblKey == vt.labelKey))) {
             addMissingUnique(TileKind::Label, vt.labelKey, vt.screenPriority + 50.f);
         }
@@ -2183,7 +2207,9 @@ bool VulkanRenderer::drawFrame() {
                         bindParentTex = matchedTex;
                         bindParentKey = matchedKey;
                     }
-                    if (matchedKey.z < minCoarserZ && minCoarserZ >= 4) {
+                    // Multi-level gaps are usually a temporary placeholder. Do not
+                    // download another coarse copy while the real neighbor is pending.
+                    if (matchedKey.z < minCoarserZ && minCoarserZ >= 4 && myZ - minCoarserZ == 1) {
                         int shift = myZ - minCoarserZ;
                         TileKey exactBack{minCoarserZ, r.imgKey.x >> shift, r.imgKey.y >> shift};
                         if (imageryCache_.find(exactBack) == imageryCache_.end()) {
@@ -2384,6 +2410,10 @@ bool VulkanRenderer::drawFrame() {
         stats_.vulkanReady = true;
     }
     if (frameCounter_ == 1 || frameCounter_ % 120 == 0) {
+        if (actualImgMin == cfg.maxImageryZoom && actualImgMax == 0) actualImgMin = actualImgMax = -1;
+        if (targetImgMax == 0) targetImgMin = targetImgMax = -1;
+        if (actualLblMin == 30 && actualLblMax == 0) actualLblMin = actualLblMax = -1;
+        if (targetLblMax == 0) targetLblMin = targetLblMax = -1;
         int maxZ = 0;
         for (const auto& vt : visibleTiles) maxZ = std::max(maxZ, vt.key.z);
         TileKey cKey = visibleTiles.empty() ? TileKey{} : visibleTiles.front().key;
@@ -2392,7 +2422,7 @@ bool VulkanRenderer::drawFrame() {
         bool hasCI = !visibleTiles.empty() && resolveTile(imageryCache_, cKey, tI, cImgKey, tP, dummyP);
         TileKey cDemReq = cKey; while (cDemReq.z > cfg.maxDemZoom) cDemReq = {cDemReq.z - 1, cDemReq.x >> 1, cDemReq.y >> 1};
         bool hasCD = !visibleTiles.empty() && resolveTile(demCache_, cDemReq, tD, cDemKey, tP, dummyP);
-        LOGI("Frame #%llu: %.2fms (%.1f fps) vis=%zu maxZ=%d center=(%d/%d/%d) imgZ=%d demZ=%d imgC=%zu demC=%zu",
+        LOGI("Frame #%llu: %.2fms (%.1f fps) vis=%zu maxZ=%d center=(%d/%d/%d) imgZ=%d demZ=%d imgC=%zu demC=%zu imgTarget=%d..%d imgActual=%d..%d imgCoarse=%zu imgNone=%zu lblTarget=%d..%d lblActual=%d..%d lblCoarse=%zu lblNone=%zu imgMissing=%zu",
              static_cast<unsigned long long>(frameCounter_),
              frameMs,
              stats_.avgFps,
@@ -2402,7 +2432,10 @@ bool VulkanRenderer::drawFrame() {
              hasCI ? cImgKey.z : -1,
              hasCD ? cDemKey.z : -1,
              imageryCache_.size(),
-             demCache_.size());
+             demCache_.size(),
+             targetImgMin, targetImgMax, actualImgMin, actualImgMax, coarseImg, noImg,
+             targetLblMin, targetLblMax, actualLblMin, actualLblMax, coarseLabel, noLabel,
+             missingImg.size());
     }
     return true;
 }

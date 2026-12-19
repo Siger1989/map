@@ -308,15 +308,7 @@ void main() {
         litColor = mix(litColor, contourRgb, lineAlpha);
     }
 
-    // 6. Crisp Raster Label Overlay (e.g. Tianditu cia/cva transparent roads & place names)
-    if (pc.tileParams.y > 0.01 && outdoorMode < 0.5) {
-        vec2 luv = pc.labelUvRect.xy + vTileUv * pc.labelUvRect.zw;
-        vec4 lbl = texture(uLabelTex, luv);
-        float la = clamp(lbl.a * pc.tileParams.y, 0.0, 1.0);
-        litColor = mix(litColor, srgbToLinear(lbl.rgb), la);
-    }
-
-    // 7. Physical Aerial Perspective Fog (low-altitude mountain haze + high-altitude spherical Rayleigh limb!)
+    // 6. Physical Aerial Perspective Fog (low-altitude mountain haze + high-altitude spherical Rayleigh limb!)
     float spaceBlend = clamp(ubo.moonDirAndPhase.w, 0.0, 1.0);
     float eyeAlt = max(ubo.eyeEcefHi.w, 100.0);
     if (ubo.visualParams.y > 0.01 && outdoorMode < 0.5) {
@@ -347,7 +339,7 @@ void main() {
         }
     }
 
-    // 8. Orbital Earth Day/Night Terminator + Bundled NASA Black Marble 2016 Glowing City Lights!
+    // 7. Orbital Earth Day/Night Terminator + Bundled NASA Black Marble 2016 Glowing City Lights!
     float termStrength = smoothstep(180000.0, 1200000.0, ubo.eyeEcefHi.w);
     if (termStrength > 0.002 && outdoorMode < 0.5) {
         vec3 uPos = normalize(vUnitSpherePos);
@@ -372,7 +364,7 @@ void main() {
         litColor = mix(litColor, termColor, termStrength * 0.85);
     }
 
-    // 9. Inline Filmic ACES tonemap + 8% natural vibrance + linear-to-sRGB (single-pass direct swapchain!)
+    // 8. Inline Filmic ACES tonemap + 8% natural vibrance + linear-to-sRGB (single-pass direct swapchain!)
     const float a_tm = 2.51, b_tm = 0.03, c_tm = 2.43, d_tm = 0.59, e_tm = 0.14;
     vec3 tx = litColor * 1.04;
     vec3 aces = clamp((tx * (a_tm * tx + b_tm)) / (tx * (c_tm * tx + d_tm) + e_tm), 0.0, 1.0);
@@ -384,5 +376,15 @@ void main() {
     // ground keep the original contrast of encoded photos, roads and labels.
     mapped = mix(mapped, clamp(litColor, 0.0, 1.0), 0.90 * photoWeight);
     vec3 srgb = mix(mapped * 12.92, 1.055 * pow(max(mapped, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), mapped));
+    // Android copyPixelsToBuffer supplies premultiplied sRGB to the UNORM
+    // label texture. Composite once in display space, after terrain lighting
+    // and fog. Treating these filtered glyph edges as straight alpha darkens
+    // the outline twice, particularly on small place names.
+    if (pc.tileParams.y > 0.01 && outdoorMode < 0.5) {
+        vec2 luv = pc.labelUvRect.xy + vTileUv * pc.labelUvRect.zw;
+        vec4 lbl = texture(uLabelTex, luv);
+        float opacity = clamp(pc.tileParams.y, 0.0, 1.0);
+        srgb = srgb * (1.0 - lbl.a * opacity) + lbl.rgb * opacity;
+    }
     outColor = vec4(srgb, 1.0);
 }

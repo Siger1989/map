@@ -709,7 +709,7 @@ internal class ShantuVulkanController private constructor(
                         val y = flat[i + 3]
                         i += 4
                         val key = if (kind == 2) "2:$z/$x/$y" else "$kind:$gen:$z/$x/$y"
-                        if (kind == 0) demand.add(key)
+                        if (kind == 0 || kind == 1) demand.add(key)
                         if (activeKeys.contains(key)) continue
                         val recentAt = recentlyUploadedAtMs[key]
                         if (recentAt != null && nowMono - recentAt < 1_800L) continue
@@ -856,8 +856,10 @@ internal class ShantuVulkanController private constructor(
     }
 
     private suspend fun fetchAndUploadLabel(z: Int, x: Int, y: Int, gen: Long, tileKey: String) {
-        val bmp = fetchRasterBitmap(isLabel = true, z = z, x = x, y = y)
+        val bmp = fetchRasterBitmap(isLabel = true, z = z, x = x, y = y,
+            shouldFetch = { wantedTileSnapshot.wants(tileKey) })
         if (bmp == null) {
+            if (!wantedTileSnapshot.wants(tileKey)) return
             failedBackoff[tileKey] = System.currentTimeMillis() + 1_200L
             return
         }

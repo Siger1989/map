@@ -40,6 +40,16 @@ static bool check(int w, int h, double pitch, double range, int maxZoom, double 
         }
         const auto* focalTile = at(v, state.latitude, state.longitude);
         if (!focalTile) return false;
+        if (pitch == 0 && height == 0) {
+            const double focal = h / (2.0 * std::tan(22.5 * kDegToRad));
+            const double world = kWorldCircumference * std::cos(state.latitude * kDegToRad);
+            const double span = 256.0 * std::clamp(density, 1.0, 1.25);
+            const int expected = std::clamp(int(std::round(std::log2(world*focal/(range*span)))), 1, focalTile->key.z);
+            if (focalTile->labelKey.z != expected) {
+                std::printf("Label target %d, got %d ", expected, focalTile->labelKey.z);
+                return false;
+            }
+        }
         // Request ordering must privilege the tile containing the actual
         // look-at point, even if that tile's own geographic center is offset.
         for (const auto& tile : v) {
@@ -49,8 +59,12 @@ static bool check(int w, int h, double pitch, double range, int maxZoom, double 
                 return false;
             }
         }
-        if (density > 3.0 && pitch == 0 && range == 8000 && maxZoom == 18 &&
-            focalTile->labelKey.z >= focalTile->key.z) return false;
+        if (density > 3.0 && pitch == 0 && range == 8000 && maxZoom == 18) {
+            const double focal = h / (2.0 * std::tan(22.5 * kDegToRad));
+            const double world = kWorldCircumference * std::cos(state.latitude * kDegToRad);
+            const int previous = int(std::round(std::log2(world*focal/(range*640.0))));
+            if (focalTile->labelKey.z != std::min(focalTile->key.z, previous + 1)) return false;
+        }
         if (reference.empty()) reference = v;
         else if (v.size() != reference.size() ||
                  !std::equal(v.begin(), v.end(), reference.begin(),
@@ -76,7 +90,26 @@ static bool check(int w, int h, double pitch, double range, int maxZoom, double 
     return true;
 }
 
+static bool previewProgression() {
+    if (TileSystem::previewLevel(18, 18, 4, true) != 14 ||
+        TileSystem::previewLevel(18, 18, 14, true) != 16 ||
+        TileSystem::previewLevel(17, 18, 14, true) != 16 ||
+        TileSystem::previewLevel(18, 18, 16, true) != -1 ||
+        TileSystem::previewLevel(18, 18, 4, false) != -1) return false;
+    for (int z = 1; z <= 19; ++z) for (int focus = 1; focus <= 19; ++focus) {
+        int resident = -1;
+        for (int i = 0; i < 3; ++i) {
+            const int next = TileSystem::previewLevel(z, focus, resident, true);
+            if (next == -1) break;
+            if (next <= resident || next >= z || i == 2) return false;
+            resident = next;
+        }
+    }
+    return true;
+}
+
 int main() {
+    if (!previewProgression()) { std::puts("Preview progression failure"); return 1; }
     int count = 0, failures = 0;
     for (int w : {1080, 2760}) for (double pitch : {0., 35., 58., 78.})
         for (double range : {800., 1800., 3000., 8000., 55000.})

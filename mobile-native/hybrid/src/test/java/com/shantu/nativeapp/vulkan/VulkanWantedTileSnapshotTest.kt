@@ -17,6 +17,19 @@ class VulkanWantedTileSnapshotTest {
     }
 
     @Test
+    fun `labels and imagery at the same coordinates expire independently`() {
+        val snapshot = VulkanWantedTileSnapshot()
+        val image = "0:7:16/51000/26000"
+        val label = "1:7:16/51000/26000"
+        snapshot.publish(VulkanWantedTileSnapshot.Batch(2, 256).apply { add(image); add(label) })
+        assertTrue(snapshot.wants(image))
+        assertTrue(snapshot.wants(label))
+        snapshot.publish(VulkanWantedTileSnapshot.Batch(1, 256).apply { add(image) })
+        assertTrue(snapshot.wants(image))
+        assertFalse(snapshot.wants(label))
+    }
+
+    @Test
     fun `truncated poll fails open and does not invalidate center demand`() {
         val snapshot = VulkanWantedTileSnapshot()
         snapshot.publish(VulkanWantedTileSnapshot.Batch(1, 1))

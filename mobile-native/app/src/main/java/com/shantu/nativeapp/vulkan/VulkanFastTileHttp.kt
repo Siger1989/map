@@ -6,6 +6,7 @@ import android.util.LruCache
 import com.shantu.nativeapp.map.BoundedTileNetwork
 import com.shantu.nativeapp.map.NativeOfflineDisplayPolicy
 import com.shantu.nativeapp.map.TileRequestIdentity
+import com.shantu.nativeapp.map.isValidRasterTileImage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +51,15 @@ internal class VulkanRateLimitWindow {
     }
 }
 
+internal fun isTiandituRateLimitPayload(bytes: ByteArray, contentType: String): Boolean {
+    if (bytes.size !in 1..64 * 1024) return false
+    val first = bytes.firstOrNull { !it.toInt().toChar().isWhitespace() }?.toInt()?.toChar()
+    if (first != '{' && first != '<' && first != '[' &&
+        !contentType.startsWith("text/", ignoreCase = true) &&
+        !contentType.contains("json", ignoreCase = true)) return false
+    return bytes.toString(Charsets.UTF_8).contains("302010")
+}
+
 /** Shared Tianditu backoff, isolated DEM dispatcher and disk-backed tile cache. */
 internal class VulkanFastTileHttp(
     context: Context,
@@ -78,17 +88,24 @@ internal class VulkanFastTileHttp(
         shouldFetch: (() -> Boolean)? = null,
     ): ByteArray? = withContext(if (isDem) demDispatcher else httpDispatcher) {
         val cacheKey = identity?.cacheKey ?: url
+        // Only validated raster bytes enter the process-local LRU. Disk
+        // entries can predate this policy; validate those on first use.
         memCache.get(cacheKey)?.let { return@withContext it }
 
         // Respect offline display policy & cache-only mode 100% identically to old engine
         if (NativeOfflineDisplayPolicy.snapshot().enabled || network.cacheOnly) {
-            return@withContext network.fetch(url, identity = identity)?.also { memCache.put(cacheKey, it) }
+            return@withContext network.fetch(url, identity = identity)
+                ?.takeIf { isDem || isValidRasterTileImage(it) }
+                ?.also { memCache.put(cacheKey, it) }
         }
 
         // Fast hit from Vulkan's own 128 MB lock-free disk cache (<1ms on repeat visits/app restarts!)
         readDiskCache(cacheKey)?.let { diskBytes ->
-            memCache.put(cacheKey, diskBytes)
-            return@withContext diskBytes
+            if (isDem || isValidRasterTileImage(diskBytes)) {
+                memCache.put(cacheKey, diskBytes)
+                return@withContext diskBytes
+            }
+            diskFileFor(cacheKey).delete()
         }
 
         // Fast proxy-bypass circuit breaker for overseas remote DEM (e.g. s3.amazonaws.com in China direct mode)
@@ -139,13 +156,15 @@ internal class VulkanFastTileHttp(
                 }
             }
 
-            val finalBytes = bytes ?: if (!isDem) network.readCached(url, identity = identity) else null
-            if (finalBytes != null) {
-                memCache.put(cacheKey, finalBytes)
-                writeDiskCacheAsync(cacheKey, finalBytes)
+            val acceptedBytes = bytes ?: if (!isDem && shouldFetch?.invoke() != false)
+                network.readCached(url, identity = identity)?.takeIf(::isValidRasterTileImage)
+            else null
+            if (acceptedBytes != null) {
+                memCache.put(cacheKey, acceptedBytes)
+                writeDiskCacheAsync(cacheKey, acceptedBytes)
             }
-            newDeferred.complete(finalBytes)
-            finalBytes
+            newDeferred.complete(acceptedBytes)
+            acceptedBytes
         } catch (t: Throwable) {
             newDeferred.complete(null)
             throw t
@@ -157,7 +176,13 @@ internal class VulkanFastTileHttp(
     private suspend fun executeWithRetry(
         url: String, host: String, isDem: Boolean, isTianditu: Boolean, shouldFetch: (() -> Boolean)? = null,
     ): ByteArray? {
-        val maxAttempts = if (isDem || isTianditu) 2 else 3
+        // A failed Tianditu request must yield its permit immediately. Only
+        // the controller can tell whether it is still visible after backoff.
+        val maxAttempts = when {
+            isTianditu -> 1
+            isDem -> 2
+            else -> 3
+        }
         var attempt = 0
         while (attempt < maxAttempts) {
             attempt++
@@ -170,7 +195,7 @@ internal class VulkanFastTileHttp(
                 if (waitMs > 0L) delay(waitMs)
             }
             if (shouldFetch?.invoke() == false) return null
-            when (val res = executeKeepAlive(url, host, isDem)) {
+            when (val res = executeKeepAlive(url, isTianditu, isDem)) {
                 is FetchOutcome.Ok -> {
                     if (isTianditu) tiandituLimit.succeeded(now)
                     return res.bytes
@@ -269,7 +294,7 @@ internal class VulkanFastTileHttp(
         }
     }
 
-    private fun executeKeepAlive(rawUrl: String, initialHost: String, isDem: Boolean): FetchOutcome {
+    private fun executeKeepAlive(rawUrl: String, isTianditu: Boolean, isDem: Boolean): FetchOutcome {
         var currentUrl = rawUrl
         var redirects = 0
         while (redirects <= 3) {
@@ -325,7 +350,15 @@ internal class VulkanFastTileHttp(
                     }
                 }
                 val arr = out.toByteArray()
-                return if (arr.isNotEmpty()) FetchOutcome.Ok(arr) else FetchOutcome.Fatal
+                if (isTianditu && isTiandituRateLimitPayload(arr, conn.contentType.orEmpty())) {
+                    val retrySec = conn.getHeaderField("Retry-After")?.trim()?.toLongOrNull()
+                    val retryMs = if (retrySec != null) (retrySec * 1_000L).coerceIn(450L, 1_500L) else 500L
+                    return FetchOutcome.RateLimited(retryMs, "302010")
+                }
+                // Never publish an HTTP 200 error document as an image. In
+                // particular, invalid bytes must not reset the rate-limit window.
+                return if (arr.isNotEmpty() && (isDem || isValidRasterTileImage(arr)))
+                    FetchOutcome.Ok(arr) else FetchOutcome.Fatal
             } catch (_: Exception) {
                 runCatching { conn.disconnect() }
                 return FetchOutcome.RetryableError

@@ -65,6 +65,11 @@ public:
     // independent of display density; qualityScale adjusts the 256 px source target.
     std::vector<VisibleTile> selectVisibleTiles(const CameraMatrices& cam, int viewportWidth, int viewportHeight, double density, double qualityScale) const;
 
+    // Return a shared fallback strictly between resident and requested detail.
+    // A negative result means only the original full-resolution request is needed.
+    static int previewLevel(int targetZ, int focusZ, int residentZ, bool onScreen);
+    static constexpr float kSafetyMarginPriority = 5000.0f;
+
     // CPU-side Float32 DEM cache for instant elevation queries & ray-terrain picking
     void putCpuDemTile(const TileKey& key, int32_t size, std::vector<float>&& heights, uint64_t frameIndex);
     bool hasCpuDemTile(const TileKey& key) const;

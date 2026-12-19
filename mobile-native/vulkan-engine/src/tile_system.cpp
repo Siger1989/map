@@ -13,6 +13,18 @@ void TileSystem::setLimits(int maxImageryZoom, int maxDemZoom, bool imageryEnabl
     demEnabled_ = demEnabled;
 }
 
+int TileSystem::previewLevel(int targetZ, int focusZ, int residentZ, bool onScreen) {
+    if (!onScreen || targetZ < 9) return -1;
+    // A cold landing needs a handful of broad ancestors first. Requesting
+    // every intermediate level immediately would starve actual detail.
+    const int overview = std::max(6, std::min(targetZ - 3, focusZ - 4));
+    if (residentZ < overview) return overview;
+    // Bridge a remaining 3+ level gap. A single bridge tile can cover
+    // several detail requests while their downloads finish independently.
+    const int bridge = std::min(targetZ - 1, focusZ - 2);
+    return targetZ - residentZ >= 3 && bridge > residentZ ? bridge : -1;
+}
+
 Vec4f TileSystem::computeSubUvRect(const TileKey& child, const TileKey& ancestor) {
     int dz = child.z - ancestor.z;
     if (dz <= 0) return {0.f, 0.f, 1.f, 1.f};
@@ -143,10 +155,9 @@ std::vector<VisibleTile> TileSystem::selectVisibleTiles(
     const double centerTargetPx = fineImagery ? 172.0 : splitThresholdPx;
     const int maxZoom = std::clamp(static_cast<int>(std::ceil(exactZoom + (fineImagery ? 0.50 : 0.35))), 2, absMaxZoom);
 
-    // Raster labels are designed in logical pixels. Share one label level
-    // across the viewport so image refinement does not shrink text or create
-    // a different label layout on either side of a detail boundary.
-    const double labelSpan = 256.0 * std::clamp(density, 1.0, 2.5);
+    // Keep one requested raster label level across the view. Limit magnification
+    // to 1.25x instead of 2.5x (at most one extra zoom, unchanged on 1x displays).
+    const double labelSpan = 256.0 * std::clamp(density, 1.0, 1.25);
     const double centerWidth = kWorldCircumference * std::max(std::cos(lookLat * kDegToRad), 0.12);
     const int labelZoom = std::clamp(static_cast<int>(std::round(std::log2(
         centerWidth * focalPx / (rangeM * labelSpan)))), 1, maxImageryZoom_);
@@ -257,6 +268,22 @@ std::vector<VisibleTile> TileSystem::selectVisibleTiles(
         // background seam repairs behind the visible foreground.
         float prio = containsLookAt ? -1.0f
             : static_cast<float>(ndcDist * 1000.0 + effectiveDist * 0.0001);
+
+        // Conservative visibility retains terrain up to 9200 m. Do not let
+        // those safety-margin requests compete with pixels on the actual screen.
+        // This is ordering only: steep terrain still gets its tile and DEM.
+        if (!containsLookAt && key.z >= 9) {
+            bool left = true, right = true, above = true, below = true;
+            for (const auto& p : pts) {
+                const auto q = p - cam.eyeEcef;
+                const double w = M[3]*q.x + M[7]*q.y + M[11]*q.z + M[15];
+                const double x = M[0]*q.x + M[4]*q.y + M[8]*q.z + M[12];
+                const double y = M[1]*q.x + M[5]*q.y + M[9]*q.z + M[13];
+                left &= x < -1.04*w; right &= x > 1.04*w;
+                above &= y < -1.04*w; below &= y > 1.04*w;
+            }
+            if (left || right || above || below) prio += kSafetyMarginPriority;
+        }
 
         const int shift = std::max(0, key.z - labelZoom);
         const TileKey label{key.z - shift, key.x >> shift, key.y >> shift};
