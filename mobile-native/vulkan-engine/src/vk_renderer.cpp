@@ -1,5 +1,6 @@
 #include "vk_renderer.h"
 #include "screen_rect_geometry.h"
+#include "tile_transition.h"
 #include "generated_shaders.h"
 
 #include <android/log.h>
@@ -14,8 +15,6 @@
 namespace shantu::vk {
 
 namespace {
-
-constexpr double kImageFadeSeconds = 0.10;
 
 struct alignas(16) SceneUBO {
     Mat4f viewProjRte;
@@ -38,6 +37,7 @@ struct TilePC {
     Vec4f labelUvRect;
     Vec4f tileParams;
     Vec4f demParams;
+    Vec4f centerRteArc;
 };
 
 struct BillboardPC {
@@ -59,7 +59,7 @@ struct GlowLineVertex {
     Vec2f sideWidth;
 };
 
-static_assert(sizeof(TilePC) == 112, "TilePC must stay <= 128 bytes");
+static_assert(sizeof(TilePC) == 128, "TilePC must stay <= 128 bytes");
 static_assert(sizeof(BillboardPC) == 48, "BillboardPC must stay <= 128 bytes");
 static_assert(sizeof(PostPC) == 48, "PostPC must stay <= 128 bytes");
 
@@ -1783,6 +1783,7 @@ bool VulkanRenderer::drawFrame() {
     std::vector<RoutePolyline> routesSnap;
     std::vector<MarkerItem> markersSnap;
     CameraMatrices cam;
+    CameraState panCameraState;
     CameraState landing;
     bool flying;
     uint64_t revision;
@@ -1800,6 +1801,7 @@ bool VulkanRenderer::drawFrame() {
         tileSystem_.setLimits(cfg.maxImageryZoom, cfg.maxDemZoom, cfg.imageryEnabled, cfg.labelsEnabled, cfg.terrainEnabled);
         auto elevFn = [this](double lat, double lon) { return tileSystem_.sampleElevationMeters(lat, lon); };
         cam = camera_.computeMatrices(elevFn);
+        panCameraState = camera_.state();
         lastMatrices_ = cam;
         logicalW = camera_.width();
         logicalH = camera_.height();
@@ -1807,6 +1809,46 @@ bool VulkanRenderer::drawFrame() {
     }
 
     auto visibleTiles = tileSystem_.selectVisibleTiles(cam, logicalW, logicalH, logicalDensity, cfg.qualityScale);
+
+    // Keep the same short list across polls between predictions. A one-frame
+    // hint would normally expire before the Kotlin streamer can consume it.
+    const double panDt = std::chrono::duration<double>(frameStart - previousPanSample_).count();
+    const double horizon = hasPreviousPanSample_ && previousPanRange_ > 0 && !flying && cfg.imageryEnabled
+        ? panPrefetchHorizon(length(cam.lookAtEcef - previousPanLookAt_), panDt,
+                             panCameraState.rangeMeters / previousPanRange_)
+        : 0.0;
+    if (horizon <= 0.0 || visibleTiles.empty()) {
+        panFringe_.clear();
+    } else if (frameCounter_ - panPrefetchFrame_ >= 4) {
+        panPrefetchFrame_ = frameCounter_;
+        panFringe_.clear();
+        const Vec3d offset = (cam.lookAtEcef - previousPanLookAt_) * (horizon / panDt);
+        double altitude;
+        ecefToGeodetic(cam.lookAtEcef + offset, panCameraState.latitude, panCameraState.longitude, altitude);
+        GeoCamera predictedCamera;
+        predictedCamera.setViewport(logicalW, logicalH, logicalDensity);
+        predictedCamera.setState(panCameraState);
+        const auto predicted = tileSystem_.selectVisibleTiles(predictedCamera.computeMatrices(
+            [this](double lat, double lon) { return tileSystem_.sampleElevationMeters(lat, lon); }),
+            logicalW, logicalH, logicalDensity, cfg.qualityScale);
+        for (const auto& tile : predicted) {
+            if (tile.screenPriority >= TileSystem::kSafetyMarginPriority) continue;
+            TileKey key = tile.key;
+            while (key.z > cfg.maxImageryZoom) key = {key.z - 1, key.x >> 1, key.y >> 1};
+            if (key.z < 9 || imageryCache_.count(key) ||
+                std::find(panFringe_.begin(), panFringe_.end(), key) != panFringe_.end()) continue;
+            // Promote tiles about to cross from the safety margin onto screen.
+            if (std::any_of(visibleTiles.begin(), visibleTiles.end(), [&](const VisibleTile& current) {
+                return current.key == key && current.screenPriority < TileSystem::kSafetyMarginPriority;
+            })) continue;
+            panFringe_.push_back(key);
+            if (panFringe_.size() == 6) break;
+        }
+    }
+    previousPanRange_ = panCameraState.rangeMeters;
+    previousPanLookAt_ = cam.lookAtEcef;
+    previousPanSample_ = frameStart;
+    hasPreviousPanSample_ = !flying;
 
     if (flying && plannedFlight_ != revision) {
         GeoCamera destination;
@@ -2109,6 +2151,11 @@ bool VulkanRenderer::drawFrame() {
         drawList.push_back(r);
     }
 
+    for (const auto& key : panFringe_) {
+        if (key.z <= cfg.maxImageryZoom && !imageryCache_.count(key))
+            addMissingUnique(TileKind::Imagery, key, TileSystem::kSafetyMarginPriority - 500.0f);
+    }
+
     // Lookup neighbor's resolved imagery zoom for an actual resolved image tile (exact C++ port of
     // NativeRasterFeatherPolicy: walks BOTH coarser ancestors AND finer touching border children up to depth 4!).
     std::function<int(int, int, int, int, int)> finerBorderZoom = [&](int z, int x, int y, int facing, int depth) -> int {
@@ -2177,7 +2224,7 @@ bool VulkanRenderer::drawFrame() {
         GpuTexture* bindParentTex = r.parentTex;
         TileKey bindParentKey = r.parentKey;
         if (r.hasImg && r.parentTex) {
-            fadeAlpha = static_cast<float>(std::clamp((elapsedSec - r.imgTex->uploadedAtSec) / kImageFadeSeconds, 0.0, 1.0));
+            fadeAlpha = tileReveal(elapsedSec, r.imgTex->uploadedAtSec, r.imgKey.z - r.parentKey.z);
             visibleFade |= fadeAlpha < 1.0f;
             if (r.imgKey.z > 1) {
                 int myZ = r.imgKey.z;
@@ -2203,13 +2250,17 @@ bool VulkanRenderer::drawFrame() {
                 if (featherMask != 0 && minCoarserZ < myZ) {
                     GpuTexture* matchedTex = nullptr;
                     TileKey matchedKey{};
-                    if (findAncestorAtOrBelow(r.imgKey, minCoarserZ, matchedTex, matchedKey)) {
+                    // A remote, very coarse neighbor must not replace the
+                    // entire tile's existing preview during the transition.
+                    if (fadeAlpha >= 1.0f && myZ - minCoarserZ == 1 &&
+                        findAncestorAtOrBelow(r.imgKey, minCoarserZ, matchedTex, matchedKey) &&
+                        matchedKey.z == minCoarserZ) {
                         bindParentTex = matchedTex;
                         bindParentKey = matchedKey;
                     }
                     // Multi-level gaps are usually a temporary placeholder. Do not
                     // download another coarse copy while the real neighbor is pending.
-                    if (matchedKey.z < minCoarserZ && minCoarserZ >= 4 && myZ - minCoarserZ == 1) {
+                    if (fadeAlpha >= 1.0f && matchedKey.z < minCoarserZ && minCoarserZ >= 4 && myZ - minCoarserZ == 1) {
                         int shift = myZ - minCoarserZ;
                         TileKey exactBack{minCoarserZ, r.imgKey.x >> shift, r.imgKey.y >> shift};
                         if (imageryCache_.find(exactBack) == imageryCache_.end()) {
@@ -2249,6 +2300,17 @@ bool VulkanRenderer::drawFrame() {
         TilePC pc{};
         pc.mercBounds = {static_cast<float>(vt.mercX0), static_cast<float>(vt.mercY0),
                          static_cast<float>(vt.mercX1), static_cast<float>(vt.mercY1)};
+        // A float longitude has fewer steps than our grid at z19. Subtract
+        // the eye in double before converting the tile origin to GPU floats.
+        // Keep the original spherical path for coarse tiles and polar caps.
+        if (vt.key.z >= 13 && vt.mercY0 >= 1e-5 && vt.mercY1 <= 1.0 - 1e-5) {
+            const Vec3d origin = geodeticToEcef(vt.centerLat, vt.centerLon, 0.0) - cam.eyeEcef;
+            const double lat = vt.centerLat * kDegToRad, lon = vt.centerLon * kDegToRad;
+            pc.mercBounds = {float(std::sin(lat)), float(std::cos(lat)),
+                             float(std::sin(lon)), float(std::cos(lon))};
+            pc.centerRteArc = {float(origin.x), float(origin.y), float(origin.z),
+                              float((vt.mercX1 - vt.mercX0) * 360.0 * kDegToRad)};
+        }
         pc.imgUvRect = r.hasImg ? TileSystem::computeSubUvRect(vt.key, r.imgKey) : Vec4f{0, 0, 1, 1};
         pc.parentUvRect = (r.hasImg && bindParentTex) ? TileSystem::computeSubUvRect(vt.key, bindParentKey) : pc.imgUvRect;
         pc.demUvRect = r.hasDem ? TileSystem::computeSubUvRect(vt.key, r.demKey) : Vec4f{0, 0, 1, 1};
@@ -2256,7 +2318,16 @@ bool VulkanRenderer::drawFrame() {
 
         double tileWidthM = vt.metersPerPixel * 256.0;
         float skirtDrop = static_cast<float>(std::clamp(tileWidthM * 0.14, 75.0, 25000.0));
-        pc.tileParams = {fadeAlpha, r.hasLbl ? cfg.labelOpacity : 0.0f, skirtDrop, r.hasImg ? 1.0f : 0.0f};
+        // Never enlarge a world-level label sheet across a city. Keep
+        // a one-level fallback while the correct label sheet is loading.
+        float labelAlpha = 0.0f;
+        if (r.hasLbl && vt.labelKey.z - r.lblKey.z <= 1) {
+            const float reveal = static_cast<float>(std::clamp(
+                (elapsedSec - r.lblTex->uploadedAtSec) / 0.14, 0.0, 1.0));
+            labelAlpha = cfg.labelOpacity * reveal;
+            visibleFade |= reveal < 1.0f;
+        }
+        pc.tileParams = {fadeAlpha, labelAlpha, skirtDrop, r.hasImg ? 1.0f : 0.0f};
 
         double demTileMpp = r.hasDem
                                 ? (kWorldCircumference * std::cos(vt.centerLat * kDegToRad) /

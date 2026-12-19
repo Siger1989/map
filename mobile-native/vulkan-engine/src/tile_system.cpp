@@ -162,6 +162,11 @@ std::vector<VisibleTile> TileSystem::selectVisibleTiles(
     const int labelZoom = std::clamp(static_cast<int>(std::round(std::log2(
         centerWidth * focalPx / (rangeM * labelSpan)))), 1, maxImageryZoom_);
 
+    // In a near-vertical view every point on flat ground has the same
+    // camera-space depth. Slant distance would lower the zoom at the edges,
+    // leaving rectangular strips of a different capture even after loading.
+    const bool overhead = imageryEnabled_ && rangeM < 80000.0 &&
+        dot(normalize(cam.eyeEcef - cam.lookAtEcef), cam.localUp) > 0.985;
     auto evaluateNode = [&](const TileKey& key, CandidateNode& node) -> bool {
         double invN = 1.0 / static_cast<double>(1 << key.z);
         double mx0 = key.x * invN;
@@ -254,7 +259,10 @@ std::vector<VisibleTile> TileSystem::selectVisibleTiles(
         double tileWidthMeters = kWorldCircumference * std::cos(cLat * kDegToRad) * invN;
         double effectiveDist = containsLookAt ? std::min(minEyeDist, length(cam.eyeEcef - cam.lookAtEcef)) : std::max(minEyeDist, 15.0);
         effectiveDist = std::max(effectiveDist, 15.0);
-        double projectedPx = (tileWidthMeters / effectiveDist) * focalPx;
+        const bool levelView = overhead && key.z >= 9;
+        double projectedPx = levelView
+            ? centerWidth * invN * focalPx / rangeM
+            : (tileWidthMeters / effectiveDist) * focalPx;
 
         // Screen-center distance for download prioritization & split tie-breaking
         const double* M = cam.viewProjRte.m;
@@ -295,9 +303,12 @@ std::vector<VisibleTile> TileSystem::selectVisibleTiles(
             ? std::max(0.0, std::max(std::abs(cx), std::abs(cy)) / cw - 1.0) : 4.0;
         const double penalty = containsLookAt ? 1.0
             : 1.0 + 0.22 * std::min(ndcDist, 2.0) + 1.5 * std::min(outside, 4.0);
-        const double threshold = centerTargetPx + (splitThresholdPx - centerTargetPx)
+        // Refine a whole visible level before the safety margin. The fixed
+        // leaf budget and center reservation still apply on dense displays.
+        const double threshold = levelView ? centerTargetPx : centerTargetPx + (splitThresholdPx - centerTargetPx)
             * std::clamp((ndcDist - 0.30) / 0.36, 0.0, 1.0);
         node.splitScore = key.z < 2 ? 1e12 - key.z * 1e8 : projectedPx * (splitThresholdPx / threshold) / penalty;
+        if (levelView && prio >= kSafetyMarginPriority) node.splitScore *= 0.25;
         // Reserve the center path before spending remaining slots on near-edge
         // terrain. Limit this priority to the level needed at the look-at point.
         if (containsLookAt && key.z >= 2 && tileWidthMeters * focalPx > rangeM * centerTargetPx)

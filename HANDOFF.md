@@ -1,12 +1,16 @@
 # 山兔项目进度总结与接手交接
 
-> **核对日期**：2026-12-19  
+> **核对日期**：2026-12-20
 > **接手顺序**：先读本页，再读 [CURRENT_STATE.md](CURRENT_STATE.md) 和 [AGENTS.md](AGENTS.md)；按任务范围查阅 [项目四项规则](docs/project-rules.md) 与 [历史交接](docs/agent-handoff.md)。
 
 > [!IMPORTANT]
 > **安全与合规红线**：远端仓库 [Siger1989/map](https://github.com/Siger1989/map) 是**公开仓库**。天地图 Key、社交云地址（`.env.local`）、签名私钥（`*.jks`）、恢复码、手机个人数据以及含私人配置的 APK **一律不可提交到源码仓库，也不可上传到公开 Release**。私人 APK 仅存放在本机 `.openai/finalNNN-neo/` 与 `.openai/vulkan-0.2.NNN/`（由 `.gitignore` 忽略），需要私库分发时仅走用户已批准的私有仓库 `Siger1989/shantu-private-delivery`。
 
 ---
+
+## 2026-12-20 近景影像与加载复测
+
+以 [CURRENT_STATE.md](CURRENT_STATE.md) 顶部的 266 记录为准。沿用当前分支，基线是 264（14994b76）。仅更新 Android Vulkan，保留独立 Neo。安装前请保存并结束录轨。个人手机上截图的具体构建和图源还没核实。下一次复测先检查图源响应，等真实图片恢复后再清独立测试机缓存，按同一路线复测。重点核对高倍旋转、街道直线、整片水域色带和标注是否已加载。勿把几何数值测试当成底图分辨率提升。
 
 ## 2026-12-19 晚间更新
 

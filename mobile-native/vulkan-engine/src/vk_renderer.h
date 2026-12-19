@@ -1,6 +1,7 @@
 #pragma once
 
 #include "geo_camera.h"
+#include "pan_prefetch.h"
 #include "tile_system.h"
 #include <android/native_window.h>
 #include <vulkan/vulkan.h>
@@ -343,6 +344,13 @@ private:
     uint64_t plannedFlight_ = 0;
     std::vector<VisibleTile> landingTiles_;
     CameraMatrices lastMatrices_{};
+    // Render-thread-only motion sample for bounded short-pan prefetch.
+    Vec3d previousPanLookAt_{};
+    std::chrono::steady_clock::time_point previousPanSample_{};
+    bool hasPreviousPanSample_ = false;
+    double previousPanRange_ = 0.0;
+    uint64_t panPrefetchFrame_ = 0;
+    std::vector<TileKey> panFringe_;
 
     // Timing & stats
     std::chrono::steady_clock::time_point startTime_;

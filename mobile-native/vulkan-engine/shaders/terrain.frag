@@ -38,6 +38,7 @@ layout(push_constant) uniform TilePC {
     vec4 labelUvRect;
     vec4 tileParams;    // x=fadeAlpha, y=labelOpacity, z=skirtDrop, w=hasImagery
     vec4 demParams;     // x=demTexSize, y=tileMetersPerPixel, z=featherEdgeMask(0..15: W=1,N=2,E=4,S=8), w=hasDem
+    vec4 centerRteArc; // xyz relative to eye, w longitude span in radians (0 for globe path)
 } pc;
 
 const float PI = 3.14159265358979323846;
@@ -142,6 +143,41 @@ vec3 srgbToLinear(vec3 c) {
     return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
 }
 
+// A magnified 256 px sheet needs a continuous reconstruction filter.
+// Use the usual anisotropic sampler for minification and oblique views.
+// Group the two inner Catmull-Rom weights into one linear fetch per axis.
+vec4 sampleRaster(sampler2D tex, vec2 uv) {
+    vec2 size = vec2(textureSize(tex, 0));
+    vec2 p = uv * size;
+    float footprint = max(length(dFdx(p)), length(dFdy(p)));
+    vec4 linearColor = texture(tex, uv);
+    if (footprint >= 0.87) return linearColor;
+
+    vec2 base = floor(p - 0.5) + 0.5;
+    vec2 f = p - base;
+    vec2 w0 = -0.5 * f * (1.0 - f) * (1.0 - f);
+    vec2 w3 = -0.5 * f * f * (1.0 - f);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    vec2 middle = 1.0 - w0 - w3;
+    vec2 a = (base - 1.0) / size;
+    vec2 b = (base + w2 / middle) / size;
+    vec2 c = (base + 2.0) / size;
+    vec4 top = w0.x * textureLod(tex, a, 0.0)
+             + middle.x * textureLod(tex, vec2(b.x,a.y), 0.0)
+             + w3.x * textureLod(tex, vec2(c.x,a.y), 0.0);
+    vec4 mid = w0.x * textureLod(tex, vec2(a.x,b.y), 0.0)
+             + middle.x * textureLod(tex, b, 0.0)
+             + w3.x * textureLod(tex, vec2(c.x,b.y), 0.0);
+    vec4 bot = w0.x * textureLod(tex, vec2(a.x,c.y), 0.0)
+             + middle.x * textureLod(tex, vec2(b.x,c.y), 0.0)
+             + w3.x * textureLod(tex, c, 0.0);
+    vec4 cubic = w0.y * top + middle.y * mid + w3.y * bot;
+    // Bound ringing around roof edges, strokes and transparent glyphs.
+    vec4 radius = min(vec4(0.085), min(linearColor, 1.0 - linearColor));
+    cubic = clamp(cubic, linearColor - radius, linearColor + radius);
+    return mix(cubic, linearColor, smoothstep(0.50, 0.87, footprint));
+}
+
 void main() {
     float outdoorMode = ubo.viewportAndMode.w;
     float terrainEnabled = ubo.viewportAndMode.z;
@@ -194,7 +230,7 @@ void main() {
     } else if (hasImagery > 0.5) {
         vec2 uv0 = pc.imgUvRect.xy + vTileUv * pc.imgUvRect.zw;
         vec2 uvP = pc.parentUvRect.xy + vTileUv * pc.parentUvRect.zw;
-        vec4 curTex = texture(uImageryTex, uv0);
+        vec4 curTex = sampleRaster(uImageryTex, uv0);
         vec4 parTex = texture(uParentTex, uvP);
 
         float edgeAlpha = 1.0;
@@ -217,9 +253,10 @@ void main() {
             float cSW = min(hasW, min(hasS, hasSW));
             float cSE = min(hasE, min(hasS, hasSE));
 
-            // Limit the transition to eight source texels. A normalized band
-            // of 0.28 blurred up to 72 pixels per side even after loading.
-            float band = min(0.125, 8.0 / float(textureSize(uImageryTex, 0).x));
+            // Diffuse the advancing edge while refining. Once settled, only
+            // a two-texel seam may use lower-resolution imagery.
+            float settledBand = min(0.125, 2.0 / float(textureSize(uImageryTex, 0).x));
+            float band = mix(0.18, settledBand, smootherstep01(pc.tileParams.x));
             float sxW = smootherstep01((band - uv0.x) / band);
             float sxE = smootherstep01((uv0.x - (1.0 - band)) / band);
             float sxC = max(0.0, 1.0 - sxW - sxE);
@@ -382,7 +419,8 @@ void main() {
     // the outline twice, particularly on small place names.
     if (pc.tileParams.y > 0.01 && outdoorMode < 0.5) {
         vec2 luv = pc.labelUvRect.xy + vTileUv * pc.labelUvRect.zw;
-        vec4 lbl = texture(uLabelTex, luv);
+        vec4 lbl = sampleRaster(uLabelTex, luv);
+        lbl.rgb = min(lbl.rgb, vec3(lbl.a));
         float opacity = clamp(pc.tileParams.y, 0.0, 1.0);
         srgb = srgb * (1.0 - lbl.a * opacity) + lbl.rgb * opacity;
     }

@@ -90,6 +90,39 @@ static bool check(int w, int h, double pitch, double range, int maxZoom, double 
     return true;
 }
 
+// At a rotated overhead view a screen-wide level fits comfortably here.
+// Flat streets must not cross a resolution boundary solely due to distance
+// from the center. Exercise both the portrait and wide-screen paths.
+static bool overheadDetail() {
+    for (int w : {1080, 2760}) for (int heading : {0, 31, 86, 143}) {
+        const int h = w == 1080 ? 2400 : 1256;
+        CameraState s;
+        s.latitude = 30.657; s.longitude = 104.126;
+        s.pitchDeg = 0; s.headingDeg = heading;
+        const double focal = h / (2.0 * std::tan(22.5 * kDegToRad));
+        const double world = kWorldCircumference * std::cos(s.latitude * kDegToRad);
+        s.rangeMeters = world * focal / ((1 << 18) * 315.0);
+        GeoCamera camera;
+        camera.setState(s);
+        camera.setViewport(w, h, 3.2);
+        auto flat = [](double, double) { return 0.0; };
+        TileSystem tiles;
+        tiles.setLimits(18, 12, true, true, false);
+        const auto leaves = tiles.selectVisibleTiles(camera.computeMatrices(flat), w, h, 3.2, 1.08);
+        for (int y = 0; y < 15; ++y) for (int x = 0; x < 23; ++x) {
+            double lat, lon, alt;
+            if (!camera.unproject(w*(x+.5)/23, h*(y+.5)/15, flat, lat, lon, alt)) return false;
+            const auto* tile = at(leaves, lat, lon);
+            if (!tile || tile->key.z != 18 || tile->labelKey.z != 18) {
+                std::printf("overhead width=%d heading=%d at %d,%d selected %d\n",
+                    w, heading, x, y, tile ? tile->key.z : -1);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 static bool previewProgression() {
     if (TileSystem::previewLevel(18, 18, 4, true) != 14 ||
         TileSystem::previewLevel(18, 18, 14, true) != 16 ||
@@ -109,6 +142,8 @@ static bool previewProgression() {
 }
 
 int main() {
+    if (!overheadDetail()) { std::puts("Overhead detail failure"); return 1; }
+    std::puts("8 overhead views, 2760 samples passed");
     if (!previewProgression()) { std::puts("Preview progression failure"); return 1; }
     int count = 0, failures = 0;
     for (int w : {1080, 2760}) for (double pitch : {0., 35., 58., 78.})

@@ -31,24 +31,56 @@ import java.util.concurrent.atomic.AtomicLong
 /** A burst of simultaneous rate-limited responses represents one failed window.
  * In-flight responses from before that window must not extend or reset it. */
 internal class VulkanRateLimitWindow {
+    enum class Request { NORMAL, PROBE, BLOCKED }
+
     @Volatile var untilMs: Long = 0L
         private set
     private var streak = 0
+    private var probeRequired = false
+    private var probeInFlight = false
+    private var probeRetryAtMs = 0L
 
-    @Synchronized fun limited(startedMs: Long, nowMs: Long): Long {
+    @Synchronized fun acquire(nowMs: Long): Request {
+        if (nowMs < untilMs) return Request.BLOCKED
+        if (!probeRequired) return Request.NORMAL
+        if (probeInFlight || nowMs < probeRetryAtMs) return Request.BLOCKED
+        probeInFlight = true
+        return Request.PROBE
+    }
+
+    @Synchronized fun limited(startedMs: Long, nowMs: Long, retryAfterMs: Long = 0L): Long {
         if (startedMs < untilMs) return 0L
-        val waitMs = when (++streak) {
+        val backoffMs = when (++streak) {
             1 -> 6_000L
             2 -> 15_000L
             else -> 30_000L
         }
+        val waitMs = maxOf(backoffMs, retryAfterMs.coerceAtLeast(0L))
         untilMs = nowMs + waitMs
+        probeRequired = true
+        probeInFlight = false
+        probeRetryAtMs = 0L
         return waitMs
     }
 
     @Synchronized fun succeeded(startedMs: Long) {
         if (startedMs >= untilMs) streak = 0
     }
+
+    @Synchronized fun probeSucceeded() {
+        probeRequired = false
+        probeInFlight = false
+        probeRetryAtMs = 0L
+        streak = 0
+    }
+
+    @Synchronized fun probeFailed(nowMs: Long) {
+        probeInFlight = false
+        // Keep the queue closed, but let transient failures/cancellation retry.
+        probeRetryAtMs = nowMs + PROBE_RETRY_MS
+    }
+
+    private companion object { const val PROBE_RETRY_MS = 1_000L }
 }
 
 internal fun isTiandituRateLimitPayload(bytes: ByteArray, contentType: String): Boolean {
@@ -59,6 +91,12 @@ internal fun isTiandituRateLimitPayload(bytes: ByteArray, contentType: String): 
         !contentType.contains("json", ignoreCase = true)) return false
     return bytes.toString(Charsets.UTF_8).contains("302010")
 }
+
+internal fun retryAfterMillis(value: String?): Long = value?.trim()?.toLongOrNull()
+    ?.takeIf { it > 0L }
+    ?.coerceAtMost(Int.MAX_VALUE.toLong())
+    ?.times(1_000L)
+    ?: 0L
 
 /** Shared Tianditu backoff, isolated DEM dispatcher and disk-backed tile cache. */
 internal class VulkanFastTileHttp(
@@ -131,14 +169,19 @@ internal class VulkanFastTileHttp(
             }
             val isTianditu = host.endsWith(".tianditu.gov.cn") || host == "tianditu.gov.cn"
             val bytes = if (isTianditu) {
-                val nowMs = SystemClock.elapsedRealtime()
-                if (tiandituLimit.untilMs > nowMs) {
-                    null
-                } else {
-                    tiandituPermits.withPermit {
-                        if (tiandituLimit.untilMs > SystemClock.elapsedRealtime() || shouldFetch?.invoke() == false) null
-                        else executeWithRetry(url, host, isDem = false, isTianditu = true, shouldFetch = shouldFetch)
+                tiandituPermits.withPermit {
+                    val request = tiandituLimit.acquire(SystemClock.elapsedRealtime())
+                    if (request == VulkanRateLimitWindow.Request.BLOCKED) null
+                    else if (shouldFetch?.invoke() == false) {
+                        if (request == VulkanRateLimitWindow.Request.PROBE) {
+                            tiandituLimit.probeFailed(SystemClock.elapsedRealtime())
+                        }
+                        null
                     }
+                    else executeWithRetry(
+                        url, host, isDem = false, isTianditu = true,
+                        shouldFetch = shouldFetch, isProbe = request == VulkanRateLimitWindow.Request.PROBE,
+                    )
                 }
             } else {
                 if (shouldFetch?.invoke() == false) null
@@ -175,6 +218,7 @@ internal class VulkanFastTileHttp(
 
     private suspend fun executeWithRetry(
         url: String, host: String, isDem: Boolean, isTianditu: Boolean, shouldFetch: (() -> Boolean)? = null,
+        isProbe: Boolean = false,
     ): ByteArray? {
         // A failed Tianditu request must yield its permit immediately. Only
         // the controller can tell whether it is still visible after backoff.
@@ -184,6 +228,8 @@ internal class VulkanFastTileHttp(
             else -> 3
         }
         var attempt = 0
+        var probeSucceeded = false
+        try {
         while (attempt < maxAttempts) {
             attempt++
             if (shouldFetch?.invoke() == false) return null
@@ -197,18 +243,23 @@ internal class VulkanFastTileHttp(
             if (shouldFetch?.invoke() == false) return null
             when (val res = executeKeepAlive(url, isTianditu, isDem)) {
                 is FetchOutcome.Ok -> {
-                    if (isTianditu) tiandituLimit.succeeded(now)
+                    if (isTianditu) {
+                        if (isProbe) {
+                            tiandituLimit.probeSucceeded()
+                            probeSucceeded = true
+                        } else tiandituLimit.succeeded(now)
+                    }
                     return res.bytes
                 }
                 is FetchOutcome.RateLimited -> {
                     if (isTianditu) {
                         // Shared exponential backoff across t0..t7 so Tianditu 302010 ("该tk已限流") actually resets!
                         val nowMs = SystemClock.elapsedRealtime()
-                        val coolMs = tiandituLimit.limited(now, nowMs)
+                        val coolMs = tiandituLimit.limited(now, nowMs, res.retryMs)
                         if (coolMs == 0L) return null
                         val prevNotice = lastTiandituNoticeAtMs.get()
                         if (nowMs - prevNotice >= 10_000L && lastTiandituNoticeAtMs.compareAndSet(prevNotice, nowMs)) {
-                            onStatus("天地图 Key 当前限流(${res.codeLabel})，${coolMs / 1000}秒后自动重试，可稍候或切换其它图源")
+                            onStatus("天地图当前限流(${res.codeLabel})，${coolMs / 1000}秒冷却后先探测一张瓦片；期间显示低清预览，可稍候或切换图源")
                         }
                         return null
                     }
@@ -231,6 +282,9 @@ internal class VulkanFastTileHttp(
             }
         }
         return null
+        } finally {
+            if (isProbe && !probeSucceeded) tiandituLimit.probeFailed(SystemClock.elapsedRealtime())
+        }
     }
 
     private sealed class FetchOutcome {
@@ -324,8 +378,7 @@ internal class VulkanFastTileHttp(
                     val errText = conn.errorStream?.runCatching { readBytes().decodeToString() }?.getOrNull().orEmpty()
                     runCatching { conn.errorStream?.close() }
                     val codeLabel = if (errText.contains("302010")) "302010" else "429"
-                    val retrySec = conn.getHeaderField("Retry-After")?.trim()?.toLongOrNull()
-                    val retryMs = if (retrySec != null) (retrySec * 1_000L).coerceIn(450L, 1_500L) else 500L
+                    val retryMs = retryAfterMillis(conn.getHeaderField("Retry-After"))
                     return FetchOutcome.RateLimited(retryMs, codeLabel)
                 }
                 if (status == 404 || status == 403 || status == 401) {
@@ -351,8 +404,7 @@ internal class VulkanFastTileHttp(
                 }
                 val arr = out.toByteArray()
                 if (isTianditu && isTiandituRateLimitPayload(arr, conn.contentType.orEmpty())) {
-                    val retrySec = conn.getHeaderField("Retry-After")?.trim()?.toLongOrNull()
-                    val retryMs = if (retrySec != null) (retrySec * 1_000L).coerceIn(450L, 1_500L) else 500L
+                    val retryMs = retryAfterMillis(conn.getHeaderField("Retry-After"))
                     return FetchOutcome.RateLimited(retryMs, "302010")
                 }
                 // Never publish an HTTP 200 error document as an image. In
