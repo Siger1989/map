@@ -48,6 +48,7 @@ struct VisibleTile {
     double centerLat, centerLon;
     double metersPerPixel;
     float screenPriority;
+    TileKey labelKey; // Display-sized text, independent of imagery refinement.
 };
 
 struct DemCpuTile {
@@ -60,7 +61,8 @@ class TileSystem {
 public:
     void setLimits(int maxImageryZoom, int maxDemZoom, bool imageryEnabled, bool labelsEnabled, bool demEnabled);
 
-    // Select visible quadtree leaves for the current camera
+    // Select visible quadtree leaves. LOD is measured in physical pixels and is
+    // independent of display density; qualityScale adjusts the 256 px source target.
     std::vector<VisibleTile> selectVisibleTiles(const CameraMatrices& cam, int viewportWidth, int viewportHeight, double density, double qualityScale) const;
 
     // CPU-side Float32 DEM cache for instant elevation queries & ray-terrain picking

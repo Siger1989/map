@@ -4,6 +4,14 @@
 
 namespace shantu::vk {
 
+namespace {
+// Integrate a quadratic velocity curve exactly. Its initial speed and total
+// travel match the previous 60 Hz exponential integrator, without accumulating
+// a different distance at 30 or 120 Hz. Velocity and acceleration end at zero.
+const double kTravelSeconds = (1.0 / 60.0) / -std::expm1(-8.5 / 60.0);
+const double kCoastSeconds = 3.0 * kTravelSeconds;
+}
+
 void GeoCamera::setViewport(int widthPx, int heightPx, double density) {
     widthPx_ = std::max(1, widthPx);
     heightPx_ = std::max(1, heightPx);
@@ -29,26 +37,42 @@ void GeoCamera::setState(const CameraState& s) {
 
 bool GeoCamera::updateSmoothedElevation(double dtSeconds, const ElevationQueryFn& elevFn) {
     if (!elevFn) return false;
-    double rawElev = elevFn(state_.latitude, state_.longitude);
+    // Once the finger is up, sample the fling's landing point. This
+    // lets the anchor height start easing immediately without following ridges
+    // under the moving camera or changing the fling's travel distance.
+    double targetLat = state_.latitude;
+    double targetLon = state_.longitude;
+    if (!dragging_ && dtSeconds > 0.0) {
+        targetLat = std::clamp(targetLat + velLatDeg_ * coastRemaining_ / 3.0, -89.5, 89.5);
+        targetLon = wrapLon(targetLon + velLonDeg_ * coastRemaining_ / 3.0);
+    }
+    double rawElev = elevFn(targetLat, targetLon);
     if (!std::isfinite(rawElev)) rawElev = 0.0;
     if (!hasSmoothedElev_) {
         smoothedTargetElev_ = rawElev;
         hasSmoothedElev_ = true;
         return false;
     }
-    // FREEZE target elevation while user is actively panning or flinging across mountains!
-    // Prevents camera altitude from bobbing up & down +/-3,000m across ridges and valleys.
-    double flingSpeed = std::hypot(velLatDeg_, velLonDeg_);
-    if (dragging_ || flingSpeed > 5e-4) {
-        return false;
-    }
+    // Freeze height while the finger is down; after release ease to predicted
+    // landing terrain while the unchanged horizontal fling continues.
+    if (dragging_) return false;
     double diff = rawElev - smoothedTargetElev_;
     if (std::abs(diff) < 0.35) {
         smoothedTargetElev_ = rawElev;
         return false;
     }
     double safeDt = std::clamp(dtSeconds, 0.004, 0.05);
-    double alpha = 1.0 - std::exp(-5.0 * safeDt);
+    // A pixel-relative deadband avoids visible low-speed jumps while allowing
+    // the main correction to settle concurrently with the fling.
+    const double viewHeightM = std::max(1.0, 2.0 * state_.rangeMeters * std::tan(fovYDeg_ * 0.5 * kDegToRad));
+    const double remainingPx = std::abs(diff) / viewHeightM * static_cast<double>(heightPx_);
+    if (remainingPx < 0.25) {
+        smoothedTargetElev_ = rawElev;
+        return false;
+    }
+    // Ease large height steps gently; converge faster as the error shrinks.
+    const double rate = std::clamp(2.5 * state_.rangeMeters / std::abs(diff), 5.0, 19.0);
+    double alpha = 1.0 - std::exp(-rate * safeDt);
     smoothedTargetElev_ += diff * alpha;
     return true;
 }
@@ -92,24 +116,22 @@ void GeoCamera::cancelGestures() {
 
 bool GeoCamera::tick(double dtSeconds) {
     if (dragging_ || dtSeconds <= 0.0) return false;
-    dtSeconds = std::min(dtSeconds, 0.05);
-    double speed = std::hypot(velLatDeg_, velLonDeg_);
-    if (speed < 1e-6) {
-        velLatDeg_ = 0.0;
-        velLonDeg_ = 0.0;
-        return false;
-    }
-    state_.latitude = std::clamp(state_.latitude + velLatDeg_ * dtSeconds, -89.5, 89.5);
-    state_.longitude = wrapLon(state_.longitude + velLonDeg_ * dtSeconds);
-    // Double-precision fling damping (crisp tactile stop, never floaty)
-    double decay = std::exp(-8.5 * dtSeconds);
-    velLatDeg_ *= decay;
-    velLonDeg_ *= decay;
+    if (coastRemaining_ <= 0.0 || (velLatDeg_ == 0.0 && velLonDeg_ == 0.0)) return false;
+    const double next = std::max(0.0, coastRemaining_ - std::min(dtSeconds, 0.05));
+    const double ratio = next / coastRemaining_;
+    const double scale = ratio * ratio;
+    const double integral = (coastRemaining_ - next * scale) / 3.0;
+    state_.latitude = std::clamp(state_.latitude + velLatDeg_ * integral, -89.5, 89.5);
+    state_.longitude = wrapLon(state_.longitude + velLonDeg_ * integral);
+    velLatDeg_ *= scale;
+    velLonDeg_ *= scale;
+    coastRemaining_ = next;
     return true;
 }
 
 void GeoCamera::onTouchDown(int pointerCount, float x0, float y0, float x1, float y1, const ElevationQueryFn&) {
     dragging_ = true;
+    coastRemaining_ = 0.0;
     velLatDeg_ = 0.0;
     velLonDeg_ = 0.0;
     lastPointerCount_ = pointerCount;
@@ -284,6 +306,7 @@ void GeoCamera::onTouchMove(int pointerCount, float x0, float y0, float x1, floa
 
 void GeoCamera::onTouchUp(int remainingPointers) {
     if (remainingPointers <= 0) {
+        if (dragging_) coastRemaining_ = kCoastSeconds;
         dragging_ = false;
         lastPointerCount_ = 0;
     } else {
@@ -480,7 +503,10 @@ bool GeoCamera::unproject(double screenX, double screenY, const ElevationQueryFn
 
     // Ray-march between +9000m shell and sea level for accurate 3D mountain picking!
     double tHigh = 0.0;
-    double tStart = intersectEllipsoid(9000.0, tHigh) ? std::max(0.0, tHigh) : 0.0;
+    // Below the mountain shell the forward intersection is its exit on
+    // the other side of Earth. Start at the eye, never at the far exit.
+    double tStart = m.eyeAltitudeMeters > 9000.0 && intersectEllipsoid(9000.0, tHigh)
+        ? std::clamp(tHigh, 0.0, tSea) : 0.0;
     double tEnd = tSea + 4000.0;
     constexpr int kSteps = 40;
     double prevT = tStart;

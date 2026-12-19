@@ -172,7 +172,7 @@ internal class ShantuVulkanController private constructor(
         startTileStreamer()
         startCelestialUpdater()
         mainHandler.postDelayed(framePollRunnable, 33L)
-        onStatus("Vulkan 0.2.258 3D 地形引擎已启动")
+        onStatus("Vulkan 3D 地形引擎已启动")
     }
 
     /** Loads WorldWind's bundled NASA Black Marble 2016 night city lights texture (~15ms, 0 extra APK size). */
@@ -251,6 +251,14 @@ internal class ShantuVulkanController private constructor(
 
     fun setCssScale(scale: Double) {
         if (scale.isFinite() && scale in 0.5..8.0) cssScale = scale
+    }
+
+    fun setFlightTarget(target: NativeCameraSnapshot?) {
+        if (disposed || nativeHandle == 0L) return
+        ShantuVulkanNative.nativeSetFlightTarget(
+            nativeHandle, target?.latitude ?: 0.0, target?.longitude ?: 0.0, target?.rangeMeters ?: 0.0,
+            target?.headingDegrees ?: 0.0, target?.pitchDegrees ?: 0.0, target?.rollDegrees ?: 0.0,
+        )
     }
 
     fun setCamera(snapshot: NativeCameraSnapshot) {
@@ -482,6 +490,7 @@ internal class ShantuVulkanController private constructor(
     private fun pushRoutesToNative() {
         if (disposed || nativeHandle == 0L) return
         val all = routeMap.values + areaMap.values
+        val ids = (routeMap.keys.toList() + areaMap.keys.toList()).toTypedArray()
         val n = all.size
         val colors = IntArray(n)
         val widths = FloatArray(n)
@@ -501,7 +510,7 @@ internal class ShantuVulkanController private constructor(
                 coords[off++] = lon
             }
         }
-        ShantuVulkanNative.nativeSetRoutes(nativeHandle, colors, widths, counts, coords)
+        ShantuVulkanNative.nativeSetRoutes(nativeHandle, colors, widths, counts, coords, ids)
     }
 
     fun setSelectedMarker(id: String?) {
@@ -652,14 +661,32 @@ internal class ShantuVulkanController private constructor(
         return ShantuVulkanNative.nativePickMarkers(nativeHandle, x, y, radiusPx).toList()
     }
 
+    /** Returns selectable marker, photo and line IDs intersecting a screen-space rectangle. */
+    fun pickObjectIds(bounds: RectF): List<String> {
+        if (disposed || nativeHandle == 0L) return emptyList()
+        return ShantuVulkanNative.nativePickRect(
+            nativeHandle,
+            minOf(bounds.left, bounds.right), minOf(bounds.top, bounds.bottom),
+            maxOf(bounds.left, bounds.right), maxOf(bounds.top, bounds.bottom),
+        ).toList()
+    }
+
+    /** Re-queues failed satellite requests without clearing either memory or disk caches. */
+    fun retrySatellite() {
+        if (disposed || network.cacheOnly || com.shantu.nativeapp.map.NativeOfflineDisplayPolicy.snapshot().enabled) return
+        val prefix = "0:${sourceGeneration.get()}:"
+        failedBackoff.keys.removeIf { it.startsWith(prefix) }
+        repeat(IMAGE_WORKERS) { imgWake.trySend(Unit) }
+    }
+
     // ===== Dynamic Viewport-Priority Tile & Float32 DEM Pipeline (v0.2.257: strict 1.0x upload, zero FIFO starvation!) =====
 
     private fun startTileStreamer() {
         // Launch fixed worker pools that ALWAYS pull the highest-priority tile from the CURRENT viewport!
         // Active HTTP transfers are NEVER cancelled mid-flight on pan/zoom (they land cleanly in disk cache).
-        repeat(20) { launchTileWorker(kind = 0, wake = imgWake) }
-        repeat(4)  { launchTileWorker(kind = 2, wake = demWake) }
-        repeat(2)  { launchTileWorker(kind = 1, wake = lblWake) }
+        repeat(IMAGE_WORKERS) { launchTileWorker(kind = 0, wake = imgWake) }
+        repeat(DEM_WORKERS)  { launchTileWorker(kind = 2, wake = demWake) }
+        repeat(LABEL_WORKERS)  { launchTileWorker(kind = 1, wake = lblWake) }
 
         scope.launch {
             while (isActive && !disposed) {
@@ -698,13 +725,18 @@ internal class ShantuVulkanController private constructor(
                         pendingDemQueue = dems
                         pendingLblQueue = lbls
                     }
-                    if (imgs.isNotEmpty()) imgWake.trySend(Unit)
-                    if (dems.isNotEmpty()) demWake.trySend(Unit)
-                    if (lbls.isNotEmpty()) lblWake.trySend(Unit)
+                    // One send resumes one suspended receiver. Wake the ready batch
+                    // immediately; conflation keeps at most one unused notification.
+                    repeat(minOf(imgs.size, IMAGE_WORKERS)) { imgWake.trySend(Unit) }
+                    repeat(minOf(dems.size, DEM_WORKERS)) { demWake.trySend(Unit) }
+                    repeat(minOf(lbls.size, LABEL_WORKERS)) { lblWake.trySend(Unit) }
 
                     // Periodic cleanup of expired dedup entries
                     if (recentlyUploadedAtMs.size > 512) {
                         recentlyUploadedAtMs.entries.removeIf { nowMono - it.value > 3_000L }
+                    }
+                    if (failedBackoff.size > 512) {
+                        failedBackoff.entries.removeIf { it.value <= nowSys }
                     }
                     delay(if (flat.isNotEmpty()) 16L else 40L)
                 } else {
@@ -809,8 +841,8 @@ internal class ShantuVulkanController private constructor(
             val rgba = bitmapToRgbaBytes(bmp)
             recentlyUploadedAtMs[tileKey] = SystemClock.elapsedRealtime()
             ShantuVulkanNative.nativeUploadRgbaTile(nativeHandle, 0, z, x, y, bmp.width, bmp.height, rgba)
-            if (z >= 10 || uploadedImageryCount.incrementAndGet() <= 3L) {
-                if (uploadedImageryCount.get() <= 8L) Log.i(TAG, "Uploaded imagery z=$z x=$x y=$y (${bmp.width}x${bmp.height}) src=${currentSourceId()}")
+            if (uploadedImageryCount.incrementAndGet() <= 3L) {
+                Log.i(TAG, "Uploaded imagery z=$z")
             }
         } finally {
             bmp.recycle()
@@ -818,7 +850,11 @@ internal class ShantuVulkanController private constructor(
     }
 
     private suspend fun fetchAndUploadLabel(z: Int, x: Int, y: Int, gen: Long, tileKey: String) {
-        val bmp = fetchRasterBitmap(isLabel = true, z = z, x = x, y = y) ?: return
+        val bmp = fetchRasterBitmap(isLabel = true, z = z, x = x, y = y)
+        if (bmp == null) {
+            failedBackoff[tileKey] = System.currentTimeMillis() + 1_200L
+            return
+        }
         try {
             if (disposed || sourceGeneration.get() != gen || nativeHandle == 0L) return
             val rgba = bitmapToRgbaBytes(bmp)
@@ -1233,6 +1269,9 @@ internal class ShantuVulkanController private constructor(
     }
 
     companion object {
+        private const val IMAGE_WORKERS = 20
+        private const val DEM_WORKERS = 4
+        private const val LABEL_WORKERS = 2
         private const val TAG = "ShantuVulkanController"
 
         fun tryCreate(context: Context, tiandituKey: String, onStatus: (String) -> Unit): ShantuVulkanController? {

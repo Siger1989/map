@@ -113,10 +113,9 @@ std::vector<VisibleTile> TileSystem::selectVisibleTiles(
     double qualityScale) const {
     const double fovRad = 45.0 * kDegToRad;
     const double focalPx = static_cast<double>(std::max(1, viewportHeight)) / (2.0 * std::tan(fovRad * 0.5));
-    // OvitalMap-3D-class full-viewport tile budget (140 tiles, ~142 dp per 256px tile):
-    // guarantees crisp horizon-to-foreground detail at ANY 3D pitch angle with ZERO blurry foreground/upper strips!
-    const double dpi = std::clamp(density, 1.0, 4.5);
-    const double splitThresholdPx = std::clamp(142.0 * dpi, 275.0, 430.0) / std::clamp(qualityScale, 0.85, 1.15);
+    // projectedPx is in physical pixels. Keep the source texel target independent
+    // of display density: a 256 px source tile should cover no more than 256 screen px.
+    const double splitThresholdPx = 256.0 / std::clamp(qualityScale, 0.85, 1.15);
     const int absMaxZoom = std::clamp(std::max(imageryEnabled_ ? maxImageryZoom_ : 0, demEnabled_ ? maxDemZoom_ : 0), 2, 19);
     constexpr size_t kMaxVisibleTiles = 140;
 
@@ -139,6 +138,14 @@ std::vector<VisibleTile> TileSystem::selectVisibleTiles(
             (rangeM * splitThresholdPx)));
     // Allow tilted foreground tiles (+1 zoom closer than lookAt center) to split cleanly without stalling
     const int maxZoom = std::clamp(static_cast<int>(std::ceil(exactZoom + 0.35)), 3, absMaxZoom);
+
+    // Raster labels are designed in logical pixels. Share one label level
+    // across the viewport so image refinement does not shrink text or create
+    // a different label layout on either side of a detail boundary.
+    const double labelSpan = 256.0 * std::clamp(density, 1.0, 2.5);
+    const double centerWidth = kWorldCircumference * std::max(std::cos(lookLat * kDegToRad), 0.12);
+    const int labelZoom = std::clamp(static_cast<int>(std::round(std::log2(
+        centerWidth * focalPx / (rangeM * labelSpan)))), 1, maxImageryZoom_);
 
     auto evaluateNode = [&](const TileKey& key, CandidateNode& node) -> bool {
         double invN = 1.0 / static_cast<double>(1 << key.z);
@@ -212,18 +219,16 @@ std::vector<VisibleTile> TileSystem::selectVisibleTiles(
                             double h = (ih == 0) ? -500.0 : 9200.0;
                             Vec3d rte = geodeticToEcef(la, lo, h) - cam.eyeEcef;
                             double cw = M[3]*rte.x + M[7]*rte.y + M[11]*rte.z + M[15];
-                            if (cw <= 1e-4) {
-                                allLeft = allRight = allTop = allBottom = false;
-                                anyInFront = true;
-                                continue;
-                            }
-                            anyInFront = true;
-                            double nx = (M[0]*rte.x + M[4]*rte.y + M[8]*rte.z + M[12]) / cw;
-                            double ny = (M[1]*rte.x + M[5]*rte.y + M[9]*rte.z + M[13]) / cw;
-                            if (nx >= -1.28) allLeft = false;
-                            if (nx <=  1.28) allRight = false;
-                            if (ny >= -1.28) allTop = false;
-                            if (ny <=  1.28) allBottom = false;
+                            // Clip in homogeneous coordinates. A tile whose elevation
+                            // bounds straddle the eye plane can still cross the frustum.
+                            // Dividing by negative w reverses the side tests.
+                            anyInFront |= cw > 1e-4;
+                            double x = M[0]*rte.x + M[4]*rte.y + M[8]*rte.z + M[12];
+                            double y = M[1]*rte.x + M[5]*rte.y + M[9]*rte.z + M[13];
+                            if (x >= -1.28 * cw) allLeft = false;
+                            if (x <=  1.28 * cw) allRight = false;
+                            if (y >= -1.28 * cw) allTop = false;
+                            if (y <=  1.28 * cw) allBottom = false;
                         }
                     }
                 }
@@ -246,17 +251,21 @@ std::vector<VisibleTile> TileSystem::selectVisibleTiles(
         double mpp = tileWidthMeters / 256.0;
         float prio = static_cast<float>(ndcDist * 1000.0 + effectiveDist * 0.0001);
 
-        node.tile = VisibleTile{key, mx0, my0, mx1, my1, cLat, cLon, mpp, prio};
+        const int shift = std::max(0, key.z - labelZoom);
+        const TileKey label{key.z - shift, key.x >> shift, key.y >> shift};
+        node.tile = VisibleTile{key, mx0, my0, mx1, my1, cLat, cLon, mpp, prio, label};
         node.projectedPx = projectedPx;
-        // True Perspective-Uniform Spherical Quadtree:
-        // Split strictly by actual screen-space projected pixel size (NO centerBoost bias inside splitScore!)
-        // so tilted foreground, center, and upper viewport all converge to crisp uniform visual density,
-        // while screenPriority still downloads center & foreground tiles FIRST!
-        if (key.z < 2) {
-            node.splitScore = 1e12 - key.z * 1e8;
-        } else {
-            node.splitScore = projectedPx;
-        }
+        // Preserve peripheral coverage but spend the fixed refinement budget
+        // first on detail in the viewport, including the near edge when tilted.
+        const double outside = cw > 1e-4
+            ? std::max(0.0, std::max(std::abs(cx), std::abs(cy)) / cw - 1.0) : 4.0;
+        const double penalty = containsLookAt ? 1.0
+            : 1.0 + 0.22 * std::min(ndcDist, 2.0) + 1.5 * std::min(outside, 4.0);
+        node.splitScore = key.z < 2 ? 1e12 - key.z * 1e8 : projectedPx / penalty;
+        // Reserve the center path before spending remaining slots on near-edge
+        // terrain. Limit this priority to the level needed at the look-at point.
+        if (containsLookAt && key.z >= 2 && tileWidthMeters * focalPx > rangeM * splitThresholdPx)
+            node.splitScore = 1e10 - key.z * 1e6;
         node.canSplit = (key.z < maxZoom) && (key.z < 2 || projectedPx > splitThresholdPx);
         return true;
     };

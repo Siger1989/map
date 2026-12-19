@@ -1,4 +1,5 @@
 #include "vk_renderer.h"
+#include "screen_rect_geometry.h"
 #include "generated_shaders.h"
 
 #include <android/log.h>
@@ -13,6 +14,8 @@
 namespace shantu::vk {
 
 namespace {
+
+constexpr double kImageFadeSeconds = 0.16;
 
 struct alignas(16) SceneUBO {
     Mat4f viewProjRte;
@@ -1587,7 +1590,8 @@ void VulkanRenderer::drainPendingUploads(double) {
     if (hasNight) {
         GpuTexture tex{};
         if (uploadRgbaTexture(nightJob.rgbaBytes.data(), nightJob.width, nightJob.height, true, tex)) {
-            vkDeviceWaitIdle(device_);
+            // endOneShotCmd waits for graphicsQueue_ after uploadRgbaTexture;
+            // the extra device-wide idle is redundant before descriptor replacement.
             if (nightLightsTex_.view || nightLightsTex_.image) retireTexture(nightLightsTex_);
             nightLightsTex_ = tex;
             VkDescriptorImageInfo ni{nightSampler_, nightLightsTex_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -1610,6 +1614,7 @@ void VulkanRenderer::drainPendingUploads(double) {
 }
 
 void VulkanRenderer::renderThreadMain() {
+    unsigned extentRetries = 0;
     auto prevTime = std::chrono::steady_clock::now();
     while (true) {
         ANativeWindow* newWin = nullptr;
@@ -1632,7 +1637,10 @@ void VulkanRenderer::renderThreadMain() {
             if (surfaceChanged_) {
                 doSurfaceChange = true;
                 surfaceChanged_ = false;
+                // The pending slot owns a separate reference. Keep the snapshot
+                // alive if SurfaceView replaces its window during a GPU wait.
                 newWin = pendingWindow_;
+                if (newWin) ANativeWindow_acquire(newWin);
                 w = pendingWidth_;
                 h = pendingHeight_;
                 density = pendingDensity_;
@@ -1652,7 +1660,10 @@ void VulkanRenderer::renderThreadMain() {
         }
 
         if (doSurfaceChange) {
-            if (activeWindow_ != newWin) {
+            if (activeWindow_ == newWin) {
+                if (newWin) ANativeWindow_release(newWin);
+            } else {
+                extentRetries = 0;
                 vkDeviceWaitIdle(device_);
                 destroySwapchain();
                 if (surface_ != VK_NULL_HANDLE) {
@@ -1669,6 +1680,18 @@ void VulkanRenderer::renderThreadMain() {
             }
             if (activeWindow_ && w > 0 && h > 0) {
                 if (createSurfaceAndSwapchain(activeWindow_, w, h)) {
+                    // Some Android WSI implementations report the previous
+                    // 1x1 buffer even after layout has delivered the full size.
+                    if (w > 1 && h > 1 && (swapchainExtent_.width <= 1 || swapchainExtent_.height <= 1)
+                        && extentRetries < 8) {
+                        ++extentRetries;
+                        std::unique_lock<std::mutex> lock(stateMutex_);
+                        wakeCv_.wait_for(lock, std::chrono::milliseconds(32),
+                                         [&] { return !running_ || surfaceChanged_; });
+                        surfaceChanged_ = true;
+                        continue;
+                    }
+                    extentRetries = 0;
                     std::lock_guard<std::mutex> lock(stateMutex_);
                     int logicalW = static_cast<int>(swapchainExtent_.width);
                     int logicalH = static_cast<int>(swapchainExtent_.height);
@@ -1683,42 +1706,28 @@ void VulkanRenderer::renderThreadMain() {
         double dt = std::chrono::duration<double>(now - prevTime).count();
         prevTime = now;
 
-        bool cameraMoved = false;
         {
             std::lock_guard<std::mutex> lock(stateMutex_);
-            if (camera_.tick(dt)) {
-                cameraMoved = true;
+            const bool advancing = camera_.tick(dt);
+            if (advancing) {
                 needsRedraw_ = true;
                 shouldDraw = !paused_;
             }
             auto elevFn = [this](double lat, double lon) {
                 return settings_.terrainEnabled ? tileSystem_.sampleElevationMeters(lat, lon) : 0.0;
             };
-            if (camera_.updateSmoothedElevation(dt, elevFn)) {
-                cameraMoved = true;
+            const bool smoothing = camera_.updateSmoothedElevation(dt, elevFn);
+            if (smoothing) {
                 needsRedraw_ = true;
                 shouldDraw = !paused_;
             }
+            if (!shouldDraw || paused_ || swapchain_ == VK_NULL_HANDLE) continue;
+            // Consume only work known before drawing. A touch or tile arriving
+            // while waiting for presentation belongs to the next frame.
+            needsRedraw_ = advancing || smoothing;
         }
-
-        if (!shouldDraw || paused_ || swapchain_ == VK_NULL_HANDLE) {
-            continue;
-        }
-
         drainPendingUploads(0.0);
         drawFrame();
-
-        if (!cameraMoved) {
-            std::lock_guard<std::mutex> lock(stateMutex_);
-            if (pendingTileUploads_.empty() && pendingSpriteUploads_.empty() && !hasPendingNightLights_) {
-                double nowSec = std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime_).count();
-                bool anyFading = false;
-                for (const auto& kv : imageryCache_) {
-                    if (nowSec - kv.second.uploadedAtSec < 0.42) { anyFading = true; break; }
-                }
-                if (!anyFading) needsRedraw_ = false;
-            }
-        }
     }
 
     // Cleanup GPU resources on render thread exit
@@ -1774,11 +1783,17 @@ bool VulkanRenderer::drawFrame() {
     std::vector<RoutePolyline> routesSnap;
     std::vector<MarkerItem> markersSnap;
     CameraMatrices cam;
+    CameraState landing;
+    bool flying;
+    uint64_t revision;
     int logicalW = 1, logicalH = 1;
     double logicalDensity = 3.0;
     {
         std::lock_guard<std::mutex> lock(stateMutex_);
         cfg = settings_;
+        flying = flying_;
+        revision = flightRevision_;
+        landing = flightTarget_;
         cel = celestial_;
         routesSnap = routes_;
         markersSnap = markers_;
@@ -1792,6 +1807,18 @@ bool VulkanRenderer::drawFrame() {
     }
 
     auto visibleTiles = tileSystem_.selectVisibleTiles(cam, logicalW, logicalH, logicalDensity, cfg.qualityScale);
+
+    if (flying && plannedFlight_ != revision) {
+        GeoCamera destination;
+        destination.setViewport(logicalW, logicalH, logicalDensity);
+        destination.setState(landing);
+        auto sample = [this](double lat, double lon) { return tileSystem_.sampleElevationMeters(lat, lon); };
+        landingTiles_ = tileSystem_.selectVisibleTiles(destination.computeMatrices(sample), logicalW,
+                                                       logicalH, logicalDensity, cfg.qualityScale);
+        if (landingTiles_.size() > 32) landingTiles_.resize(32);
+        plannedFlight_ = revision;
+        LOGI("Flight prefetch: %zu central tiles", landingTiles_.size());
+    }
 
     // Build global SceneUBO
     double elapsedSec = std::chrono::duration<double>(frameStart - startTime_).count();
@@ -1933,8 +1960,11 @@ bool VulkanRenderer::drawFrame() {
     missingLbl.reserve(16);
     auto addMissingUnique = [&](TileKind kind, const TileKey& k, float prio) {
         auto& vec = (kind == TileKind::Imagery) ? missingImg : (kind == TileKind::Dem ? missingDem : missingLbl);
-        for (const auto& existing : vec) {
-            if (existing.z == k.z && existing.x == k.x && existing.y == k.y) return;
+        for (auto& existing : vec) {
+            if (existing.z == k.z && existing.x == k.x && existing.y == k.y) {
+                existing.priority = std::min(existing.priority, prio);
+                return;
+            }
         }
         vec.push_back({kind, k.z, k.x, k.y, prio});
     };
@@ -2008,23 +2038,22 @@ bool VulkanRenderer::drawFrame() {
 
         if (cfg.imageryEnabled && (!r.hasImg || !(r.imgKey == imgReq))) {
             addMissingUnique(TileKind::Imagery, imgReq, vt.screenPriority);
-            // Ultra-fast Coarse-First Blanket (2-4 tiles at z-3 with top priority -2000.0f!):
-            // paints 100% of the viewport cleanly in ~0.3s so there are ZERO blurry z=5 grey blocks while HD tiles stream!
+            // Prioritize central detail over off-screen fallback and seam-only requests.
             if (imgReq.z >= 9 && (!r.hasImg || r.imgKey.z < imgReq.z - 2)) {
                 int coarseZ = std::max(6, imgReq.z - 3);
                 int shift = imgReq.z - coarseZ;
                 TileKey anc{coarseZ, imgReq.x >> shift, imgReq.y >> shift};
                 if (imageryCache_.find(anc) == imageryCache_.end()) {
-                    addMissingUnique(TileKind::Imagery, anc, -2000.0f + vt.screenPriority * 0.01f);
+                    addMissingUnique(TileKind::Imagery, anc, vt.screenPriority - 550.0f);
                 }
             }
         }
 
         GpuTexture* lblParent = nullptr;
         TileKey lblPKey{};
-        r.hasLbl = cfg.labelsEnabled && (cfg.labelOpacity > 0.01f) && resolveTile(labelCache_, imgReq, r.lblTex, r.lblKey, lblParent, lblPKey);
-        if (cfg.labelsEnabled && (cfg.labelOpacity > 0.01f) && (!r.hasLbl || !(r.lblKey == imgReq))) {
-            addMissingUnique(TileKind::Label, imgReq, vt.screenPriority + 50.f);
+        r.hasLbl = cfg.labelsEnabled && (cfg.labelOpacity > 0.01f) && resolveTile(labelCache_, vt.labelKey, r.lblTex, r.lblKey, lblParent, lblPKey);
+        if (cfg.labelsEnabled && (cfg.labelOpacity > 0.01f) && (!r.hasLbl || !(r.lblKey == vt.labelKey))) {
+            addMissingUnique(TileKind::Label, vt.labelKey, vt.screenPriority + 50.f);
         }
 
         TileKey demReq = vt.key;
@@ -2106,16 +2135,18 @@ bool VulkanRenderer::drawFrame() {
         return false;
     };
 
+    bool visibleFade = false;
     for (const auto& r : drawList) {
         const auto& vt = *r.vt;
 
-        // Soft 380ms temporal fade-in + full 50% 4-edge spatial feathering against the EXACT coarser neighbor level!
+        // Keep drawing until a visible image reaches its full opacity.
         float fadeAlpha = 1.0f;
         int featherMask = 0;
         GpuTexture* bindParentTex = r.parentTex;
         TileKey bindParentKey = r.parentKey;
         if (r.hasImg && r.parentTex) {
-            fadeAlpha = static_cast<float>(std::clamp((elapsedSec - r.imgTex->uploadedAtSec) / 0.38, 0.0, 1.0));
+            fadeAlpha = static_cast<float>(std::clamp((elapsedSec - r.imgTex->uploadedAtSec) / kImageFadeSeconds, 0.0, 1.0));
+            visibleFade |= fadeAlpha < 1.0f;
             if (r.imgKey.z > 1) {
                 int myZ = r.imgKey.z;
                 // Check ALL 8 neighbors (4 cardinal + 4 diagonal) of the ACTUAL resolved image tile (r.imgKey)
@@ -2148,7 +2179,7 @@ bool VulkanRenderer::drawFrame() {
                         int shift = myZ - minCoarserZ;
                         TileKey exactBack{minCoarserZ, r.imgKey.x >> shift, r.imgKey.y >> shift};
                         if (imageryCache_.find(exactBack) == imageryCache_.end()) {
-                            addMissingUnique(TileKind::Imagery, exactBack, vt.screenPriority * 0.08f - 850.0f);
+                            addMissingUnique(TileKind::Imagery, exactBack, vt.screenPriority + 1200.0f);
                         }
                     }
                 }
@@ -2282,6 +2313,30 @@ bool VulkanRenderer::drawFrame() {
     // High-throughput 256-slot streaming queue so 20 imagery workers + 4 DEM workers + 2 label workers
     // stay 100% saturated during fast flings & rapid zooms, while labels ALWAYS stream on their dedicated pool!
     {
+        if (flying && !landingTiles_.empty()) {
+            // Keep rendering en-route frames from cached ancestors. Spend the
+            // existing network budget on the destination, including DEM and labels.
+            missingImg.clear();
+            missingLbl.clear();
+            missingDem.clear();
+            for (const auto& vt : landingTiles_) {
+                auto key = vt.key;
+                while (key.z > cfg.maxImageryZoom) key = {key.z - 1, key.x >> 1, key.y >> 1};
+                if (cfg.imageryEnabled && !imageryCache_.count(key)) {
+                    addMissingUnique(TileKind::Imagery, key, vt.screenPriority);
+                    if (key.z >= 9) {
+                        const TileKey coarse{key.z - 3, key.x >> 3, key.y >> 3};
+                        if (!imageryCache_.count(coarse)) addMissingUnique(TileKind::Imagery, coarse, vt.screenPriority - 200.f);
+                    }
+                }
+                if (cfg.labelsEnabled && cfg.labelOpacity > 0.01f && !labelCache_.count(vt.labelKey))
+                    addMissingUnique(TileKind::Label, vt.labelKey, vt.screenPriority);
+                key = vt.key;
+                while (key.z > cfg.maxDemZoom) key = {key.z - 1, key.x >> 1, key.y >> 1};
+                if (cfg.terrainEnabled && key.z >= 7 && !demCache_.count(key))
+                    addMissingUnique(TileKind::Dem, key, vt.screenPriority);
+            }
+        }
         auto cmp = [](const TileRequest& a, const TileRequest& b) { return a.priority < b.priority; };
         std::sort(missingImg.begin(), missingImg.end(), cmp);
         std::sort(missingDem.begin(), missingDem.end(), cmp);
@@ -2300,7 +2355,8 @@ bool VulkanRenderer::drawFrame() {
             merged.push_back(missingLbl[iLbl++]);
         }
         std::lock_guard<std::mutex> lock(stateMutex_);
-        pendingRequests_ = std::move(merged);
+        if (revision == flightRevision_) pendingRequests_ = std::move(merged);
+        needsRedraw_ |= visibleFade;
     }
 
     // Update performance telemetry
@@ -2342,10 +2398,13 @@ bool VulkanRenderer::drawFrame() {
 // ===== Public Thread-Safe API =====
 
 void VulkanRenderer::setSurface(ANativeWindow* window, int width, int height, double density) {
+    // ShantuVulkanMapHost attaches a 1x1 placeholder before the WebView
+    // supplies its viewport. Do not create a swapchain or fetch tiles for it.
+    if (window && (width <= 1 || height <= 1)) return;
     if (window) ANativeWindow_acquire(window);
     {
         std::lock_guard<std::mutex> lock(stateMutex_);
-        if (pendingWindow_ && pendingWindow_ != activeWindow_) {
+        if (pendingWindow_) {
             ANativeWindow_release(pendingWindow_);
         }
         pendingWindow_ = window;
@@ -2399,6 +2458,11 @@ void VulkanRenderer::shutdown() {
     }
     wakeCv_.notify_all();
     if (renderThread_.joinable()) renderThread_.join();
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        if (pendingWindow_) ANativeWindow_release(pendingWindow_);
+        pendingWindow_ = nullptr;
+    }
 
     if (device_ != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(device_);
@@ -2433,6 +2497,18 @@ void VulkanRenderer::shutdown() {
         instance_ = VK_NULL_HANDLE;
     }
     vulkanReady_.store(false);
+}
+
+void VulkanRenderer::setFlightTarget(const CameraState& target) {
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        flightTarget_ = target;
+        flying_ = target.rangeMeters > 0;
+        ++flightRevision_;
+        pendingRequests_.clear();
+        needsRedraw_ = true;
+    }
+    wakeCv_.notify_one();
 }
 
 void VulkanRenderer::setCamera(const CameraState& state) {
@@ -2682,6 +2758,38 @@ std::vector<std::string> VulkanRenderer::pickMarkers(float x, float y, float rad
         double bottom = sy + (1.0 - mk.anchorY) * mk.heightPx + radiusPx;
         if (x >= left && x <= right && y >= top && y <= bottom) {
             hits.push_back(mk.id);
+        }
+    }
+    return hits;
+}
+
+std::vector<std::string> VulkanRenderer::pickRect(float left, float top, float right, float bottom) const {
+    if (left > right) std::swap(left, right);
+    if (top > bottom) std::swap(top, bottom);
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    std::vector<std::string> hits;
+    auto elevFn = [this](double la, double lo) { return settings_.terrainEnabled ? tileSystem_.sampleElevationMeters(la, lo) : 0.0; };
+    auto addUnique = [&hits](const std::string& id) {
+        if (!id.empty() && std::find(hits.begin(), hits.end(), id) == hits.end()) hits.push_back(id);
+    };
+    for (const auto& mk : markers_) {
+        if (mk.id.empty()) continue;
+        double sx=0, sy=0, h=elevFn(mk.lat, mk.lon)+mk.altOffsetMeters;
+        if (!camera_.project(mk.lat, mk.lon, h, elevFn, sx, sy)) continue;
+        double ml=sx-mk.anchorX*mk.widthPx, mr=sx+(1.0-mk.anchorX)*mk.widthPx;
+        double mt=sy-mk.anchorY*mk.heightPx, mb=sy+(1.0-mk.anchorY)*mk.heightPx;
+        if (mr >= left && ml <= right && mb >= top && mt <= bottom) addUnique(mk.id);
+    }
+    for (const auto& route : routes_) {
+        const auto& c = route.latLonPairs;
+        if (c.size() < 4) continue;
+        double px=0, py=0;
+        bool prevVisible = camera_.project(c[0], c[1], elevFn(c[0], c[1]), elevFn, px, py);
+        for (size_t i=2; i+1<c.size(); i+=2) {
+            double x=0, y=0;
+            bool visible = camera_.project(c[i], c[i+1], elevFn(c[i], c[i+1]), elevFn, x, y);
+            if (prevVisible && visible && screenSegmentIntersectsRect(left, top, right, bottom, px, py, x, y)) { addUnique(route.id); break; }
+            px=x; py=y; prevVisible=visible;
         }
     }
     return hits;

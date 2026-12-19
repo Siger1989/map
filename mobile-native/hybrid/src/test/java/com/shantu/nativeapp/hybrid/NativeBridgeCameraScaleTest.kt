@@ -45,7 +45,7 @@ class NativeBridgeCameraScaleTest {
             controller.setTerrain(true)
             val ground = ChangingGround()
             engine.globe.elevationModel.addCoverage(ground)
-            controller.setTerrainExaggeration(2.0)
+            engine.globe.verticalExaggeration = 2.0
             val target = NativeCameraSnapshot(31.0, 102.9, 17_000.0, 20.0, 55.0)
             controller.restoreCamera(target)
             fun assertAnchor(height: Double) {

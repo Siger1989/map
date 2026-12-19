@@ -23,6 +23,10 @@ internal object ShantuVulkanNative {
     @JvmStatic external fun nativeResume(handle: Long)
     @JvmStatic external fun nativeRequestRender(handle: Long)
 
+    @JvmStatic external fun nativeSetFlightTarget(
+        handle: Long, lat: Double, lon: Double, range: Double, heading: Double, pitch: Double, roll: Double,
+    )
+
     @JvmStatic external fun nativeSetCamera(
         handle: Long,
         lat: Double,
@@ -96,6 +100,7 @@ internal object ShantuVulkanNative {
         widths: FloatArray,
         counts: IntArray,
         coords: DoubleArray,
+        ids: Array<String>,
     )
 
     @JvmStatic external fun nativeUploadSprite(
@@ -121,5 +126,6 @@ internal object ShantuVulkanNative {
     )
 
     @JvmStatic external fun nativePickMarkers(handle: Long, x: Float, y: Float, radiusPx: Float): Array<String>
+    @JvmStatic external fun nativePickRect(handle: Long, left: Float, top: Float, right: Float, bottom: Float): Array<String>
     @JvmStatic external fun nativeGetStats(handle: Long): DoubleArray
 }

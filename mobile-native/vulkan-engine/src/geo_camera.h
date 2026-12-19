@@ -102,6 +102,7 @@ private:
     bool rotationUnlocked_ = false;
 
     // Fling velocity in lat/lon degrees per second
+    double coastRemaining_ = 0.0;
     double velLatDeg_ = 0.0;
     double velLonDeg_ = 0.0;
 

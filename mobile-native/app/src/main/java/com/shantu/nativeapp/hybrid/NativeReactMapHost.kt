@@ -162,7 +162,7 @@ class NativeReactMapHost(
         var renderState: JSONObject = JSONObject(),
         var renderInteraction: CachedInteractionState = CachedInteractionState(),
         var cameraRevision: Long = 0L,
-        val cameraOrigin: NativeBridgeCameraOrigin = NativeBridgeCameraOrigin(),
+        var cameraOrigin: NativeBridgeCameraOrigin = NativeBridgeCameraOrigin(),
         val actualFrameCount: AtomicLong = AtomicLong(),
         val lastActualFrameAt: AtomicLong = AtomicLong(),
         @Volatile var lastMatrixAt: Long = 0L,
@@ -486,6 +486,67 @@ class NativeReactMapHost(
         }
     }
 
+    // The parent host owns the document session, browser cache reader and global commands.
+    // This renderer is in the same Activity and is disposed with that document.
+    private var sharedAssets: NativeReactAssetStore? = null
+
+    internal fun joinSession(id: String, store: NativeReactAssetStore) {
+        check(!closed && sessionId == null && maps.isEmpty())
+        sessionId = id
+        sharedAssets = store
+    }
+
+    internal fun sharedMapId() = maps.keys.lastOrNull()
+    internal fun sharedRevision(id: String) = requireEntry(id).renderRevision
+    internal fun applySharedState(id: String, state: JSONObject, requestId: String) = applyRenderState(id, state, requestId)
+    internal fun sharedCameraCommand(id: String, name: String, body: JSONObject): JSONObject =
+        runCamera(requireEntry(id), name, body)
+    internal fun retrySharedSatellite(id: String) = requireEntry(id).controller.retrySatellite()
+    internal fun retrySharedGeology(id: String) = requireEntry(id).controller.retryGeology()
+
+    internal fun ownsMap(id: String) = maps.containsKey(id)
+
+    internal fun acceptDelegated(request: JSONObject) {
+        check(request.optString("command") != "hello")
+        dispatch(request)
+    }
+
+    internal fun releaseMap(id: String) {
+        maps[id]?.let { removeMapEntry(id, it) }
+    }
+
+    internal fun handoff(id: String): NativeMapHandoff {
+        val map = requireEntry(id)
+        val pose = map.controller.cameraSnapshot()
+        return NativeMapHandoff(map.ownerToken, map.ownerGeneration, map.viewport, map.pendingCamera,
+            map.renderState, map.cameraRevision, map.actualFrameCount.get(), map.renderFrameSequence, map.cameraOrigin,
+            map.sectionOriginalPitch?.let { pose.copy(pitchDegrees = it) } ?: pose)
+    }
+
+    internal fun adoptMap(id: String, previous: NativeMapHandoff, state: JSONObject, requestId: String) {
+        check(!ownsMap(id))
+        try {
+            createMap(id, previous.owner(), requestId, transferring = true)
+            val entry = requireEntry(id)
+            entry.cameraRevision = previous.cameraRevision
+            entry.actualFrameCount.set(previous.frames)
+            entry.renderFrameSequence = previous.sequence
+            entry.cameraOrigin = previous.origin
+            entry.renderState = previous.cameraState()
+            entry.controller.restoreCamera(previous.pose)
+            entry.pendingCamera = previous.pendingCamera
+            previous.viewport?.let { setViewport(id, it, "$requestId:viewport") }
+            applyRenderState(id, state, requestId)
+        } catch (error: Throwable) {
+            releaseMap(id)
+            throw error
+        }
+    }
+
+    internal fun shareForVulkan(mapId: String, payload: JSONObject, requestId: String) {
+        renderShareMap(mapId, payload, requestId, shared = true)
+    }
+
     private fun startSession(requestId: String?, mapId: String?) {
         clearSession()
         sessionId = UUID.randomUUID().toString()
@@ -593,7 +654,7 @@ class NativeReactMapHost(
         sourceProbeJobs[probeRequestId] = entry.id to job
     }
 
-    private fun createMap(mapId: String, payload: JSONObject, requestId: String) {
+    private fun createMap(mapId: String, payload: JSONObject, requestId: String, transferring: Boolean = false) {
         require(mapId.length <= 96 && ID_PATTERN.matches(mapId)) { "地图编号无效" }
         val requestedOwner = payload.optString("ownerToken").takeIf { it.isNotBlank() && it.length <= 160 }
         val requestedGeneration = payload.optLong("ownerGeneration", 0L)
@@ -671,6 +732,7 @@ class NativeReactMapHost(
         if (hostResumed) controller.onResume()
         markFrameDirty(entry)
         payload.optJSONObject("initialCamera")?.let { restoreCamera(entry, it) }
+        if (transferring) return
         send("result", mapId, requestId, JSONObject().put("created", true).put("ownerToken", requestedOwner).put("ownerGeneration", requestedGeneration))
         emitEvent(mapId, "viewCreated", JSONObject().put("width", controller.view.width).put("height", controller.view.height))
     }
@@ -880,7 +942,7 @@ class NativeReactMapHost(
 
     private fun applySettings(entry: MapEntry, settings: JSONObject, sourceJson: JSONObject?) {
         val map = entry.controller
-        val incomingCustom = sourceJson?.takeIf { !it.isNull("id") }?.let { parseMapSource(assets.resolve(it)) }
+        val incomingCustom = sourceJson?.takeIf { !it.isNull("id") }?.let { parseMapSource((sharedAssets ?: assets).resolve(it)) }
         val currentCustom = incomingCustom ?: map.currentCustomSource()
         if (currentCustom != null) {
             val key = com.shantu.nativeapp.map.NativeCartographySelection.rasterDatumKey(
@@ -1607,7 +1669,7 @@ class NativeReactMapHost(
         } else PixelCopy.request(view, bitmap, onCopied, main)
     }
 
-    private fun cancelRequest(payload: JSONObject, requestId: String, mapId: String?) {
+    internal fun cancelRequest(payload: JSONObject, requestId: String, mapId: String?) {
         val target = payload.optString("targetRequestId")
         val share = shareJobs[target]
         val shareCancelled = target.isNotBlank() && share != null && (mapId == null || share.first == mapId)
@@ -1620,8 +1682,8 @@ class NativeReactMapHost(
         send("result", mapId, requestId, JSONObject().put("cancelled", shareCancelled || probeCancelled).put("targetRequestId", target))
     }
 
-    private fun renderShareMap(mapId: String, payload: JSONObject, requestId: String) {
-        requireEntry(mapId)
+    private fun renderShareMap(mapId: String, payload: JSONObject, requestId: String, shared: Boolean = false) {
+        if (!shared) requireEntry(mapId)
         require(!shareJobs.containsKey(requestId)) { "分享地图请求编号重复" }
         val cloud = privateConfig.optJSONObject("geocloud")?.optString("token")?.takeIf(String::isNotBlank)?.let {
             com.shantu.nativeapp.geology.NativeGeologyCredentials(it,

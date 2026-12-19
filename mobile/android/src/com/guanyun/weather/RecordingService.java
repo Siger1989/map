@@ -123,6 +123,13 @@ public final class RecordingService extends Service implements LocationListener 
         }
         return false;
     }
+    private boolean isEffectiveFix(Location p) {
+        long now = System.currentTimeMillis();
+        return p != null && p.hasAccuracy() && Float.isFinite(p.getAccuracy()) && p.getAccuracy() >= 0 &&
+            p.getAccuracy() <= RecordingPreferences.accuracy(this) && p.getTime() <= now + 5000 && now - p.getTime() <= 120000 &&
+            Double.isFinite(p.getLatitude()) && Double.isFinite(p.getLongitude()) &&
+            Math.abs(p.getLatitude()) <= 85 && Math.abs(p.getLongitude()) <= 180;
+    }
     private Notification notification() {
         PendingIntent open = PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         PendingIntent pause = PendingIntent.getService(this,1,new Intent(this,RecordingService.class).setAction("pause"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
@@ -240,8 +247,12 @@ public final class RecordingService extends Service implements LocationListener 
     }
     @Override public void onLocationChanged(Location p) {
         long nowElapsed = SystemClock.elapsedRealtime();
-        lastLocationElapsed = nowElapsed;
-        providerActivity.put(p.getProvider(), nowElapsed);
+        // Invalid/stale fixes do not prove that the provider is delivering usable positions.
+        // Keeping them out of the watchdog clock lets the existing bounded retry rebind a silent feed.
+        if (isEffectiveFix(p)) {
+            lastLocationElapsed = nowElapsed;
+            providerActivity.put(p.getProvider(), nowElapsed);
+        }
         try {
             RecordingStore.add(this,p);
             if (!RecordingStore.isRecording(this)) { stopSelf(); return; }

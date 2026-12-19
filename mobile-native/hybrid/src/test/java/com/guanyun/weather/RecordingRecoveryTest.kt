@@ -202,6 +202,28 @@ class RecordingRecoveryTest {
         }
     }
 
+    @Test fun staleOrInaccurateCallbacksDoNotHideSilentLocationFeedFromWatchdog() {
+        val controller = Robolectric.buildService(RecordingService::class.java).create()
+        try {
+            assertEquals(RecordingService.START_STICKY, controller.get().onStartCommand(null, 0, 1))
+            val service = controller.get()
+            val before = RecordingService::class.java.getDeclaredField("lastLocationElapsed").apply { isAccessible = true }.getLong(null)
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(1000L))
+            service.onLocationChanged(location(103.0, 30.0, System.currentTimeMillis() - 180_000L, accuracy = 5f))
+            service.onLocationChanged(location(103.0, 30.0, System.currentTimeMillis(), accuracy = 500f))
+            val after = RecordingService::class.java.getDeclaredField("lastLocationElapsed").apply { isAccessible = true }.getLong(null)
+            assertEquals("poor-quality callbacks must not reset the effective-fix watchdog", before, after)
+
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(
+                java.time.Duration.ofMillis(RecordingService.SILENT_LOCATION_GAP_MS + 1L),
+            )
+            assertTrue(RecordingService.nudgeFrozenIfNeeded(context, recordingId))
+            assertEquals("recovery checks do not invent a track point", 1, pointCount(JSONObject(RecordingStore.snapshot(context))))
+        } finally {
+            controller.destroy()
+        }
+    }
+
     @Test fun foregroundReturnRestartsServiceIfAndroidDidNot() {
         setActiveSessionId(null)
         RecordingService.recoverIfNeeded(context)

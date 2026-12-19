@@ -7,6 +7,14 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.RectF
+import com.shantu.nativeapp.hybrid.NativeMapHandoff
+import com.shantu.nativeapp.hybrid.NativeReactMapHost
+import com.shantu.nativeapp.hybrid.NativeCollectionViewport
+import com.shantu.nativeapp.hybrid.NativeCameraOffsetPolicy
+import com.shantu.nativeapp.hybrid.NativeBridgeCameraOrigin
+import com.shantu.nativeapp.map.NativeBrowserCacheFallback
+import com.shantu.nativeapp.map.NativeTileNetworkPool
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -82,6 +90,17 @@ class ShantuVulkanMapHost(
     @Volatile private var sessionId: String? = null
     @Volatile private var hostResumed = false
     private var closed = false
+    private var specialtyHost: NativeReactMapHost? = null
+    private var browserCache: NativeBrowserCacheFallback? = null
+    @Volatile private var cacheMapId: String? = null
+
+    private fun neo(): NativeReactMapHost = specialtyHost ?: NativeReactMapHost(
+        appContext, root, emit, trustedForeground,
+    ).also {
+        it.joinSession(checkNotNull(sessionId), assets)
+        if (hostResumed) it.onHostResume()
+        specialtyHost = it
+    }
 
     private data class MapEntry(
         val id: String,
@@ -94,6 +113,7 @@ class ShantuVulkanMapHost(
         var renderRevision: Long = Long.MIN_VALUE,
         var renderState: JSONObject = JSONObject(),
         var cameraRevision: Long = 0L,
+        var cameraOrigin: NativeBridgeCameraOrigin = NativeBridgeCameraOrigin(),
         var renderFrameSequence: Long = 0L,
         val frameSequence: AtomicLong = AtomicLong(0L),
         var cameraAnimator: ValueAnimator? = null,
@@ -107,6 +127,7 @@ class ShantuVulkanMapHost(
         var capturedGestureId: Long? = null,
         var drawingTwoFingerNav: Boolean = false,
         val annotationIds: MutableSet<String> = linkedSetOf(),
+        val geometryPicks: MutableMap<String, String> = hashMapOf(),
         val routeIds: MutableSet<String> = linkedSetOf(),
         val trackIds: MutableSet<String> = linkedSetOf(),
         val areaIds: MutableSet<String> = linkedSetOf(),
@@ -128,12 +149,14 @@ class ShantuVulkanMapHost(
     override fun onHostResume() = onMain {
         if (!closed) {
             hostResumed = true
+            specialtyHost?.onHostResume()
             maps.values.forEach { it.controller.onResume() }
         }
     }
 
     override fun onHostPause() = onMain {
         hostResumed = false
+        specialtyHost?.onHostPause()
         maps.values.forEach { it.controller.onPause() }
     }
 
@@ -143,10 +166,10 @@ class ShantuVulkanMapHost(
     }
 
     override fun mapTarget(mapId: String): View? =
-        if (Looper.myLooper() == Looper.getMainLooper()) maps[mapId]?.controller?.view else null
+        if (Looper.myLooper() == Looper.getMainLooper()) maps[mapId]?.controller?.view ?: specialtyHost?.mapTarget(mapId) else null
 
     override fun mapFrameSequence(mapId: String): Long? =
-        if (Looper.myLooper() == Looper.getMainLooper()) maps[mapId]?.frameSequence?.get() else null
+        if (Looper.myLooper() == Looper.getMainLooper()) maps[mapId]?.frameSequence?.get() ?: specialtyHost?.mapFrameSequence(mapId) else null
 
     override fun inspectMapDiagnostics(): JSONObject {
         val arr = JSONArray()
@@ -169,6 +192,7 @@ class ShantuVulkanMapHost(
         if (closed) return@onMain
         closed = true
         hostScope.cancel()
+        assets.close()
         clearAllMaps()
     }
 
@@ -180,10 +204,19 @@ class ShantuVulkanMapHost(
         val requestId = request.optString("requestId").takeIf(String::isNotBlank)
         val mapId = request.optString("mapId").takeIf(String::isNotBlank)
 
+        if (!trusted()) return
+        if (request.optInt("version", -1) != VERSION) {
+            postError(requestId, mapId, "unsupported_version", "地图协议版本不匹配")
+            return
+        }
         if (command == "hello") {
             clearAllMaps()
             sessionId = UUID.randomUUID().toString()
-            android.util.Log.i("ShantuVulkanHost", "hello session=$sessionId")
+            browserCache = NativeBrowserCacheFallback(
+                sessionId = { sessionId }, mapId = { cacheMapId },
+                sendEvent = { id, name, value -> emitEvent(id, name, value) },
+            )
+            NativeTileNetworkPool.installBrowserCacheReader { packageId, url -> browserCache?.read(packageId, url) }
             val caps = JSONObject().apply {
                 put("worldWindSurface", ready("ShantuVulkan 1.1 native renderer"))
                 put("renderState", ready("Vulkan camera, raster/cartography settings, markers, routes, areas, photos"))
@@ -200,6 +233,11 @@ class ShantuVulkanMapHost(
                 put("satelliteImagery", ready("Vulkan tiled imagery + ancestor cross-fade"))
                 put("offlineRegionBounds", ready("Vulkan projection frame bounds"))
                 put("magnify", ready("PixelCopy Vulkan capture"))
+                put("freeSectionSurface", ready("NativeSectionEngine and WorldWind surface"))
+                put("surveySection", ready("NativeSurveySectionEngine"))
+                put("roadSnapping", ready("WorldWind visible road geometry while editing"))
+                put("riverSnapping", ready("WorldWind visible waterway geometry while editing"))
+                put("mapStyleShare", ready("Native share renderer"))
                 put("vulkan", ready("ShantuVulkan 1.1 C++17"))
             }
             send("result", mapId, requestId, JSONObject()
@@ -210,7 +248,11 @@ class ShantuVulkanMapHost(
         }
 
         val currentSession = sessionId
-        if (currentSession == null) {
+        if (requestId == null) {
+            postError(null, mapId, "request_id_required", "地图请求缺少 requestId")
+            return
+        }
+        if (currentSession == null || request.optString("sessionId") != currentSession) {
             postError(requestId, mapId, "no_session", "地图会话尚未建立")
             return
         }
@@ -232,12 +274,28 @@ class ShantuVulkanMapHost(
         }
 
         try {
+            val delegated = mapId != null && specialtyHost?.ownsMap(mapId) == true
+            if (command == "cachedTileResponse") {
+                val accepted = mapId != null && (maps.containsKey(mapId) || delegated) &&
+                    browserCache?.acceptResponse(currentSession, mapId, payload) == true
+                send("result", mapId, requestId, JSONObject().put("accepted", accepted))
+                return
+            }
+            if (mapId != null && (delegated || maps.containsKey(mapId))) cacheMapId = mapId
+            if (command == "renderState" || command == "setRenderState") {
+                routeState(requireMapId(mapId), payload, requestId)
+                return
+            }
+            if (delegated && command != "batch") {
+                neo().acceptDelegated(request)
+                if (command == "dispose" && cacheMapId == mapId && !neo().ownsMap(mapId))
+                    cacheMapId = maps.keys.lastOrNull() ?: specialtyHost?.sharedMapId()
+                return
+            }
             when (command) {
-                "cachedTileResponse" -> send("result", mapId, requestId, JSONObject().put("accepted", false))
                 "create" -> createMap(requireMapId(mapId), payload, requestId)
                 "dispose" -> disposeMap(requireMapId(mapId), payload, requestId)
                 "mapViewport" -> setViewport(requireMapId(mapId), payload, requestId)
-                "renderState", "setRenderState" -> applyRenderState(requireMapId(mapId), payload, requestId)
                 "batch" -> applyBatch(requireMapId(mapId), payload, requestId)
                 "camera", "applyCamera", "restoreCamera", "zoom", "north", "reset", "view",
                 "fitRoute", "fitCollection", "focusPoint", "stop", "followPosition", "followNavigation",
@@ -273,8 +331,17 @@ class ShantuVulkanMapHost(
                         .put("gestureId", gestureId)
                         .put("enabled", entry.capturedGestureId == gestureId))
                 }
-                "refreshSatellite", "refreshGeology", "refreshSection", "cancel" ->
-                    send("result", mapId, requestId, JSONObject().put("applied", true))
+                "refreshSatellite" -> {
+                    requireEntry(requireMapId(mapId)).controller.retrySatellite()
+                    send("result", mapId, requestId, JSONObject().put("requested", true))
+                }
+                "renderShareMap" -> {
+                    val entry = requireEntry(requireMapId(mapId))
+                    neo().shareForVulkan(entry.id, payload, requestId)
+                }
+                "refreshGeology", "refreshSection" ->
+                    send("result", mapId, requestId, JSONObject().put("requested", false).put("reason", "layer_disabled"))
+                "cancel" -> neo().cancelRequest(payload, requestId, mapId)
                 else -> send("result", mapId, requestId, JSONObject().put("applied", false))
             }
         } catch (e: IllegalArgumentException) {
@@ -284,7 +351,53 @@ class ShantuVulkanMapHost(
         }
     }
 
-    private fun createMap(mapId: String, payload: JSONObject, requestId: String?) {
+    private fun routeState(id: String, state: JSONObject, requestId: String): Boolean {
+        val revision = state.optLong("revision", -1)
+        require(revision >= 0) { "地图状态版本无效" }
+        val existing = maps[id]
+        val delegated = specialtyHost?.takeIf { it.ownsMap(id) }
+        val previousRevision = existing?.renderRevision ?: delegated?.sharedRevision(id)
+            ?: throw IllegalArgumentException("地图尚未创建")
+        if (revision <= previousRevision) {
+            send("result", id, requestId, JSONObject().put("applied", false)
+                .put("reason", "stale_revision").put("revision", previousRevision))
+            return false
+        }
+        val needsNeo = VulkanSectionMode.requiresNeo(state)
+        if (needsNeo && existing != null) {
+            val handoff = NativeMapHandoff(existing.ownerToken, existing.ownerGeneration, existing.viewport,
+                existing.pendingCamera, existing.renderState, existing.cameraRevision,
+                existing.frameSequence.get(), existing.renderFrameSequence, existing.cameraOrigin, existing.controller.cameraSnapshot())
+            neo().adoptMap(id, handoff, state, requestId)
+            removeMapEntry(id, existing)
+            android.util.Log.i("ShantuVulkanHost", "Specialty layers active: Neo")
+        } else if (!needsNeo && delegated != null) {
+            val handoff = delegated.handoff(id)
+            try {
+                createMap(id, handoff.owner(), requestId, transferring = true)
+                val entry = requireEntry(id)
+                entry.cameraRevision = handoff.cameraRevision
+                entry.frameSequence.set(handoff.frames)
+                entry.renderFrameSequence = handoff.sequence
+                entry.cameraOrigin = handoff.origin
+                entry.renderState = handoff.cameraState()
+                entry.controller.setCamera(handoff.pose)
+                entry.pendingCamera = handoff.pendingCamera
+                handoff.viewport?.let { setViewport(id, it, "$requestId:viewport") }
+                applyRenderState(id, state, requestId)
+            } catch (error: Throwable) {
+                maps[id]?.let { removeMapEntry(id, it) }
+                throw error
+            }
+            delegated.releaseMap(id)
+            android.util.Log.i("ShantuVulkanHost", "Specialty layers closed: Vulkan")
+        } else if (delegated != null) {
+            delegated.applySharedState(id, state, requestId)
+        } else applyRenderState(id, state, requestId)
+        return true
+    }
+
+    private fun createMap(mapId: String, payload: JSONObject, requestId: String?, transferring: Boolean = false) {
         val requestedOwner = payload.optString("ownerToken").takeIf { it.isNotBlank() && it.length <= 160 }
         val requestedGeneration = payload.optLong("ownerGeneration", 0L)
         val existing = maps[mapId]
@@ -294,6 +407,7 @@ class ShantuVulkanMapHost(
                     .put("ownerToken", requestedOwner).put("ownerGeneration", requestedGeneration))
                 return
             }
+            require(requestedOwner != null && requestedGeneration > existing.ownerGeneration) { "地图创建者已过期" }
             removeMapEntry(mapId, existing)
         }
         payload.optJSONObject("offlineDisplayPolicy")?.let(::applyOfflineDisplayPolicy)
@@ -311,6 +425,7 @@ class ShantuVulkanMapHost(
 
         val entry = MapEntry(mapId, controller, container, requestedOwner, requestedGeneration)
         maps[mapId] = entry
+        cacheMapId = mapId
         container.addView(controller.view, FrameLayout.LayoutParams(-1, -1))
         root.addView(container, FrameLayout.LayoutParams(1, 1))
 
@@ -341,6 +456,7 @@ class ShantuVulkanMapHost(
         if (hostResumed) controller.onResume()
 
         payload.optJSONObject("initialCamera")?.let { restoreCamera(entry, it) }
+        if (transferring) return
         send("result", mapId, requestId, JSONObject().put("created", true)
             .put("ownerToken", requestedOwner).put("ownerGeneration", requestedGeneration))
         emitEvent(mapId, "viewCreated", JSONObject().put("width", controller.view.width).put("height", controller.view.height))
@@ -408,6 +524,7 @@ class ShantuVulkanMapHost(
 
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    entry.cameraOrigin.beginUserGesture()
                     entry.touchDown = event.x to event.y
                     entry.touchDownTime = event.eventTime
                     entry.gestureSequence = activeGestureId
@@ -552,7 +669,13 @@ class ShantuVulkanMapHost(
             send("result", mapId, requestId, JSONObject().put("disposed", false).put("missing", true))
             return
         }
+        val owner = payload.optString("ownerToken").takeIf { it.isNotBlank() }
+        if (owner != null && (owner != entry.ownerToken || payload.optLong("ownerGeneration", 0L) != entry.ownerGeneration)) {
+            send("result", mapId, requestId, JSONObject().put("disposed", false).put("ownerMismatch", true))
+            return
+        }
         removeMapEntry(mapId, entry)
+        if (cacheMapId == mapId) cacheMapId = maps.keys.lastOrNull() ?: specialtyHost?.sharedMapId()
         send("result", mapId, requestId, JSONObject().put("disposed", true))
     }
 
@@ -773,6 +896,7 @@ class ShantuVulkanMapHost(
 
     private fun applyRenderGeometry(entry: MapEntry, geometry: JSONObject) {
         val nextMap = linkedMapOf<String, Triple<List<Pair<Double, Double>>, Int, Float>>()
+        entry.geometryPicks.clear()
         for (group in listOf("routes", "tracks", "guidance", "transient", "cad")) {
             val features = geometry.optJSONObject(group)?.optJSONArray("features") ?: continue
             for (i in 0 until features.length()) {
@@ -780,6 +904,7 @@ class ShantuVulkanMapHost(
                 val geom = feat.optJSONObject("geometry") ?: continue
                 val type = geom.optString("type")
                 val props = feat.optJSONObject("properties") ?: JSONObject()
+                props.optJSONObject("nativePick")?.let { entry.geometryPicks["rg:$group:$i"] = "shantu-bridge:$it" }
                 val role = props.optString("role")
                 val color = parseColor(props.optString("color", if (role == "ribbon") "#f5b83d" else "#d0f76b"))
                 val width = props.optDouble("width", 4.0).toFloat().coerceIn(2.0f, 14.0f)
@@ -924,15 +1049,34 @@ class ShantuVulkanMapHost(
         ))
     }
 
-    private fun applyBatch(mapId: String, payload: JSONObject, requestId: String?) {
-        val entry = requireEntry(mapId)
-        val cmds = payload.optJSONArray("commands") ?: JSONArray()
+    private fun applyBatch(mapId: String, payload: JSONObject, requestId: String) {
+        val commands = payload.optJSONArray("commands") ?: throw IllegalArgumentException("batch commands无效")
+        require(commands.length() <= 64) { "batch数量超过限制" }
         val results = JSONArray()
-        for (i in 0 until cmds.length()) {
-            val item = cmds.optJSONObject(i) ?: continue
+        for (index in 0 until commands.length()) {
+            val item = commands.optJSONObject(index) ?: throw IllegalArgumentException("batch命令无效")
             val name = item.optString("command")
             val body = item.optJSONObject("payload") ?: JSONObject()
-            results.put(executeCameraCommand(entry, name, body))
+            val result = when (name) {
+                "camera", "applyCamera", "restoreCamera", "zoom", "north", "reset", "view", "fitRoute", "fitCollection", "focusPoint", "stop",
+                "followPosition", "followNavigation", "previewNavigation", "focusPosition", "focusCenter", "setTerrainMode",
+                "viewGesture", "panZoomGesture", "finishPanZoomGesture", "previewTrackNode", "previewRoute", "focusRouteGap", "clearRouteGap",
+                "focusRouteIssue", "clearRouteIssue", "highlightOffline" -> if (specialtyHost?.ownsMap(mapId) == true)
+                    neo().sharedCameraCommand(mapId, name, body) else executeCameraCommand(requireEntry(mapId), name, body)
+                "refreshSatellite" -> {
+                    if (specialtyHost?.ownsMap(mapId) == true) neo().retrySharedSatellite(mapId)
+                    else requireEntry(mapId).controller.retrySatellite()
+                    JSONObject().put("requested", true)
+                }
+                "refreshGeology" -> {
+                    val active = specialtyHost?.ownsMap(mapId) == true
+                    if (active) neo().retrySharedGeology(mapId) else requireEntry(mapId)
+                    JSONObject().put("requested", active)
+                }
+                "renderState", "setRenderState" -> JSONObject().put("applied", routeState(mapId, body, "$requestId:$index"))
+                else -> throw IllegalArgumentException("batch含不支持的命令")
+            }
+            results.put(result)
         }
         send("result", mapId, requestId, JSONObject().put("results", results))
     }
@@ -941,7 +1085,9 @@ class ShantuVulkanMapHost(
         val controller = entry.controller
         entry.lastInteractionAt = SystemClock.elapsedRealtime()
         scheduleSettledFrame(entry)
-        if (command in setOf("zoom", "north", "reset", "viewGesture", "fitRoute", "fitCollection", "focusPoint", "followPosition", "stop")) {
+        entry.cameraOrigin.command(command, payload)
+        if (command in setOf("zoom", "north", "reset", "viewGesture", "fitRoute", "fitCollection", "previewRoute", "previewNavigation",
+                "focusPoint", "focusCenter", "focusPosition", "followNavigation", "previewTrackNode", "focusRouteGap", "focusRouteIssue")) {
             cancelCameraAnimation(entry)
         }
         when (command) {
@@ -950,46 +1096,84 @@ class ShantuVulkanMapHost(
             "north" -> controller.resetNorth()
             "reset" -> controller.setCamera(NativeCameraSnapshot(28.0, 10.0, 19_000_000.0, 0.0, 0.0))
             "view" -> {
-                val cur = controller.cameraSnapshot()
+                val current = controller.cameraSnapshot()
                 restoreCamera(entry, JSONObject(payload.toString()).apply {
-                    if (!has("center")) put("center", JSONArray().put(cur.longitude).put(cur.latitude))
-                    if (!has("zoom")) put("zoom", rangeToZoom(cur.rangeMeters, cur.latitude, cssHeight(entry)))
-                    if (!has("bearing")) put("bearing", cur.headingDegrees)
-                    if (!has("pitch")) put("pitch", cur.pitchDegrees)
+                    if (!has("center")) put("center", JSONArray().put(current.longitude).put(current.latitude))
+                    if (!has("zoom")) put("zoom", rangeToZoom(current.rangeMeters, current.latitude, entry.viewport?.optJSONObject("cssRect")?.optDouble("height", 0.0) ?: 0.0))
+                    if (!has("bearing")) put("bearing", current.headingDegrees)
+                    if (!has("pitch")) put("pitch", current.pitchDegrees)
                 })
             }
             "viewGesture" -> {
-                val cur = controller.cameraSnapshot()
-                controller.setCamera(cur.copy(
-                    headingDegrees = payload.optDouble("bearing", payload.optDouble("heading", cur.headingDegrees)),
-                    pitchDegrees = payload.optDouble("pitch", cur.pitchDegrees),
-                ))
+                val current = controller.cameraSnapshot()
+                controller.setCamera(current.copy(headingDegrees = payload.optDouble("bearing", payload.optDouble("heading", current.headingDegrees)), pitchDegrees = payload.optDouble("pitch", current.pitchDegrees)))
             }
-            "panZoomGesture" -> payload.optJSONObject("camera")?.let { restoreCamera(entry, it) }
-            "setTerrainMode" -> controller.setTerrain(payload.optBoolean("enabled", payload.optBoolean("terrain", true)))
+            "panZoomGesture" -> {
+                val camera = payload.optJSONObject("camera") ?: throw IllegalArgumentException("panZoomGesture camera缺失")
+                restoreCamera(entry, camera)
+                val anchor = payload.optJSONObject("anchor")
+                if (anchor != null) lockAnchor(entry, anchor)
+            }
+            "finishPanZoomGesture" -> Unit // Empty finish packets close gesture bookkeeping only.
+            "setTerrainMode" -> {
+                val requested = JSONObject().put("terrain", payload.optBoolean("enabled", payload.optBoolean("terrain", payload.optString("mode") in setOf("3d", "terrain"))))
+                controller.setTerrain(requested.optBoolean("terrain"))
+            }
             "fitRoute", "fitCollection", "previewRoute", "previewNavigation" -> {
                 val coords = readCoordinates(payload.optJSONArray("coordinates") ?: payload.optJSONObject("route")?.optJSONArray("coordinates") ?: JSONArray())
                 if (coords.isNotEmpty()) {
-                    val fitted = NativeRouteViewport.fit(coords.map { NativeCoordinate(it.second, it.first) }, controller.cameraSnapshot(), controller.view.width, controller.view.height)
-                    controller.setCamera(fitted)
-                }
-            }
-            "followPosition" -> restoreCamera(entry, NativeBridgeFollowCamera.target(cameraJson(entry), payload))
-            "focusPoint", "focusCenter", "focusPosition", "followNavigation", "previewTrackNode" -> {
-                val coord = payload.optJSONArray("coordinate") ?: payload.optJSONArray("coordinates")
-                    ?: payload.optJSONObject("position")?.optJSONArray("coordinates")
-                if (coord != null && coord.length() >= 2) {
-                    val lon = coord.optDouble(0, Double.NaN); val lat = coord.optDouble(1, Double.NaN)
-                    if (lat.isFinite() && lon.isFinite()) {
-                        val cur = controller.cameraSnapshot()
-                        controller.setCamera(cur.copy(latitude = lat, longitude = lon, rangeMeters = payload.optDouble("rangeMeters", cur.rangeMeters)))
+                    val points = coords.map { NativeCoordinate(it.second, it.first) }
+                    val padding = payload.optJSONObject("padding").takeIf { command == "fitCollection" || command == "fitRoute" }
+                    if (padding == null) controller.setCamera(NativeRouteViewport.fit(points, controller.cameraSnapshot(), controller.view.width, controller.view.height))
+                    else {
+                        val visible = NativeCollectionViewport.visibleRect(controller.view.width, controller.view.height, cssScale(entry),
+                            padding.optDouble("top", 0.0), padding.optDouble("right", 0.0), padding.optDouble("bottom", 0.0), padding.optDouble("left", 0.0))
+                        val target = NativeCollectionViewport.fit(points, controller.cameraSnapshot(), controller.view.width, controller.view.height, visible)
+                        controller.setCamera(target)
+                        lockCoordinateAtScreen(entry, target.latitude, target.longitude, visible.centerX, visible.centerY)
                     }
                 }
             }
+            "followPosition" -> restoreCamera(entry, NativeBridgeFollowCamera.target(cameraJson(entry), payload))
+            "focusPoint", "focusCenter", "focusPosition", "followNavigation", "previewTrackNode", "focusRouteGap", "focusRouteIssue" -> {
+                val coordinate = payload.optJSONArray("coordinate") ?: payload.optJSONArray("coordinates") ?: payload.optJSONObject("position")?.optJSONArray("coordinates") ?: JSONArray()
+                val lon = coordinate.optDouble(0, Double.NaN); val lat = coordinate.optDouble(1, Double.NaN)
+                if (lat.isFinite() && lat in -90.0..90.0 && lon.isFinite() && lon in -180.0..180.0) {
+                    val current = controller.cameraSnapshot()
+                    controller.setCamera(current.copy(latitude = lat, longitude = lon, rangeMeters = payload.optDouble("rangeMeters", current.rangeMeters)))
+                } else if (command in setOf("focusRouteGap", "focusRouteIssue", "followNavigation")) {
+                    val coords = readCoordinates(payload.optJSONArray("coordinates") ?: payload.optJSONObject("route")?.optJSONArray("coordinates") ?: JSONArray())
+                    if (coords.isNotEmpty()) controller.setCamera(NativeRouteViewport.fit(coords.map { NativeCoordinate(it.second, it.first) }, controller.cameraSnapshot(), controller.view.width, controller.view.height))
+                } else require(false) { "中心坐标无效" }
+            }
             "stop" -> cancelCameraAnimation(entry)
+            "clearRouteGap", "clearRouteIssue", "highlightOffline" -> Unit
         }
         emitCamera(entry)
         return JSONObject().put("applied", true).put("camera", cameraJson(entry))
+    }
+
+    private fun lockAnchor(entry: MapEntry, anchor: JSONObject) {
+        val coordinate = anchor.optJSONArray("coordinate") ?: return
+        val lon = coordinate.optDouble(0, Double.NaN); val lat = coordinate.optDouble(1, Double.NaN)
+        val to = anchor.optJSONObject("to") ?: return
+        val scale = cssScale(entry)
+        val x = to.optDouble("x", Double.NaN) * scale; val y = to.optDouble("y", Double.NaN) * scale
+        if (!lon.isFinite() || !lat.isFinite() || lon !in -180.0..180.0 || lat !in -90.0..90.0 || !x.isFinite() || !y.isFinite()) return
+        lockCoordinateAtScreen(entry, lat, lon, x, y)
+    }
+
+    private fun lockCoordinateAtScreen(entry: MapEntry, latitude: Double, longitude: Double, targetX: Double, targetY: Double) {
+        val controller = entry.controller
+        val initial = controller.cameraSnapshot()
+        val seed = controller.unprojectCoordinate(targetX.toFloat(), targetY.toFloat())?.let {
+            NativeCameraOffsetPolicy.translated(initial, latitude, longitude, it)
+        }
+        val solution = NativeCameraOffsetPolicy.solve(initial, seed, targetX, targetY) { pose ->
+            controller.setCamera(pose)
+            controller.projectCoordinate(latitude, longitude)
+        }
+        controller.setCamera(solution.pose)
     }
 
     private fun restoreCamera(entry: MapEntry, camera: JSONObject) {
@@ -1009,12 +1193,30 @@ class ShantuVulkanMapHost(
         val range = if (camera.has("rangeMeters")) camera.optDouble("rangeMeters")
         else if (requestedZoom.isFinite()) zoomToRange(requestedZoom, lat, cssHeight(entry))
         else cur.rangeMeters
-        val target = NativeCameraSnapshot(lat, lon, range, bearing, pitch, roll)
-        val duration = camera.optLong("duration", 0L).coerceIn(0L, 4_000L)
+        val requestedTarget = NativeCameraSnapshot(lat, lon, range, bearing, pitch, roll)
+        val offset = camera.optJSONArray("offset")?.takeIf { it.length() >= 2 }?.let {
+            val x = it.optDouble(0, Double.NaN); val y = it.optDouble(1, Double.NaN)
+            if (x.isFinite() && y.isFinite()) x to y else null
+        }
+        val duration = camera.optLong("duration", 0L).coerceIn(0L, 10_000L)
         cancelCameraAnimation(entry)
-
+        val start = entry.controller.cameraSnapshot()
+        // Solve once at the final pose, then animate to that verified pose. Solving
+        // a globe offset again for every intermediate flight point can diverge and
+        // also repeats expensive projection work on every animation callback.
+        val target = if (offset != null && entry.controller.view.width > 0 && entry.controller.view.height > 0) {
+            entry.controller.setCamera(requestedTarget)
+            lockCoordinateAtScreen(entry, lat, lon, entry.controller.view.width / 2.0 + offset.first * cssScale(entry), entry.controller.view.height / 2.0 + offset.second * cssScale(entry))
+            entry.controller.cameraSnapshot().also { entry.controller.setCamera(start) }
+        } else requestedTarget
         if (duration > 0L) {
-            val start = entry.controller.cameraSnapshot()
+            // For large jumps request the destination during the flight, rather
+            // than filling the network queue with transient intermediate views.
+            val planLanding = duration >= 180 && target.rangeMeters > 0.0 &&
+                (start.rangeMeters > 2.0 * target.rangeMeters ||
+                    kotlin.math.abs(start.latitude - target.latitude) > 0.1 ||
+                    kotlin.math.abs(start.longitude - target.longitude) > 0.1)
+            if (planLanding) entry.controller.setFlightTarget(target)
             val anim = ValueAnimator.ofFloat(0f, 1f).apply {
                 this.duration = duration
                 interpolator = LinearInterpolator()
@@ -1035,6 +1237,7 @@ class ShantuVulkanMapHost(
                 addListener(object : AnimatorListenerAdapter() {
                     override fun onAnimationEnd(animation: Animator) {
                         if (entry.cameraAnimator === animation) {
+                            if (planLanding) entry.controller.setFlightTarget(null)
                             entry.cameraAnimator = null
                             if (!entry.disposed) emitCamera(entry)
                         }
@@ -1082,10 +1285,23 @@ class ShantuVulkanMapHost(
     private fun pick(entry: MapEntry, payload: JSONObject, requestId: String?) {
         val rect = payload.optJSONObject("rect")
         val scale = cssScale(entry)
-        val x = ((rect?.optDouble("x") ?: payload.optDouble("x", 0.0)) * scale).toFloat()
-        val y = ((rect?.optDouble("y") ?: payload.optDouble("y", 0.0)) * scale).toFloat()
+        val x = ((rect?.optDouble("x") ?: payload.optDouble("x", Double.NaN)) * scale).toFloat()
+        val y = ((rect?.optDouble("y") ?: payload.optDouble("y", Double.NaN)) * scale).toFloat()
+        val w = ((rect?.optDouble("width", 0.0) ?: 0.0) * scale).toFloat()
+        val h = ((rect?.optDouble("height", 0.0) ?: 0.0) * scale).toFloat()
+        require(x.isFinite() && y.isFinite() && (x+w).isFinite() && (y+h).isFinite() && w >= 0 && h >= 0) { "拾取范围无效" }
         val coord = entry.controller.unprojectCoordinate(x, y)
-        val ids = entry.controller.pickObjectIds(x, y, (14.0 * scale).toFloat())
+        val rawIds = if (w > 0 || h > 0) entry.controller.pickObjectIds(android.graphics.RectF(x, y, x + w, y + h))
+            else entry.controller.pickObjectIds(x, y, (14.0 * scale).toFloat())
+        val ids = rawIds.mapNotNull { id ->
+            when {
+                id.startsWith("rg:") -> entry.geometryPicks[id] ?: entry.geometryPicks[id.substringBeforeLast(':')]
+                id.startsWith("ro:") -> id.removePrefix("ro:")
+                id.startsWith("tr:") -> "track:" + id.removePrefix("tr:")
+                id.startsWith("shantu-photo:") -> "photo:" + id.removePrefix("shantu-photo:")
+                else -> id
+            }
+        }.distinct()
         val coordJson = coord?.let { JSONArray().put(it.second).put(it.first) } ?: JSONObject.NULL
         emitEvent(entry.id, "pick", JSONObject().put("ids", JSONArray(ids)).put("coordinate", coordJson), requestId)
         send("result", entry.id, requestId, JSONObject().put("pending", false).put("ids", JSONArray(ids)).put("coordinate", coordJson))
@@ -1205,11 +1421,25 @@ class ShantuVulkanMapHost(
         return if (out.all(Double::isFinite)) out else null
     }
 
-    private fun applyOfflineDisplayPolicy(policy: JSONObject?) {
-        if (policy == null) return
-        val enabled = policy.optBoolean("enabled", false)
-        val packageId = policy.optString("packageId").takeIf(String::isNotBlank)
-        NativeOfflineDisplayPolicy.update(NativeOfflineDisplayPolicyState(enabled = enabled, packageId = packageId))
+    private fun applyOfflineDisplayPolicy(value: JSONObject?) {
+        if (value == null) {
+            com.shantu.nativeapp.map.NativeOfflineDisplayPolicy.reset()
+            return
+        }
+        fun nullableString(key: String) = value.optString(key).takeIf { it.isNotBlank() && it != "null" }
+        val templates = value.optJSONArray("vectorTileTemplates")?.let { array ->
+            (0 until array.length()).mapNotNull { index -> array.optString(index).takeIf(String::isNotBlank) }.take(4)
+        }.orEmpty()
+        com.shantu.nativeapp.map.NativeOfflineDisplayPolicy.update(
+            com.shantu.nativeapp.map.NativeOfflineDisplayPolicyState(
+                version = value.optInt("version", 1),
+                enabled = value.optBoolean("enabled"),
+                packageId = nullableString("packageId"),
+                sourceId = nullableString("sourceId"),
+                provider = nullableString("provider"),
+                vectorTileTemplates = templates,
+            ),
+        )
     }
 
     private fun emitCamera(entry: MapEntry) {
@@ -1220,12 +1450,12 @@ class ShantuVulkanMapHost(
     private fun cameraJson(entry: MapEntry): JSONObject {
         val cam = entry.controller.cameraSnapshot()
         val zoom = rangeToZoom(cam.rangeMeters, cam.latitude, cssHeight(entry))
-        return JSONObject()
+        return NativeBridgeCameraOrigin.annotate(JSONObject()
             .put("center", JSONArray().put(cam.longitude).put(cam.latitude))
             .put("zoom", zoom)
             .put("pitch", cam.pitchDegrees)
             .put("bearing", cam.headingDegrees)
-            .put("detailZoom", zoom)
+            .put("detailZoom", zoom), entry.cameraOrigin.token)
     }
 
     private fun emitEvent(mapId: String, name: String, value: JSONObject, requestId: String? = null, extra: JSONObject? = null) {
@@ -1249,6 +1479,14 @@ class ShantuVulkanMapHost(
     }
 
     private fun clearAllMaps() {
+        specialtyHost?.close()
+        specialtyHost = null
+        cacheMapId = null
+        browserCache?.close()
+        browserCache = null
+        NativeTileNetworkPool.installBrowserCacheReader(null)
+        NativeOfflineDisplayPolicy.reset()
+        assets.clearPending()
         maps.values.toList().forEach { removeMapEntry(it.id, it) }
         maps.clear()
     }

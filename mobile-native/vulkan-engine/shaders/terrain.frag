@@ -48,30 +48,39 @@ float fetchDemSafe(ivec2 coord, int maxIdx) {
     return (h > -12000.0 && h < 12000.0) ? h : 0.0;
 }
 
-// Fast mobile-optimized 5-tap smooth DEM height, border-clean analytical gradient & valley concavity!
-// Uses bilinear elevation + one-sided border differences so DEM tile edges NEVER show a lighting bevel seam.
-vec4 sampleDemFast5(vec2 uv, float texSize) {
+// One bilinear cell with a one-sample halo. Use a real final cell even
+// at uv=1 so edge derivatives use the last two distinct height samples.
+vec4 sampleDemSmooth(vec2 uv, float texSize) {
     int maxIdx = int(texSize) - 1;
-    vec2 px = clamp(uv, 0.0, 1.0) * (texSize - 1.0);
-    ivec2 c0 = ivec2(floor(px));
-    vec2 f = fract(px);
+    vec2 px = clamp(uv, 0.0, 1.0) * float(maxIdx);
+    ivec2 c0 = min(ivec2(floor(px)), ivec2(max(0, maxIdx - 1)));
+    vec2 f = px - vec2(c0);
     float h00 = fetchDemSafe(c0, maxIdx);
     float h10 = fetchDemSafe(c0 + ivec2(1, 0), maxIdx);
     float h01 = fetchDemSafe(c0 + ivec2(0, 1), maxIdx);
     float h11 = fetchDemSafe(c0 + ivec2(1, 1), maxIdx);
     float hBilin = mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
 
-    ivec2 c = ivec2(floor(px + 0.5));
-    float hC = fetchDemSafe(c, maxIdx);
-    float hL = fetchDemSafe(c + ivec2(-1,  0), maxIdx);
-    float hR = fetchDemSafe(c + ivec2( 1,  0), maxIdx);
-    float hU = fetchDemSafe(c + ivec2( 0, -1), maxIdx);
-    float hD = fetchDemSafe(c + ivec2( 0,  1), maxIdx);
-    float dhdx = (c.x <= 0) ? (hR - hC) : ((c.x >= maxIdx) ? (hC - hL) : 0.5 * (hR - hL));
-    float dhdy = (c.y <= 0) ? (hD - hC) : ((c.y >= maxIdx) ? (hC - hU) : 0.5 * (hD - hU));
-    float ringAvg = 0.25 * (hL + hR + hU + hD);
-    float concavity = ringAvg - hC;
-    return vec4(hBilin, dhdx, dhdy, concavity);
+    // Interpolate gradients and concavity evaluated at the four surrounding
+    // samples. The 12 unique fetches eliminate nearest-cell lighting steps.
+    float l0 = fetchDemSafe(c0 + ivec2(-1, 0), maxIdx);
+    float l1 = fetchDemSafe(c0 + ivec2(-1, 1), maxIdx);
+    float r0 = fetchDemSafe(c0 + ivec2( 2, 0), maxIdx);
+    float r1 = fetchDemSafe(c0 + ivec2( 2, 1), maxIdx);
+    float u0 = fetchDemSafe(c0 + ivec2( 0,-1), maxIdx);
+    float u1 = fetchDemSafe(c0 + ivec2( 1,-1), maxIdx);
+    float d0 = fetchDemSafe(c0 + ivec2( 0, 2), maxIdx);
+    float d1 = fetchDemSafe(c0 + ivec2( 1, 2), maxIdx);
+    float sx0 = c0.x == 0 ? 1.0 : 0.5;
+    float sx1 = c0.x + 1 == maxIdx ? 1.0 : 0.5;
+    float sy0 = c0.y == 0 ? 1.0 : 0.5;
+    float sy1 = c0.y + 1 == maxIdx ? 1.0 : 0.5;
+    vec3 s00 = vec3((h10-l0)*sx0, (h01-u0)*sy0, 0.25*(l0+h10+u0+h01)-h00);
+    vec3 s10 = vec3((r0-h00)*sx1, (h11-u1)*sy0, 0.25*(h00+r0+u1+h11)-h10);
+    vec3 s01 = vec3((h11-l1)*sx0, (d0-h00)*sy1, 0.25*(l1+h11+h00+d0)-h01);
+    vec3 s11 = vec3((r1-h01)*sx1, (d1-h10)*sy1, 0.25*(h01+r1+h10+d1)-h11);
+    vec3 spatial = mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
+    return vec4(hBilin, spatial);
 }
 
 float smootherstep01(float x) {
@@ -129,7 +138,8 @@ vec3 sampleElevationPalette(float h, float naturalMode) {
 }
 
 vec3 srgbToLinear(vec3 c) {
-    return pow(max(c, vec3(0.0)), vec3(2.2));
+    // Decode the sRGB toe correctly so shadow detail survives the round trip.
+    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
 }
 
 void main() {
@@ -138,7 +148,7 @@ void main() {
     float hasDem = pc.demParams.w;
     float hasImagery = pc.tileParams.w;
 
-    // 1. Fast 5-tap DEM normal & valley concavity (skip fragment DEM fetch beyond 95 km where slopes are sub-pixel!)
+    // 1. Continuous DEM normal & valley concavity (skip fragment DEM fetch beyond 95 km where slopes are sub-pixel!)
     float elev = vElevation;
     vec3 surfNormal = normalize(vWorldNormal);
     float valleyAo = 1.0;
@@ -146,7 +156,7 @@ void main() {
 
     if (hasDem > 0.5 && vViewDist < 95000.0) {
         vec2 demUv = pc.demUvRect.xy + vTileUv * pc.demUvRect.zw;
-        vec4 demInfo = sampleDemFast5(demUv, pc.demParams.x);
+        vec4 demInfo = sampleDemSmooth(demUv, pc.demParams.x);
         // Smoothly interpolate height with vertex elevation to avoid any texel stairstepping
         elev = mix(vElevation, demInfo.x, 0.35);
 
@@ -157,7 +167,7 @@ void main() {
         slopeMag = sqrt(dzEast * dzEast + dzNorth * dzNorth);
 
         // Subtle procedural micro-rock normal only on steep close cliffs (< 8 km)
-        float detailFade = smoothstep(8500.0, 900.0, vViewDist) * smoothstep(0.32, 0.85, slopeMag);
+        float detailFade = (1.0 - smoothstep(900.0, 8500.0, vViewDist)) * smoothstep(0.32, 0.85, slopeMag);
         if (detailFade > 0.02) {
             vec2 microUv = mix(pc.mercBounds.xy, pc.mercBounds.zw, vTileUv) * 65536.0;
             float n0 = microNoise(microUv);
@@ -177,9 +187,7 @@ void main() {
         valleyAo = clamp(1.0 - max(concavNorm, 0.0) * 0.36, 0.64, 1.0);
     }
 
-    // 2. Base imagery with 380ms quintic cross-fade + full 50% resolved-tile spatial feathering!
-    // Feathers across uv0 (the ACTUAL resolved imagery tile, matching NativeRasterFeatherPolicy BAND_FRACTION=0.5)
-    // against the exact coarser neighbor level so tile borders are 100% invisible and butter-soft.
+    // 2. Blend only across the actual seam and during a texture transition.
     vec3 albedo;
     if (outdoorMode > 0.5) {
         albedo = vec3(0.022, 0.028, 0.036);
@@ -209,7 +217,9 @@ void main() {
             float cSW = min(hasW, min(hasS, hasSW));
             float cSE = min(hasE, min(hasS, hasSE));
 
-            const float band = 0.28;
+            // Limit the transition to eight source texels. A normalized band
+            // of 0.28 blurred up to 72 pixels per side even after loading.
+            float band = min(0.125, 8.0 / float(textureSize(uImageryTex, 0).x));
             float sxW = smootherstep01((band - uv0.x) / band);
             float sxE = smootherstep01((uv0.x - (1.0 - band)) / band);
             float sxC = max(0.0, 1.0 - sxW - sxE);
@@ -260,6 +270,12 @@ void main() {
     float ridgeSheen = smoothstep(0.45, 1.4, slopeMag) * max(reliefDiff, 0.0) * 0.14 * reliefAmt;
     litColor += vec3(1.0, 0.95, 0.86) * ridgeSheen;
 
+    // The satellite image already contains shadows and highlights. Preserve
+    // those details on steep faces instead of applying a second full shadow.
+    bool photo = hasImagery > 0.5 && outdoorMode < 0.5;
+    float photoWeight = photo ? 1.0 - smoothstep(95000.0, 220000.0, vViewDist) : 0.0;
+    litColor = mix(litColor, albedo, 0.60 * photoWeight);
+
     // 5. Pure GPU Analytical Anti-Aliased Contours (fwidth -> zero CPU lag, razor sharp at any zoom!)
     if ((ubo.contourParams.x > 0.5 || outdoorMode > 0.5) && hasDem > 0.5) {
         float interval = max(ubo.contourParams.y, 10.0);
@@ -274,7 +290,7 @@ void main() {
         float majorLine = 1.0 - smoothstep(df * 0.95, df * 2.15, majorCoord);
 
         // Fade contours gently when zoomed far out so distant mountains don't shimmer
-        float densityFade = smoothstep(interval * 0.85, interval * 0.18, df);
+        float densityFade = 1.0 - smoothstep(interval * 0.18, interval * 0.85, df);
         minorLine *= densityFade * (outdoorMode > 0.5 ? 0.55 : 0.38);
         majorLine *= densityFade * (outdoorMode > 0.5 ? 0.92 : 0.82);
 
@@ -337,7 +353,7 @@ void main() {
         vec3 uPos = normalize(vUnitSpherePos);
         float globeSun = dot(uPos, sunDir);
         float dayMask = smoothstep(-0.18, 0.16, globeSun);
-        float nightMask = smoothstep(0.06, -0.18, globeSun) * termStrength;
+        float nightMask = (1.0 - smoothstep(-0.18, 0.06, globeSun)) * termStrength;
         float duskBand = exp(-pow((globeSun + 0.01) / 0.085, 2.0));
 
         // Readable deep indigo-navy night hemisphere matching ClearDaySkyLayer
@@ -364,6 +380,9 @@ void main() {
     vec3 mapped = mix(reinhard, aces, 0.65);
     float lum = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
     mapped = clamp(mix(vec3(lum), mapped, 1.08), 0.0, 1.0);
+    // Filmic tone mapping is for the globe and procedural terrain. Near the
+    // ground keep the original contrast of encoded photos, roads and labels.
+    mapped = mix(mapped, clamp(litColor, 0.0, 1.0), 0.90 * photoWeight);
     vec3 srgb = mix(mapped * 12.92, 1.055 * pow(max(mapped, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), mapped));
     outColor = vec4(srgb, 1.0);
 }

@@ -122,6 +122,7 @@ public:
     void requestRender();
 
     // Thread-safe state setters called from Kotlin/UI thread
+    void setFlightTarget(const CameraState& target);
     void setCamera(const CameraState& state);
     CameraState getCamera() const;
     void zoomBy(double deltaZoom);
@@ -153,6 +154,7 @@ public:
     void uploadNightLightsTexture(int width, int height, std::vector<uint8_t>&& rgba);
     void setMarkers(std::vector<MarkerItem>&& markers);
     std::vector<std::string> pickMarkers(float x, float y, float radiusPx) const;
+    std::vector<std::string> pickRect(float left, float top, float right, float bottom) const;
 
     FrameStats getStats() const;
 
@@ -334,6 +336,12 @@ private:
     std::deque<PendingTileUpload> pendingTileUploads_;
     std::deque<PendingSpriteUpload> pendingSpriteUploads_;
     std::vector<TileRequest> pendingRequests_;
+    CameraState flightTarget_{};
+    uint64_t flightRevision_ = 0;
+    bool flying_ = false;
+    // Render-thread only, recalculated once per new flight.
+    uint64_t plannedFlight_ = 0;
+    std::vector<VisibleTile> landingTiles_;
     CameraMatrices lastMatrices_{};
 
     // Timing & stats

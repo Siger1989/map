@@ -69,6 +69,15 @@ Java_com_shantu_nativeapp_vulkan_ShantuVulkanNative_nativeRequestRender(JNIEnv*,
 }
 
 JNIEXPORT void JNICALL
+Java_com_shantu_nativeapp_vulkan_ShantuVulkanNative_nativeSetFlightTarget(
+    JNIEnv*, jclass, jlong handle,
+    jdouble lat, jdouble lon, jdouble rangeMeters, jdouble headingDeg, jdouble pitchDeg, jdouble rollDeg) {
+    if (auto* engine = fromHandle(handle)) {
+        engine->setFlightTarget({lat, lon, rangeMeters, headingDeg, pitchDeg, rollDeg});
+    }
+}
+
+JNIEXPORT void JNICALL
 Java_com_shantu_nativeapp_vulkan_ShantuVulkanNative_nativeSetCamera(
     JNIEnv*, jclass, jlong handle,
     jdouble lat, jdouble lon, jdouble rangeMeters, jdouble headingDeg, jdouble pitchDeg, jdouble rollDeg) {
@@ -263,11 +272,11 @@ Java_com_shantu_nativeapp_vulkan_ShantuVulkanNative_nativePollTileRequests(
 JNIEXPORT void JNICALL
 Java_com_shantu_nativeapp_vulkan_ShantuVulkanNative_nativeSetRoutes(
     JNIEnv* env, jclass, jlong handle,
-    jintArray colors, jfloatArray widths, jintArray counts, jdoubleArray coords) {
+    jintArray colors, jfloatArray widths, jintArray counts, jdoubleArray coords, jobjectArray ids) {
     auto* engine = fromHandle(handle);
     if (!engine) return;
     std::vector<RoutePolyline> routes;
-    if (colors && widths && counts && coords) {
+    if (colors && widths && counts && coords && ids) {
         jsize nRoutes = env->GetArrayLength(counts);
         std::vector<jint> cArr(nRoutes);
         std::vector<jfloat> wArr(nRoutes);
@@ -285,6 +294,8 @@ Java_com_shantu_nativeapp_vulkan_ShantuVulkanNative_nativeSetRoutes(
             size_t len = static_cast<size_t>(cntArr[i]) * 2;
             if (offset + len > allCoords.size()) break;
             RoutePolyline rp;
+            auto jid = static_cast<jstring>(env->GetObjectArrayElement(ids, i));
+            if (jid) { const char* chars = env->GetStringUTFChars(jid, nullptr); if (chars) { rp.id = chars; env->ReleaseStringUTFChars(jid, chars); } env->DeleteLocalRef(jid); }
             rp.rgba = static_cast<uint32_t>(cArr[i]);
             rp.widthPx = wArr[i];
             rp.latLonPairs.assign(allCoords.begin() + offset, allCoords.begin() + offset + len);
@@ -374,6 +385,20 @@ Java_com_shantu_nativeapp_vulkan_ShantuVulkanNative_nativePickMarkers(
         jstring s = env->NewStringUTF(hits[i].c_str());
         env->SetObjectArrayElement(out, static_cast<jsize>(i), s);
         env->DeleteLocalRef(s);
+    }
+    return out;
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_shantu_nativeapp_vulkan_ShantuVulkanNative_nativePickRect(
+    JNIEnv* env, jclass, jlong handle, jfloat left, jfloat top, jfloat right, jfloat bottom) {
+    jclass strCls = env->FindClass("java/lang/String");
+    auto* engine = fromHandle(handle);
+    if (!engine) return env->NewObjectArray(0, strCls, nullptr);
+    auto hits = engine->pickRect(left, top, right, bottom);
+    jobjectArray out = env->NewObjectArray(static_cast<jsize>(hits.size()), strCls, nullptr);
+    for (size_t i=0; i<hits.size(); ++i) {
+        jstring s=env->NewStringUTF(hits[i].c_str()); env->SetObjectArrayElement(out, static_cast<jsize>(i), s); env->DeleteLocalRef(s);
     }
     return out;
 }
