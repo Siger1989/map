@@ -27,15 +27,30 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
-/**
- * High-throughput Keep-Alive + Deduplicated + 128 MB Persistent Disk Cache tile loader (v0.2.257).
- *
- * Key upgrades from 3-way MuMu empirical benchmark (Old Engine vs OvitalMap vs Vulkan):
- *   1. Tianditu WAF-friendly 18-slot concurrency + automatic in-place 429 retry (450ms / 900ms) instead of 3.5s freeze.
- *   2. Isolated 4-thread DEM dispatcher + 30s circuit breaker on repeated AWS s3.amazonaws.com timeouts so
- *      China direct / proxy-bypass mode NEVER lets overseas DEM timeouts stall domestic Tianditu imagery!
- *   3. Lock-free 48 MB memory LRU + 128 MB atomic persistent disk cache (<0.5ms repeat hits).
- */
+/** A burst of simultaneous rate-limited responses represents one failed window.
+ * In-flight responses from before that window must not extend or reset it. */
+internal class VulkanRateLimitWindow {
+    @Volatile var untilMs: Long = 0L
+        private set
+    private var streak = 0
+
+    @Synchronized fun limited(startedMs: Long, nowMs: Long): Long {
+        if (startedMs < untilMs) return 0L
+        val waitMs = when (++streak) {
+            1 -> 6_000L
+            2 -> 15_000L
+            else -> 30_000L
+        }
+        untilMs = nowMs + waitMs
+        return waitMs
+    }
+
+    @Synchronized fun succeeded(startedMs: Long) {
+        if (startedMs >= untilMs) streak = 0
+    }
+}
+
+/** Shared Tianditu backoff, isolated DEM dispatcher and disk-backed tile cache. */
 internal class VulkanFastTileHttp(
     context: Context,
     private val network: BoundedTileNetwork,
@@ -51,8 +66,7 @@ internal class VulkanFastTileHttp(
     private val hostCooldownUntilMs = ConcurrentHashMap<String, Long>()
     // Personal Tianditu tk keys have strict per-second QPS limits; 8 concurrent + shared 302010 backoff prevents lockouts!
     private val tiandituPermits = Semaphore(8)
-    private val tiandituCooldownUntilMs = AtomicLong(0L)
-    private val tiandituStreak = AtomicInteger(0)
+    private val tiandituLimit = VulkanRateLimitWindow()
     private val lastTiandituNoticeAtMs = AtomicLong(0L)
     private val consecutiveDemTimeouts = AtomicInteger(0)
     private val demCircuitOpenUntilMs = AtomicLong(0L)
@@ -61,6 +75,7 @@ internal class VulkanFastTileHttp(
         url: String,
         identity: TileRequestIdentity? = null,
         isDem: Boolean = false,
+        shouldFetch: (() -> Boolean)? = null,
     ): ByteArray? = withContext(if (isDem) demDispatcher else httpDispatcher) {
         val cacheKey = identity?.cacheKey ?: url
         memCache.get(cacheKey)?.let { return@withContext it }
@@ -100,16 +115,17 @@ internal class VulkanFastTileHttp(
             val isTianditu = host.endsWith(".tianditu.gov.cn") || host == "tianditu.gov.cn"
             val bytes = if (isTianditu) {
                 val nowMs = SystemClock.elapsedRealtime()
-                if (tiandituCooldownUntilMs.get() > nowMs) {
+                if (tiandituLimit.untilMs > nowMs) {
                     null
                 } else {
                     tiandituPermits.withPermit {
-                        if (tiandituCooldownUntilMs.get() > SystemClock.elapsedRealtime()) null
-                        else executeWithRetry(url, host, isDem = false, isTianditu = true)
+                        if (tiandituLimit.untilMs > SystemClock.elapsedRealtime() || shouldFetch?.invoke() == false) null
+                        else executeWithRetry(url, host, isDem = false, isTianditu = true, shouldFetch = shouldFetch)
                     }
                 }
             } else {
-                executeWithRetry(url, host, isDem = isDem, isTianditu = false)
+                if (shouldFetch?.invoke() == false) null
+                else executeWithRetry(url, host, isDem = isDem, isTianditu = false, shouldFetch = shouldFetch)
             }
 
             if (isDem) {
@@ -138,34 +154,33 @@ internal class VulkanFastTileHttp(
         }
     }
 
-    private suspend fun executeWithRetry(url: String, host: String, isDem: Boolean, isTianditu: Boolean): ByteArray? {
+    private suspend fun executeWithRetry(
+        url: String, host: String, isDem: Boolean, isTianditu: Boolean, shouldFetch: (() -> Boolean)? = null,
+    ): ByteArray? {
         val maxAttempts = if (isDem || isTianditu) 2 else 3
         var attempt = 0
         while (attempt < maxAttempts) {
             attempt++
+            if (shouldFetch?.invoke() == false) return null
             val now = SystemClock.elapsedRealtime()
-            val coolUntil = if (isTianditu) tiandituCooldownUntilMs.get() else (hostCooldownUntilMs[host] ?: 0L)
+            val coolUntil = if (isTianditu) tiandituLimit.untilMs else (hostCooldownUntilMs[host] ?: 0L)
             if (coolUntil > now) {
                 if (isTianditu) return null
                 val waitMs = (coolUntil - now).coerceAtMost(1_500L)
                 if (waitMs > 0L) delay(waitMs)
             }
+            if (shouldFetch?.invoke() == false) return null
             when (val res = executeKeepAlive(url, host, isDem)) {
                 is FetchOutcome.Ok -> {
-                    if (isTianditu) tiandituStreak.set(0)
+                    if (isTianditu) tiandituLimit.succeeded(now)
                     return res.bytes
                 }
                 is FetchOutcome.RateLimited -> {
                     if (isTianditu) {
                         // Shared exponential backoff across t0..t7 so Tianditu 302010 ("该tk已限流") actually resets!
-                        val streak = tiandituStreak.incrementAndGet()
-                        val coolMs = when {
-                            streak <= 1 -> 6_000L
-                            streak == 2 -> 15_000L
-                            else -> 30_000L
-                        }
                         val nowMs = SystemClock.elapsedRealtime()
-                        tiandituCooldownUntilMs.set(nowMs + coolMs)
+                        val coolMs = tiandituLimit.limited(now, nowMs)
+                        if (coolMs == 0L) return null
                         val prevNotice = lastTiandituNoticeAtMs.get()
                         if (nowMs - prevNotice >= 10_000L && lastTiandituNoticeAtMs.compareAndSet(prevNotice, nowMs)) {
                             onStatus("天地图 Key 当前限流(${res.codeLabel})，${coolMs / 1000}秒后自动重试，可稍候或切换其它图源")

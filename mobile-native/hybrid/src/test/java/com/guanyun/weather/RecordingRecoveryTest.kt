@@ -224,6 +224,41 @@ class RecordingRecoveryTest {
         }
     }
 
+    @Test fun repeatedAndExpiredElapsedFixesDoNotFeedWatchdogButFreshStationaryFixDoes() {
+        val controller = Robolectric.buildService(RecordingService::class.java).create()
+        try {
+            assertEquals(RecordingService.START_STICKY, controller.get().onStartCommand(null, 0, 1))
+            val service = controller.get()
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(130))
+            val elapsedNow = android.os.SystemClock.elapsedRealtimeNanos()
+            val repeated = location(103.0, 30.0, System.currentTimeMillis(), elapsedRealtimeNanos = elapsedNow)
+            service.onLocationChanged(repeated)
+            val acceptedCount = pointCount(JSONObject(RecordingStore.snapshot(context)))
+            val firstAccepted = RecordingService::class.java.getDeclaredField("lastLocationElapsed").apply { isAccessible = true }.getLong(null)
+
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(10))
+            service.onLocationChanged(repeated)
+            val afterReplay = RecordingService::class.java.getDeclaredField("lastLocationElapsed").apply { isAccessible = true }.getLong(null)
+            assertEquals("replaying a cached GPS sample cannot feed the watchdog", firstAccepted, afterReplay)
+            assertEquals("a replayed sample is not appended to the track", acceptedCount, pointCount(JSONObject(RecordingStore.snapshot(context))))
+
+            service.onLocationChanged(location(103.0, 30.0, System.currentTimeMillis(), elapsedRealtimeNanos = elapsedNow - 1L))
+            val expired = location(103.0, 30.0, System.currentTimeMillis(), provider = "network", elapsedRealtimeNanos = elapsedNow - 121_000_000_000L)
+            service.onLocationChanged(expired)
+            val afterExpired = RecordingService::class.java.getDeclaredField("lastLocationElapsed").apply { isAccessible = true }.getLong(null)
+            assertEquals("a monotonic timestamp older than the freshness window is rejected", firstAccepted, afterExpired)
+            assertEquals("an expired sample is not appended to the track", acceptedCount, pointCount(JSONObject(RecordingStore.snapshot(context))))
+
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(10))
+            val stationaryFresh = location(103.0, 30.0, System.currentTimeMillis(), elapsedRealtimeNanos = android.os.SystemClock.elapsedRealtimeNanos())
+            service.onLocationChanged(stationaryFresh)
+            val afterStationary = RecordingService::class.java.getDeclaredField("lastLocationElapsed").apply { isAccessible = true }.getLong(null)
+            assertTrue("a fresh stationary fix still proves the provider is alive", afterStationary > firstAccepted)
+        } finally {
+            controller.destroy()
+        }
+    }
+
     @Test fun foregroundReturnRestartsServiceIfAndroidDidNot() {
         setActiveSessionId(null)
         RecordingService.recoverIfNeeded(context)
@@ -374,12 +409,14 @@ class RecordingRecoveryTest {
         time: Long,
         provider: String = "gps",
         accuracy: Float = 3f,
+        elapsedRealtimeNanos: Long = 0L,
     ): Location =
         Location(provider).apply {
             this.longitude = longitude
             this.latitude = latitude
             this.accuracy = accuracy
             this.time = time
+            if (elapsedRealtimeNanos > 0L) this.elapsedRealtimeNanos = elapsedRealtimeNanos
         }
 
     private fun setStoreField(name: String, value: Any?) {

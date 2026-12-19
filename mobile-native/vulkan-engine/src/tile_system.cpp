@@ -137,7 +137,11 @@ std::vector<VisibleTile> TileSystem::selectVisibleTiles(
         (kWorldCircumference * std::max(std::cos(lookLat * kDegToRad), 0.12) * focalPx) /
             (rangeM * splitThresholdPx)));
     // Allow tilted foreground tiles (+1 zoom closer than lookAt center) to split cleanly without stalling
-    const int maxZoom = std::clamp(static_cast<int>(std::ceil(exactZoom + 0.35)), 3, absMaxZoom);
+    // In high quality mode retain a small sampling margin at the focal point.
+    // Keep the existing screen-wide budget and cap at the actual source limit.
+    const bool fineImagery = imageryEnabled_ && qualityScale > 1.0;
+    const double centerTargetPx = fineImagery ? 172.0 : splitThresholdPx;
+    const int maxZoom = std::clamp(static_cast<int>(std::ceil(exactZoom + (fineImagery ? 0.50 : 0.35))), 2, absMaxZoom);
 
     // Raster labels are designed in logical pixels. Share one label level
     // across the viewport so image refinement does not shrink text or create
@@ -249,7 +253,10 @@ std::vector<VisibleTile> TileSystem::selectVisibleTiles(
         double ndcDist = containsLookAt ? 0.0 : ((cw > 1e-4) ? std::hypot(cx / cw, cy / cw) : 3.5);
 
         double mpp = tileWidthMeters / 256.0;
-        float prio = static_cast<float>(ndcDist * 1000.0 + effectiveDist * 0.0001);
+        // Smaller values are more urgent. A bounded priority also keeps
+        // background seam repairs behind the visible foreground.
+        float prio = containsLookAt ? -1.0f
+            : static_cast<float>(ndcDist * 1000.0 + effectiveDist * 0.0001);
 
         const int shift = std::max(0, key.z - labelZoom);
         const TileKey label{key.z - shift, key.x >> shift, key.y >> shift};
@@ -261,12 +268,14 @@ std::vector<VisibleTile> TileSystem::selectVisibleTiles(
             ? std::max(0.0, std::max(std::abs(cx), std::abs(cy)) / cw - 1.0) : 4.0;
         const double penalty = containsLookAt ? 1.0
             : 1.0 + 0.22 * std::min(ndcDist, 2.0) + 1.5 * std::min(outside, 4.0);
-        node.splitScore = key.z < 2 ? 1e12 - key.z * 1e8 : projectedPx / penalty;
+        const double threshold = centerTargetPx + (splitThresholdPx - centerTargetPx)
+            * std::clamp((ndcDist - 0.30) / 0.36, 0.0, 1.0);
+        node.splitScore = key.z < 2 ? 1e12 - key.z * 1e8 : projectedPx * (splitThresholdPx / threshold) / penalty;
         // Reserve the center path before spending remaining slots on near-edge
         // terrain. Limit this priority to the level needed at the look-at point.
-        if (containsLookAt && key.z >= 2 && tileWidthMeters * focalPx > rangeM * splitThresholdPx)
+        if (containsLookAt && key.z >= 2 && tileWidthMeters * focalPx > rangeM * centerTargetPx)
             node.splitScore = 1e10 - key.z * 1e6;
-        node.canSplit = (key.z < maxZoom) && (key.z < 2 || projectedPx > splitThresholdPx);
+        node.canSplit = (key.z < maxZoom) && (key.z < 2 || projectedPx > threshold);
         return true;
     };
 

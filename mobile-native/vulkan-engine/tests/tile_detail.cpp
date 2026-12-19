@@ -40,6 +40,15 @@ static bool check(int w, int h, double pitch, double range, int maxZoom, double 
         }
         const auto* focalTile = at(v, state.latitude, state.longitude);
         if (!focalTile) return false;
+        // Request ordering must privilege the tile containing the actual
+        // look-at point, even if that tile's own geographic center is offset.
+        for (const auto& tile : v) {
+            if (tile.key == focalTile->key) continue;
+            if (tile.screenPriority < focalTile->screenPriority) {
+                std::printf("Focal tile not first priority ");
+                return false;
+            }
+        }
         if (density > 3.0 && pitch == 0 && range == 8000 && maxZoom == 18 &&
             focalTile->labelKey.z >= focalTile->key.z) return false;
         if (reference.empty()) reference = v;
@@ -51,7 +60,7 @@ static bool check(int w, int h, double pitch, double range, int maxZoom, double 
     if (!center) return false;
     const double focal = h / (2.0 * std::tan(22.5 * kDegToRad));
     const double screenPx = center->metersPerPixel * 256.0 * focal / range;
-    if (center->key.z < maxZoom && screenPx > 256.5) {
+    if (center->key.z < maxZoom && screenPx > 172.5) {
         std::printf("Center z=%d projected=%.1f ", center->key.z, screenPx);
         return false;
     }

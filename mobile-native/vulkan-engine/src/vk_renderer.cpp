@@ -15,7 +15,13 @@ namespace shantu::vk {
 
 namespace {
 
-constexpr double kImageFadeSeconds = 0.16;
+constexpr double kImageFadeSeconds = 0.10;
+
+// Give the nearest real imagery first access to workers. A small number of
+// preview tiles can then fill the periphery before off-screen details.
+float previewPriority(float priority) {
+    return 0.001f * std::max(0.0f, priority);
+}
 
 struct alignas(16) SceneUBO {
     Mat4f viewProjRte;
@@ -1815,9 +1821,8 @@ bool VulkanRenderer::drawFrame() {
         auto sample = [this](double lat, double lon) { return tileSystem_.sampleElevationMeters(lat, lon); };
         landingTiles_ = tileSystem_.selectVisibleTiles(destination.computeMatrices(sample), logicalW,
                                                        logicalH, logicalDensity, cfg.qualityScale);
-        if (landingTiles_.size() > 32) landingTiles_.resize(32);
         plannedFlight_ = revision;
-        LOGI("Flight prefetch: %zu central tiles", landingTiles_.size());
+        LOGI("Flight prefetch: %zu visible tiles, up to 32 detailed", landingTiles_.size());
     }
 
     // Build global SceneUBO
@@ -1968,6 +1973,17 @@ bool VulkanRenderer::drawFrame() {
         }
         vec.push_back({kind, k.z, k.x, k.y, prio});
     };
+    // The first tile contains the camera target. Share its preview level
+    // across the viewport so mixed LODs can use the same coarse ancestor.
+    auto addImageryPreview = [&](const TileKey& key, int centerZ, float priority, int residentZ) {
+        if (key.z < 9) return;
+        const int previewZ = std::max(6, std::min(key.z - 3, centerZ - 4));
+        if (residentZ >= previewZ) return;
+        const int shift = key.z - previewZ;
+        const TileKey preview{previewZ, key.x >> shift, key.y >> shift};
+        addMissingUnique(TileKind::Imagery, preview, previewPriority(priority));
+    };
+    const int focusZ = visibleTiles.empty() ? 0 : std::min(visibleTiles.front().key.z, cfg.maxImageryZoom);
 
     // Record Vulkan Command Buffer (async batched tile uploads + single-pass direct swapchain render!)
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -2038,15 +2054,7 @@ bool VulkanRenderer::drawFrame() {
 
         if (cfg.imageryEnabled && (!r.hasImg || !(r.imgKey == imgReq))) {
             addMissingUnique(TileKind::Imagery, imgReq, vt.screenPriority);
-            // Prioritize central detail over off-screen fallback and seam-only requests.
-            if (imgReq.z >= 9 && (!r.hasImg || r.imgKey.z < imgReq.z - 2)) {
-                int coarseZ = std::max(6, imgReq.z - 3);
-                int shift = imgReq.z - coarseZ;
-                TileKey anc{coarseZ, imgReq.x >> shift, imgReq.y >> shift};
-                if (imageryCache_.find(anc) == imageryCache_.end()) {
-                    addMissingUnique(TileKind::Imagery, anc, vt.screenPriority - 550.0f);
-                }
-            }
+            addImageryPreview(imgReq, focusZ, vt.screenPriority, r.hasImg ? r.imgKey.z : -1);
         }
 
         GpuTexture* lblParent = nullptr;
@@ -2179,7 +2187,7 @@ bool VulkanRenderer::drawFrame() {
                         int shift = myZ - minCoarserZ;
                         TileKey exactBack{minCoarserZ, r.imgKey.x >> shift, r.imgKey.y >> shift};
                         if (imageryCache_.find(exactBack) == imageryCache_.end()) {
-                            addMissingUnique(TileKind::Imagery, exactBack, vt.screenPriority + 1200.0f);
+                            addMissingUnique(TileKind::Imagery, exactBack, vt.screenPriority + 2100.0f);
                         }
                     }
                 }
@@ -2319,16 +2327,20 @@ bool VulkanRenderer::drawFrame() {
             missingImg.clear();
             missingLbl.clear();
             missingDem.clear();
-            for (const auto& vt : landingTiles_) {
+            const int landingZ = std::min(landingTiles_.front().key.z, cfg.maxImageryZoom);
+            for (size_t i = 0; i < landingTiles_.size(); ++i) {
+                const auto& vt = landingTiles_[i];
                 auto key = vt.key;
                 while (key.z > cfg.maxImageryZoom) key = {key.z - 1, key.x >> 1, key.y >> 1};
                 if (cfg.imageryEnabled && !imageryCache_.count(key)) {
-                    addMissingUnique(TileKind::Imagery, key, vt.screenPriority);
-                    if (key.z >= 9) {
-                        const TileKey coarse{key.z - 3, key.x >> 3, key.y >> 3};
-                        if (!imageryCache_.count(coarse)) addMissingUnique(TileKind::Imagery, coarse, vt.screenPriority - 200.f);
-                    }
+                    if (i < 32) addMissingUnique(TileKind::Imagery, key, vt.screenPriority);
+                    // Flight prefetch targets only the destination, never the transient camera.
+                    TileKey anc = key;
+                    while (anc.z > 6 && !imageryCache_.count(anc))
+                        anc = {anc.z - 1, anc.x >> 1, anc.y >> 1};
+                    addImageryPreview(key, landingZ, vt.screenPriority, imageryCache_.count(anc) ? anc.z : -1);
                 }
+                if (i >= 32) continue;
                 if (cfg.labelsEnabled && cfg.labelOpacity > 0.01f && !labelCache_.count(vt.labelKey))
                     addMissingUnique(TileKind::Label, vt.labelKey, vt.screenPriority);
                 key = vt.key;

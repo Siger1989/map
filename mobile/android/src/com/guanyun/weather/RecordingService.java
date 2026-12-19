@@ -34,10 +34,13 @@ public final class RecordingService extends Service implements LocationListener 
     private final Handler scheduler = new Handler(Looper.getMainLooper());
     private final Map<String, Long> providerIntervals = new HashMap<>();
     private final Map<String, Long> providerActivity = new HashMap<>();
+    private final Map<String, Long> providerLastElapsedFixNanos = new HashMap<>();
+    private final Map<String, Long> providerLastWallFixTime = new HashMap<>();
     private static final long SILENT_PROVIDER_RETRY_MS = 120_000L;
     private static final String[] PROVIDERS = {LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER};
     private long lastMotion;
     private Location motionAnchor;
+    private String sampleSessionId;
     private final Runnable refreshPolicy = new Runnable() {
         @Override public void run() {
             try {
@@ -109,11 +112,6 @@ public final class RecordingService extends Service implements LocationListener 
         if (!available) RecordingStore.error(this, "定位信号不可用；恢复后将自动继续");
     }
     private boolean observeMotion(Location p) {
-        long now = System.currentTimeMillis();
-        if (!p.hasAccuracy() || !Float.isFinite(p.getAccuracy()) || p.getAccuracy() < 0 ||
-            p.getAccuracy() > RecordingPreferences.accuracy(this) || p.getTime() > now + 5000 || now - p.getTime() > 120000 ||
-            !Double.isFinite(p.getLatitude()) || !Double.isFinite(p.getLongitude()) ||
-            Math.abs(p.getLatitude()) > 85 || Math.abs(p.getLongitude()) > 180) return false;
         if (motionAnchor == null) { motionAnchor = new Location(p); lastMotion = SystemClock.elapsedRealtime(); return true; }
         double seconds = (p.getTime() - motionAnchor.getTime()) / 1000.0;
         float distance = motionAnchor.distanceTo(p);
@@ -123,12 +121,26 @@ public final class RecordingService extends Service implements LocationListener 
         }
         return false;
     }
-    private boolean isEffectiveFix(Location p) {
-        long now = System.currentTimeMillis();
+    private boolean hasValidMotionFix(Location p) {
         return p != null && p.hasAccuracy() && Float.isFinite(p.getAccuracy()) && p.getAccuracy() >= 0 &&
-            p.getAccuracy() <= RecordingPreferences.accuracy(this) && p.getTime() <= now + 5000 && now - p.getTime() <= 120000 &&
+            p.getAccuracy() <= RecordingPreferences.accuracy(this) &&
             Double.isFinite(p.getLatitude()) && Double.isFinite(p.getLongitude()) &&
             Math.abs(p.getLatitude()) <= 85 && Math.abs(p.getLongitude()) <= 180;
+    }
+    private boolean isNewSampleTime(Location p, long nowWall) {
+        // Apply the same wall-time acceptance window as RecordingStore before
+        // treating a callback as evidence of a live provider.
+        if (p.getTime() > nowWall + 5000L || p.getTime() < nowWall - 120000L) return false;
+        long sampleElapsedNanos = p.getElapsedRealtimeNanos();
+        if (sampleElapsedNanos > 0L) {
+            long elapsedNowNanos = SystemClock.elapsedRealtimeNanos();
+            Long previous = providerLastElapsedFixNanos.get(p.getProvider());
+            return sampleElapsedNanos <= elapsedNowNanos &&
+                elapsedNowNanos - sampleElapsedNanos <= 120_000_000_000L &&
+                (previous == null || sampleElapsedNanos > previous);
+        }
+        Long previousWallTime = providerLastWallFixTime.get(p.getProvider());
+        return previousWallTime == null || p.getTime() > previousWallTime;
     }
     private Notification notification() {
         PendingIntent open = PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
@@ -216,7 +228,13 @@ public final class RecordingService extends Service implements LocationListener 
                 stopSelf();
                 return START_NOT_STICKY;
             }
-            activeSessionId = RecordingStore.recoverableSessionId(this);
+            String nextSessionId = RecordingStore.recoverableSessionId(this);
+            if (sampleSessionId != null && !sampleSessionId.equals(nextSessionId)) {
+                providerLastElapsedFixNanos.clear();
+                providerLastWallFixTime.clear();
+            }
+            sampleSessionId = nextSessionId;
+            activeSessionId = nextSessionId;
             activeInstance = this;
             long nowElapsed = SystemClock.elapsedRealtime();
             lastHeartbeatElapsed = nowElapsed;
@@ -247,12 +265,16 @@ public final class RecordingService extends Service implements LocationListener 
     }
     @Override public void onLocationChanged(Location p) {
         long nowElapsed = SystemClock.elapsedRealtime();
-        // Invalid/stale fixes do not prove that the provider is delivering usable positions.
-        // Keeping them out of the watchdog clock lets the existing bounded retry rebind a silent feed.
-        if (isEffectiveFix(p)) {
+        if (p == null || !isNewSampleTime(p, System.currentTimeMillis())) return;
+        boolean usable = hasValidMotionFix(p);
+        if (usable) {
+            long sampleElapsedNanos = p.getElapsedRealtimeNanos();
+            if (sampleElapsedNanos > 0L) providerLastElapsedFixNanos.put(p.getProvider(), sampleElapsedNanos);
+            providerLastWallFixTime.put(p.getProvider(), p.getTime());
             lastLocationElapsed = nowElapsed;
             providerActivity.put(p.getProvider(), nowElapsed);
         }
+        // The store also publishes accuracy warnings for rejected callbacks.
         try {
             RecordingStore.add(this,p);
             if (!RecordingStore.isRecording(this)) { stopSelf(); return; }
@@ -261,7 +283,7 @@ public final class RecordingService extends Service implements LocationListener 
             return;
         }
         long stationaryMillis = SystemClock.elapsedRealtime() - lastMotion;
-        if (observeMotion(p) && stationaryMillis >= 60000) refreshRequestsSoon();
+        if (usable && observeMotion(p) && stationaryMillis >= 60000) refreshRequestsSoon();
     }
     private void refreshRequestsSoon() {
         scheduler.removeCallbacks(refreshPolicy);

@@ -82,6 +82,7 @@ internal class ShantuVulkanController private constructor(
     private val demWake = Channel<Unit>(Channel.CONFLATED)
     private val lblWake = Channel<Unit>(Channel.CONFLATED)
     private val sourceGeneration = AtomicLong(1L)
+    private val wantedTileSnapshot = VulkanWantedTileSnapshot()
     private val uploadedImageryCount = AtomicLong(0L)
     private val uploadedDemCount = AtomicLong(0L)
 
@@ -693,6 +694,7 @@ internal class ShantuVulkanController private constructor(
                 if (nativeHandle != 0L) {
                     val flat = ShantuVulkanNative.nativePollTileRequests(nativeHandle, 256)
                     val gen = sourceGeneration.get()
+                    val demand = VulkanWantedTileSnapshot.Batch(flat.size / 4, maxCount = 256)
                     val nowSys = System.currentTimeMillis()
                     val nowMono = SystemClock.elapsedRealtime()
                     val imgs = ArrayList<QueuedTile>(64)
@@ -707,6 +709,7 @@ internal class ShantuVulkanController private constructor(
                         val y = flat[i + 3]
                         i += 4
                         val key = if (kind == 2) "2:$z/$x/$y" else "$kind:$gen:$z/$x/$y"
+                        if (kind == 0) demand.add(key)
                         if (activeKeys.contains(key)) continue
                         val recentAt = recentlyUploadedAtMs[key]
                         if (recentAt != null && nowMono - recentAt < 1_800L) continue
@@ -720,6 +723,7 @@ internal class ShantuVulkanController private constructor(
                             1 -> lbls.add(item)
                         }
                     }
+                    wantedTileSnapshot.publish(demand)
                     synchronized(queueLock) {
                         pendingImgQueue = imgs
                         pendingDemQueue = dems
@@ -829,9 +833,11 @@ internal class ShantuVulkanController private constructor(
                 if (z <= 4) return
             }
         }
-        val bmp = fetchRasterBitmap(isLabel = false, z = z, x = x, y = y)
-            ?: if (z <= 5) loadBundledOverviewBitmap(z, x, y) else null
+        val fetched = fetchRasterBitmap(isLabel = false, z = z, x = x, y = y, shouldFetch = { wantedTileSnapshot.wants(tileKey) })
+        if (fetched == null && !wantedTileSnapshot.wants(tileKey)) return
+        val bmp = fetched ?: if (z <= 5) loadBundledOverviewBitmap(z, x, y) else null
         if (bmp == null) {
+            if (!wantedTileSnapshot.wants(tileKey)) return
             if (z >= 10) Log.w(TAG, "Imagery NULL z=$z x=$x y=$y src=${currentSourceId()} custom=${customSource?.name} range=${customSource?.minZoom}..${customSource?.maxZoom}")
             failedBackoff[tileKey] = System.currentTimeMillis() + 1_200L
             return
@@ -976,7 +982,9 @@ internal class ShantuVulkanController private constructor(
         }
     }.getOrDefault(emptyMap())
 
-    private suspend fun fetchRasterBitmap(isLabel: Boolean, z: Int, x: Int, y: Int): Bitmap? {
+    private suspend fun fetchRasterBitmap(
+        isLabel: Boolean, z: Int, x: Int, y: Int, shouldFetch: (() -> Boolean)? = null,
+    ): Bitmap? {
         val custom = customSource
         if (custom != null) {
             val layerIdx = if (isLabel) 1 else 0
@@ -987,7 +995,7 @@ internal class ShantuVulkanController private constructor(
                 if (datum == NativeRasterDatum.WGS84 && !layer.subdivide) {
                     val url = runCatching { custom.tileUrl(layerIdx, x, y, z) }.getOrNull() ?: return null
                     val identity = TileRequestIdentity(custom.id, "l$layerIdx", z, x, y, "vk", custom.tileRequestSemanticRevision(layerIdx).orEmpty())
-                    val bytes = fastHttp.fetchBytes(url, identity = identity) ?: return null
+                    val bytes = fastHttp.fetchBytes(url, identity = identity, shouldFetch = shouldFetch) ?: return null
                     return decodeArgbBitmap(bytes)
                 }
                 return fetchWarpedOrSubdividedBitmap(custom, layerIdx, datum, z, x, y)
@@ -1000,7 +1008,11 @@ internal class ShantuVulkanController private constructor(
         if (!isLabel && builtinSourceId == "sentinel-detail") {
             if (z > 14) return null
             val url = "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2025_3857/default/GoogleMapsCompatible/$z/$y/$x.jpg"
-            val bytes = fastHttp.fetchBytes(url, identity = TileRequestIdentity("sentinel-eox", "base", z, x, y, "s2", "")) ?: return null
+            val bytes = fastHttp.fetchBytes(
+                url,
+                identity = TileRequestIdentity("sentinel-eox", "base", z, x, y, "s2", ""),
+                shouldFetch = shouldFetch,
+            ) ?: return null
             return decodeArgbBitmap(bytes)
         }
 
@@ -1021,7 +1033,11 @@ internal class ShantuVulkanController private constructor(
         if (z !in 1..18) return null
         if (builtinDatum == NativeRasterDatum.WGS84) {
             val url = tiandituTileUrl(tdtLayer, x, y, z, tiandituKey)
-            val bytes = fastHttp.fetchBytes(url, identity = TileRequestIdentity("tianditu", tdtLayer, z, x, y, "wgs84", "tdt")) ?: return null
+            val bytes = fastHttp.fetchBytes(
+                url,
+                identity = TileRequestIdentity("tianditu", tdtLayer, z, x, y, "wgs84", "tdt"),
+                shouldFetch = shouldFetch,
+            ) ?: return null
             return decodeArgbBitmap(bytes)
         }
         // Warp Tianditu if user explicitly overrode datum (parallel 2x2 fetch)
@@ -1287,4 +1303,18 @@ internal class ShantuVulkanController private constructor(
             return ShantuVulkanController(context, tiandituKey, onStatus, handle)
         }
     }
+}
+
+/** A poll may be capped. Reject stale work only when the entire queue was visible. */
+internal class VulkanWantedTileSnapshot {
+    class Batch(size: Int, maxCount: Int) {
+        private val keys = if (size < maxCount) HashSet<String>(size) else null
+        fun add(key: String) { keys?.add(key) }
+        fun wants(key: String) = keys?.contains(key) ?: true
+    }
+
+    @Volatile private var latest: Batch? = null
+    // Publish only after collecting the complete poll, including active requests.
+    fun publish(batch: Batch) { latest = batch }
+    fun wants(key: String) = latest?.wants(key) ?: true
 }
