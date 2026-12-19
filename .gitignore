@@ -71,3 +71,4 @@ next-env.d.ts
 /.codex-remote-attachments/
 /.openai/*
 !/.openai/hosting.json
+/mobile-native/vulkan-engine/.spv_build/
