@@ -162,6 +162,8 @@ import {
   type Coordinate,
 } from '@/modules/navigation/types';
 import { normalizeTrackStyle } from '@/modules/tracks/style';
+import { emptyPreview, type Preview } from '@/modules/aiTrip/plan';
+import { TripChat } from '@/modules/aiTrip/TripChat';
 import { useManualTracks } from '@/modules/tracks/useManualTracks';
 import { focusLockVisibility } from '@/modules/controls/focusLockVisibility';
 import { keepsOriginalPoints } from '@/modules/tracks/provenance';
@@ -330,6 +332,8 @@ export default function Home() {
   });
   const [mapStatus, setMapStatus] = useState('正在加载真实地形…');
   const [lockedMarkerNotice, setLockedMarkerNotice] = useState('');
+  const [tripChatOpen, setTripChatOpen] = useState(false);
+  const [tripPreview, setTripPreview] = useState<Preview>(emptyPreview);
   const [panel, setPanelState] = useState<ControlPanel>(null);
   const [chatCompact, setChatCompact] = useState(false);
   const [friendsVisit, setFriendsVisit] = useState(0);
@@ -1283,8 +1287,8 @@ export default function Home() {
       ? { ...a, visible: false, _hiddenByPhoto: true } : a);
   }, [annotationOverlay, photoOverlay]);
   const mapAnnotations = useMemo(
-    () => [...displayedAnnotations, ...(editor.session?.pendingMarkers ?? []), ...teamPins, ...sharedPin],
-    [displayedAnnotations, editor.session?.pendingMarkers, teamPins, sharedPin],
+    () => [...displayedAnnotations, ...(editor.session?.pendingMarkers ?? []), ...teamPins, ...sharedPin, ...tripPreview.pins],
+    [displayedAnnotations, editor.session?.pendingMarkers, teamPins, sharedPin, tripPreview.pins],
   );
   const mapSection = useMemo(() => section.survey ? { ...section, enabled: false } : section, [section]);
   const mapSections = useMemo(() => sections.items.filter(s => !s.settings.survey), [sections.items]);
@@ -1995,7 +1999,12 @@ export default function Home() {
   ].filter(route => route.segments.some(segment => segment.length >= 2)).map(route => ({ ...route, segments: route.segments.filter(segment => segment.length >= 2) })), [navigation.route, tracks.draft, tracks.draftName, tracks.saved, favorites.items]);
   const favoriteCacheRoutes = useMemo(() => cacheRoutes.filter(route => route.id !== 'planned' && route.id !== 'draft'), [cacheRoutes]);
   const socialRoutes = useMemo(() => (panel === 'friends' || chatCompact) ? cacheRoutes.map(socialRouteChoice) : [], [cacheRoutes, panel, chatCompact]);
-  const mapTracks = useMemo(() => socialRouteOverlay(routeDisplay.tracks, sharedRoute), [routeDisplay.tracks, sharedRoute]);
+  const mapTracks = useMemo(() => {
+    const base = socialRouteOverlay(routeDisplay.tracks, sharedRoute);
+    if (!tripPreview.lines.length) return base;
+    if (!base.visible) return { ...base, visible:true, saved:tripPreview.lines, draft:[], nodes:[], linePoint:null, activeNode:null };
+    return { ...base, saved:[...base.saved, ...tripPreview.lines] };
+  }, [routeDisplay.tracks, sharedRoute, tripPreview.lines]);
   const previewCacheTrip = (trip: import('@/modules/outdoor/offline').TripPackage) => {
     const preview = cachePackagePreview(trip);
     if (preview.plannedBounds) {
@@ -3996,7 +4005,28 @@ export default function Home() {
               onView={point => { userBrowse(); recenterCoordinates([[point.lng, point.lat]], 'marker'); }} />} />
           </Suspense>
         </SpringPresence>
+        {tripChatOpen && <TripChat
+          onPreview={(preview, focus) => {
+            setTripPreview(preview);
+            if (!focus || !preview.pins.length) return;
+            userBrowse();
+            follow.pause();
+            const points = preview.pins.map(p => p.coordinates);
+            if (points.length === 1) map.current?.focusPoint(points[0]!);
+            else map.current?.fitRoute(points);
+          }}
+          onSave={() => tracks.setVisible(true)}
+          onClose={() => { setTripPreview(emptyPreview); setTripChatOpen(false); }}
+        />}
         <ControlDock
+          onTripChat={() => {
+            if (!prepareFeatureSwitch(false)) return;
+            tracks.pause();
+            annotations.setPicking(null);
+            navigation.setPicking(null);
+            setPanel(null);
+            setTripChatOpen(true);
+          }}
           floatingNavigation={floatingNavigation.supported || process.env.NEXT_PUBLIC_SHANTU_APK_PREVIEW === '1' ? <FloatingNavigationControls controls={floatingNavigation} preview={process.env.NEXT_PUBLIC_SHANTU_APK_PREVIEW === '1'} /> : undefined}
           industryEnabled={showIndustryToolsEntry(INDUSTRY_TOOLS_ENABLED)}
           showRecordingEntry={!desktopShell}

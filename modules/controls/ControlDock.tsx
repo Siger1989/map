@@ -18,6 +18,7 @@ import {
   Sunrise,
   Box,
   Plane,
+  Sparkles,
 } from 'lucide-react';
 import { DocumentTextIcon, MapIcon as SolidMapIcon, PencilIcon, StarIcon, BriefcaseIcon } from '@heroicons/react/24/solid';
 import { MapPanelHeader } from '../ui/MapPanelHeader';
@@ -76,6 +77,7 @@ export function ControlDock({
   onPhotoMarkers,
   onSky,
   onTrips,
+  onTripChat,
 }: {
   active: ControlPanel;
   onActive: (panel: ControlPanel) => void;
@@ -102,6 +104,7 @@ export function ControlDock({
   onPhotoMarkers?: () => void;
   onSky?: () => void;
   onTrips?: () => void;
+  onTripChat?: () => void;
 }) {
   const [floatingOpen, setFloatingOpen] = useState(false);
   const floatingSubview = active === 'tools' && floatingOpen && !!floatingNavigation;
@@ -235,6 +238,7 @@ export function ControlDock({
           <div className="dock-content" key={active}>
             {floatingSubview ? floatingNavigation : active === 'tools' ? (
               <div className="tool-grid">
+                {onTripChat && <button onClick={onTripChat}><Sparkles size={18}/>AI 攻略</button>}
                 {onSection && (
                   <button
                     onClick={onSection}

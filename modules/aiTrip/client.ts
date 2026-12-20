@@ -1,0 +1,107 @@
+export type TripChatMessage = { role: 'user' | 'assistant'; content: string };
+export type TripAnswer = { reply: string; stops: { name: string; city: string; note: string }[] };
+export type TripConfig = { baseUrl: string; model: string; key: string };
+
+type TripNativeBridge = {
+  tripAiStart?: (requestId: string, url: string, key: string, body: string) => boolean;
+  tripAiResult?: (requestId: string) => string;
+  tripAiCancel?: (requestId: string) => void;
+};
+const SYSTEM = '你是旅行攻略助手。只输出JSON对象 {"reply":"...","stops":[{"name":"店名或地点名","city":"城市","note":"简短说明"}]}。stops必须完整重列本轮更新后的全部地点，最多8个；城市和地点名分开。禁止坐标、URL以及其他字段。没有地点时stops为空数组。';
+const POLL_MS = 100;
+const TIMEOUT_MS = 55_000;
+function serviceError(code: unknown) {
+  if (code === 401 || code === 403) return new Error('请核对密钥、API 项目和模型权限');
+  if (code === 429) return new Error('请求受限，请核对 API 余额和频率限制');
+  return new Error('攻略服务暂不可用');
+}
+
+function endpoint(raw: string): string {
+  let u: URL;
+  try { u = new URL(raw.trim()); } catch { throw new Error('无效的服务地址'); }
+  if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) throw new Error('服务地址必须是安全的 HTTPS 地址');
+  if (/\/chat\/completions\/?$/.test(u.pathname)) return u.href.replace(/\/$/, '');
+  u.pathname = `${u.pathname.replace(/\/$/, '')}${/\/v1$/i.test(u.pathname) ? '' : '/v1'}/chat/completions`;
+  return u.href;
+}
+function safeText(s: unknown, max: number): s is string {
+  return typeof s === 'string' && !!s.trim() && s.length <= max && !/(https?:\/\/|www\.|\bgeo:)/i.test(s) &&
+    !/(?:^|[^\d])[-+]?\d{1,3}\.\d{3,}\s*[,，/ ]\s*[-+]?\d{1,3}\.\d{3,}/.test(s);
+}
+function parseAnswer(raw: string): TripAnswer {
+  const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  try {
+    const parsed: unknown = JSON.parse(cleaned);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
+    const x = parsed as Record<string, unknown>;
+    if (Object.keys(x).some(k => k !== 'reply' && k !== 'stops') || !safeText(x.reply, 4000) || !Array.isArray(x.stops) || x.stops.length > 8) throw new Error();
+    const stops = x.stops.map((s: unknown) => {
+      if (!s || typeof s !== 'object' || Array.isArray(s)) throw new Error();
+      const v = s as Record<string, unknown>;
+      if (Object.keys(v).some(k => !['name', 'city', 'note'].includes(k)) || !safeText(v.name, 120) || !safeText(v.city, 80) || !safeText(v.note, 500)) throw new Error();
+      return { name: v.name.trim(), city: v.city.trim(), note: v.note.trim() };
+    });
+    return { reply: x.reply.trim(), stops };
+  } catch {
+    if (!/^[{[]/.test(cleaned) && safeText(cleaned, 4000)) return { reply: cleaned, stops: [] };
+    throw new Error('攻略响应格式无效');
+  }
+}
+function responseContent(raw: string): string {
+  try {
+    const x = JSON.parse(raw) as { choices?: { message?: { content?: unknown } }[] };
+    const content = x?.choices?.[0]?.message?.content;
+    if (typeof content === 'string') return content;
+  } catch { /* Native bridge may return plain model content. */ }
+  return raw;
+}
+function bridge(): TripNativeBridge | undefined {
+  return typeof window === 'undefined' ? undefined : (window as unknown as { GuanyunNative?: TripNativeBridge }).GuanyunNative;
+}
+export async function requestTrip(config: TripConfig, messages: TripChatMessage[], signal: AbortSignal): Promise<TripAnswer> {
+  const url = endpoint(config.baseUrl);
+  if (!config.key.trim() || config.key.length > 4096 || /[\r\n]/.test(config.key)) throw new Error('API密钥无效');
+  if (!config.model.trim() || config.model.length > 200 || /[\r\n]/.test(config.model)) throw new Error('模型名称无效');
+  if (!Array.isArray(messages) || !messages.length || messages.length > 100 || messages.some(m => !m || !['user', 'assistant'].includes(m.role) || typeof m.content !== 'string' || m.content.length > 8000)) throw new Error('对话内容无效');
+  signal.throwIfAborted();
+  const recent = messages.slice(-20).map(m => ({role: m.role, content: m.content}));
+  const payload = () => JSON.stringify({model:config.model.trim(), messages:[{role:'system',content:SYSTEM}, ...recent]});
+  while (recent.length > 1 && new TextEncoder().encode(payload()).length > 32000) recent.shift();
+  const body = payload();
+  const b = bridge();
+  if (!b?.tripAiStart || !b.tripAiResult || !b.tripAiCancel) {
+    try {
+      const res = await fetch(url, { method: 'POST', redirect: 'error', credentials: 'omit', cache:'no-store', referrerPolicy:'no-referrer', signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${config.key}` }, body });
+      if (!res.ok) throw serviceError(res.status);
+      const data = await res.json() as { choices?: { message?: { content?: unknown } }[] };
+      if (typeof data.choices?.[0]?.message?.content !== 'string') throw new Error('攻略响应格式无效');
+      return parseAnswer(data.choices[0].message.content);
+    } catch (e) { if (signal.aborted) throw e; throw new Error(e instanceof Error && ['攻略响应格式无效', serviceError(401).message, serviceError(429).message].includes(e.message) ? e.message : '攻略服务暂不可用'); }
+  }
+  const id = `trip-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  let finished = false;
+  const cancel = () => { if (!finished) { finished = true; try { b.tripAiCancel!(id); } catch { /* ignore native failure */ } } };
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    if (!b.tripAiStart(id, url, config.key, body)) throw new Error('攻略服务暂不可用');
+    const until = Date.now() + TIMEOUT_MS;
+    while (Date.now() < until) {
+      signal.throwIfAborted();
+      const result = b.tripAiResult(id);
+      if (result) {
+        finished = true;
+        let data: unknown;
+        try { data = JSON.parse(result); } catch { throw new Error('攻略响应格式无效'); }
+        if (data && typeof data === 'object' && 'shantuError' in data) throw serviceError('code' in data ? data.code : null);
+        const content = responseContent(result);
+        return parseAnswer(content);
+      }
+      await new Promise<void>((resolve, reject) => {
+        const onAbort = () => { clearTimeout(timer); signal.removeEventListener('abort', onAbort); reject(signal.reason); };
+        const timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, POLL_MS);
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
+    }
+    throw new Error('攻略请求超时');
+  } finally { signal.removeEventListener('abort', cancel); if (!finished) cancel(); }
+}

@@ -15,6 +15,7 @@ final class NativeBridge {
     private final AppFiles files;
     private String pending;
     private final DevicePlaceSearch devicePlaces;
+    private final TripAiTransport tripAi;
     @JavascriptInterface public String incomingRouteInfo() { return activity.incomingRoutes == null ? "{}" : activity.incomingRoutes.info(); }
     @JavascriptInterface public String incomingRouteChunk(String token, int offset) { return activity.incomingRoutes == null ? "" : activity.incomingRoutes.chunk(token, offset); }
     @JavascriptInterface public void incomingRouteDismiss(String token) { if(activity.incomingRoutes != null) activity.incomingRoutes.dismiss(token); }
@@ -31,9 +32,12 @@ final class NativeBridge {
     final CompassSensor compass;
     final MotionSensor motion;
     final ArchiveOutput archive;
-    NativeBridge(MainActivity activity,AppFiles files) { this.activity=activity;this.files=files;this.devicePlaces=new DevicePlaceSearch(activity);this.position=new ForegroundLocation(activity);this.compass=new CompassSensor(activity);this.motion=new MotionSensor(activity);this.archive=new ArchiveOutput(activity,files); }
+    NativeBridge(MainActivity activity,AppFiles files) { this.activity=activity;this.files=files;this.devicePlaces=new DevicePlaceSearch(activity);this.tripAi=new TripAiTransport(activity::trustedForeground);this.position=new ForegroundLocation(activity);this.compass=new CompassSensor(activity);this.motion=new MotionSensor(activity);this.archive=new ArchiveOutput(activity,files); }
     @JavascriptInterface public String devicePlaceSearch(String query) { return activity.trustedForeground() ? devicePlaces.search(query) : ""; }
     @JavascriptInterface public String devicePlaceResult(String token) { return activity.trustedForeground() ? devicePlaces.result(token) : "{\"state\":\"error\",\"places\":[]}"; }
+    @JavascriptInterface public boolean tripAiStart(String requestId,String url,String key,String body) { return activity.trustedForeground() && tripAi.start(requestId,url,key,body); }
+    @JavascriptInterface public String tripAiResult(String requestId) { return activity.trustedForeground() ? tripAi.result(requestId) : ""; }
+    @JavascriptInterface public void tripAiCancel(String requestId) { tripAi.cancel(requestId); }
     @JavascriptInterface public String archiveBegin(String name, int size) { return archive.transfer.begin(name, size); }
     @JavascriptInterface public String archiveAppend(String token, int offset, String encoded) { return archive.transfer.append(token, offset, encoded); }
     @JavascriptInterface public String archiveFinish(String token, boolean share) { return archive.finish(token, share); }
