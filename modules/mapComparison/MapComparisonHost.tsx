@@ -85,6 +85,8 @@ type Props = {
     style?: TrackStyle;
     onStyle?: (style: TrackStyle) => void;
     onSelectMarker?: (id: string) => boolean;
+    canSelectMarker?: (id: string) => boolean;
+    onRecenterMarker?: (id: string) => void;
     selectedTrack?: { id: string; name: string } | null;
     onRecenterSelectedTrack?: () => void;
     onEditSelectedTrack?: () => void;
@@ -110,6 +112,8 @@ export function MapComparisonHost({ session, primary, onClose, onUse, children, 
   const [status, setStatus] = useState<[string, string]>(['', '']);
   const [mode, setMode] = useState<'browse' | 'draw'>('browse');
   const [properties, setProperties] = useState<'line' | 'marker' | null>(null);
+  const [quickMarkerId, setQuickMarkerId] = useState<string | null>(null);
+  const quickMarker = children.props.annotations.find(item => item.id === quickMarkerId && item.visible);
   useEffect(() => {
     if (properties === 'marker' && !children.props.annotationSelected) setProperties(null);
   }, [children.props.annotationSelected, properties]);
@@ -141,6 +145,7 @@ export function MapComparisonHost({ session, primary, onClose, onUse, children, 
     setStatus(['', '']);
     setMode('browse');
     setProperties(null);
+    setQuickMarkerId(null);
     setNotice('');
     setLayerPane(null);
     setPaneSettings([{}, {}]);
@@ -223,8 +228,9 @@ export function MapComparisonHost({ session, primary, onClose, onUse, children, 
     comparisonSourceGroups(session.choices, favoriteSourceKeys), sourceOpenGroups,
   ).length > 0 : false;
   const pause = () => { if (mode === 'draw') operations?.onPause(); setMode('browse'); setNotice(''); };
-  const finish = (action: () => void) => { pause(); setProperties(null); setLayerPane(null); action(); };
+  const finish = (action: () => void) => { pause(); setProperties(null); setLayerPane(null); setQuickMarkerId(null); action(); };
   const markCenter = (kind: AnnotationChoice) => {
+    setQuickMarkerId(null);
     if (kind === 'prism' && operations?.onOutline) {
       operations.onOutline();
       setNotice('轮廓绘制已开启');
@@ -234,8 +240,23 @@ export function MapComparisonHost({ session, primary, onClose, onUse, children, 
     if (center && operations?.onMark(center, kind)) { setNotice('地点标记已添加，可编辑'); setProperties('marker'); }
     else setNotice('标记未保存，请检查存储或数量');
   };
+  const openMarker = (id: string) => {
+    if (operations?.canSelectMarker?.(id) === false) return;
+    if (!operations?.onSelectMarker?.(id)) return;
+    setQuickMarkerId(null);
+    setLayerPane(null);
+    setProperties('marker');
+  };
   const selectMarker = (id: string) => {
-    if (operations?.onSelectMarker?.(id)) setProperties('marker');
+    if (!operations?.onSelectMarker || operations.canSelectMarker?.(id) === false) return;
+    const marker = children.props.annotations.find(item => item.id === id && item.visible);
+    if (marker?.kind !== 'pin' || quickMarkerId === id) {
+      openMarker(id);
+      return;
+    }
+    setLayerPane(null);
+    setProperties(null);
+    setQuickMarkerId(id);
   };
   const mapProps = (index: 0 | 1): Partial<TerrainMapProps> => ({
     mapSource: choice(index).source,
@@ -256,19 +277,34 @@ export function MapComparisonHost({ session, primary, onClose, onUse, children, 
     annotationPicking: mode === 'browse' && !operations?.editingTrack,
     measurementPicking: false,
     onMapPick: coordinates => children.props.onMapPick(coordinates),
-    onSelectionClear: () => children.props.onSelectionClear?.(),
+    onSelectionClear: () => {
+      setQuickMarkerId(null);
+      children.props.onSelectionClear?.();
+    },
     onRouteSelect: () => {
       setLayerPane(null);
       setProperties(null);
+      setQuickMarkerId(null);
       children.props.onRouteSelect?.();
     },
+    onTrackSelect: quickMarker ? id => {
+      setQuickMarkerId(null);
+      children.props.onTrackSelect?.(id);
+    } : children.props.onTrackSelect,
     onDrawingInput: event => onDrawingInput?.(index, event),
     onMapHold: noop,
     onAnnotationSelect: selectMarker,
-    onObjectDoubleClick: target => children.props.onObjectDoubleClick?.(target),
+    onObjectDoubleClick: target => {
+      if (target.kind === 'annotation' && target.id && children.props.annotations.some(item => item.id === target.id && item.kind === 'pin' && item.visible)) {
+        openMarker(target.id);
+        return;
+      }
+      children.props.onObjectDoubleClick?.(target);
+    },
     onDragBegin: target => {
       setProperties(null);
       setLayerPane(null);
+      setQuickMarkerId(null);
       children.props.onDragBegin(target);
     },
     onAnnotationNavigate: (id, slot) => children.props.onAnnotationNavigate?.(id, slot),
@@ -309,14 +345,14 @@ export function MapComparisonHost({ session, primary, onClose, onUse, children, 
         onSectionChange: noop, onSectionProfile: noop, onModelTerrainStatus: noop,
       } as Partial<TerrainMapProps> & { ref: RefObject<MapHandle | null> })}
       <section className="map-comparison-ui" aria-label="双图源对比" data-app-back="30" onKeyDown={event => {
-        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); if (layerPane !== null) closeLayers(); else if (properties) setProperties(null); else if (operations?.editingTrack) operations.onBackEditor?.(); else if (mode !== 'browse') pause(); else if (plannedRoute) plannedRoute.onClose(); else finish(onClose); }
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); if (layerPane !== null) closeLayers(); else if (properties) setProperties(null); else if (quickMarker) setQuickMarkerId(null); else if (operations?.editingTrack) operations.onBackEditor?.(); else if (mode !== 'browse') pause(); else if (plannedRoute) plannedRoute.onClose(); else finish(onClose); }
       }}>
         <header className="map-comparison-heading">
           <strong>对比</strong>{search}
           <span className="map-comparison-live" role="status" aria-live="polite">{mode === 'draw' ? '标准轨迹绘制已开启' : followStatus || notice || '十字定位 · 双向同步'}</span>
           <FullscreenButton compact />
-          <button ref={layerToggle} className="map-comparison-heading-icon" aria-label="对比图层" title="图层" aria-expanded={layerPane !== null} aria-controls={layerPane !== null ? 'comparison-layer-window' : undefined} onClick={() => { setLayerPane(layerPane === null ? 0 : null); setProperties(null); }}><Layers size={18}/></button>
-          <button className="map-comparison-heading-icon" aria-label="画线属性" title="画线属性" aria-expanded={properties === 'line'} onClick={() => { setLayerPane(null); setProperties(properties === 'line' ? null : 'line'); }}><SlidersHorizontal size={18}/></button>
+          <button ref={layerToggle} className="map-comparison-heading-icon" aria-label="对比图层" title="图层" aria-expanded={layerPane !== null} aria-controls={layerPane !== null ? 'comparison-layer-window' : undefined} onClick={() => { setLayerPane(layerPane === null ? 0 : null); setProperties(null); setQuickMarkerId(null); }}><Layers size={18}/></button>
+          <button className="map-comparison-heading-icon" aria-label="画线属性" title="画线属性" aria-expanded={properties === 'line'} onClick={() => { setLayerPane(null); setProperties(properties === 'line' ? null : 'line'); setQuickMarkerId(null); }}><SlidersHorizontal size={18}/></button>
           <button className="map-comparison-heading-icon ui-panel-close" ref={close} onClick={() => finish(onClose)} aria-label="退出双图源对比" title="退出对比"><X size={18} /></button>
         </header>
         <div className="map-comparison-panes">
@@ -338,7 +374,13 @@ export function MapComparisonHost({ session, primary, onClose, onUse, children, 
             {operations?.editingTrack && editorPaneOverlay?.(index, index === 0 ? primary : secondary)}
           </section>)}
         </div>
-        {plannedRoute && !operations?.editingTrack && mode === 'browse' && layerPane === null && properties === null && <section className="map-comparison-planned-route" aria-label="已选规划路线">
+        {quickMarker && !operations?.editingTrack && mode === 'browse' && layerPane === null && properties === null && <section className="map-comparison-marker-selection" aria-label="双图标记快捷菜单">
+          <strong title={quickMarker.name}>{quickMarker.name || '地点标记'}</strong>
+          {operations?.onRecenterMarker && <button type="button" onClick={() => operations.onRecenterMarker?.(quickMarker.id)}>回中</button>}
+          <button type="button" onClick={() => openMarker(quickMarker.id)}>详情</button>
+          <button type="button" className="ui-panel-close" aria-label="关闭双图标记菜单" onClick={() => setQuickMarkerId(null)}><X size={16}/></button>
+        </section>}
+        {!quickMarker && plannedRoute && !operations?.editingTrack && mode === 'browse' && layerPane === null && properties === null && <section className="map-comparison-planned-route" aria-label="已选规划路线">
           <header><strong>路线规划</strong><RouteNameInput name={plannedRoute.name} onSave={plannedRoute.onRename}/><button type="button" className="comparison-route-hide" aria-label={plannedRoute.visible ? '隐藏规划路线' : '显示规划路线'} onClick={plannedRoute.onToggleVisible}>{plannedRoute.visible ? '隐藏' : '显示'}</button><button className="ui-panel-close" type="button" aria-label="关闭规划路线操作" onClick={plannedRoute.onClose}><X size={18} /></button></header>
           <p><strong>{formatDistance(plannedRoute.distance)}</strong><span>{formatDuration(plannedRoute.duration)}</span></p>
           <nav aria-label="双图规划路线操作">
@@ -350,7 +392,7 @@ export function MapComparisonHost({ session, primary, onClose, onUse, children, 
             {plannedRoute.onDelete && <RouteRemovalControl onRemove={plannedRoute.onDelete} buttonClassName="route-danger" />}
           </nav>
         </section>}
-        {!plannedRoute && operations?.selectedTrack && mode === 'browse' && layerPane === null && properties === null && <section className="map-comparison-track-selection" aria-label="已选路线">
+        {!quickMarker && !plannedRoute && operations?.selectedTrack && mode === 'browse' && layerPane === null && properties === null && <section className="map-comparison-track-selection" aria-label="已选路线">
           <strong title={operations.selectedTrack.name}>{operations.selectedTrack.name}</strong>
           <button type="button" onClick={operations.onRecenterSelectedTrack}>回中</button>
           <button type="button" onClick={operations.onEditSelectedTrack}>编辑</button>
@@ -420,7 +462,7 @@ export function MapComparisonHost({ session, primary, onClose, onUse, children, 
               }, operations?.onLocate ? 280 : 0);
             }} disabled={!operations}><LocateFixed size={18}/><small>{followError ? '重试' : followLocating ? '定位中' : followTracking ? '跟随中' : '跟随'}</small></button>
             <span className="map-comparison-direction"><DirectionControl mode={operations?.direction ?? 'free'} status={operations?.directionStatus} onChange={mode => operations?.onDirectionChange(mode)} />{operations?.directionStatus && <small className="map-comparison-direction-status" role="status" aria-live="polite">{operations.directionStatus}</small>}</span>
-            <button onClick={() => { operations?.onDraw(); setMode('draw'); setNotice(''); setProperties(null); setLayerPane(null); }} disabled={!operations}><PencilIcon width={20} height={20}/><small>画线</small></button>
+            <button onClick={() => { operations?.onDraw(); setMode('draw'); setNotice(''); setProperties(null); setLayerPane(null); setQuickMarkerId(null); }} disabled={!operations}><PencilIcon width={20} height={20}/><small>画线</small></button>
           </>}
           {operations?.error && mode !== 'browse' && <p className="map-comparison-operation-error" role="alert">{operations.error}</p>}
         </div>

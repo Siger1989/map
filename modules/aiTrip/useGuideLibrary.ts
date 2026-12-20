@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { GUIDES_CHANGED, GUIDES_KEY, loadGuides, updateGuide, type Guide } from './guides';
-import { guideLayers, oldGuides, type LegacyPrefs } from './guideLayers';
+import { guideLayers, legacyGuidePref, oldGuides, type LegacyPrefs } from './guideLayers';
 import type { Preview } from './plan';
 
 const OLD='shantu-guide-legacy-view-v1';
@@ -9,6 +9,10 @@ function readOld():LegacyPrefs{
   if(!x || typeof x!=='object'||Array.isArray(x))throw new Error('旧版攻略状态读取失败');
   for(const p of Object.values(x)){
     if(!p || typeof p!=='object' || (p.hidden && !Array.isArray(p.hidden)) || (p.title && typeof p.title!=='string'))throw new Error('旧版攻略状态读取失败');
+    if (p.lineHidden !== undefined && (!p.lineHidden || typeof p.lineHidden !== 'object' ||
+      Array.isArray(p.lineHidden) || Object.values(p.lineHidden).some(value => typeof value !== 'boolean'))) {
+      throw new Error('旧版攻略状态读取失败');
+    }
   }
   return x as LegacyPrefs;
 }
@@ -30,15 +34,15 @@ export function useGuideLibrary(pins:Preview['pins'],lines:Preview['lines'],area
   },[]);
   const legacy=useMemo(()=>oldGuides({pins,lines,areas},prefs),[pins,lines,areas,prefs]);
   const guides=useMemo(()=>[...saved,...legacy],[saved,legacy]);
-  const layers=useMemo(()=>guideLayers(guides),[guides]);
+  const layers=useMemo(()=>guideLayers(guides,prefs),[guides,prefs]);
   function onUpdate(id:string,change:(g:Guide)=>Guide|null){
     try {
       if(id.startsWith('trip-')){
-        const current=legacy.find(g=>g.id===id);
+        const all=readOld();
+        const current=oldGuides({pins,lines,areas},all).find(g=>g.id===id);
         if(!current)return false;
         const next=change(current);
-        const all=readOld();
-        all[id]=next?{visible:next.visible,title:next.title,hidden:next.preview.pins.filter(p=>!p.visible).map(p=>p.id)}:{removed:true};
+        all[id]=next?legacyGuidePref(next,lines):{removed:true};
         localStorage.setItem(OLD,JSON.stringify(all));
         setPrefs(all);
       } else updateGuide(id,change);

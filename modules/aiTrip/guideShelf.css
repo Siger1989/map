@@ -123,6 +123,31 @@
   font-weight: 650;
 }
 
+.gshelf-route {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr) auto 36px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-inline-start: 7px;
+  border-radius: var(--ui-radius-control, 8px);
+  background: var(--ui-field, #ffffff0b);
+}
+
+.gshelf-route > svg { color: var(--ui-accent, #ffca53); }
+
+.gshelf-route-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gshelf-route-status {
+  color: var(--ui-muted, #c2ccc9);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .gshelf-pin {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 38px 38px;
@@ -257,3 +282,6 @@
 .gshelf-empty svg { color: var(--ui-accent, #ffca53); }
 .gshelf-empty strong { color: var(--ui-ink, var(--ui-text, #faf8ef)); }
 .gshelf-empty span { font-size: 12px; }
+
+.gshelf-share-row {display:flex;align-items:center;justify-content:space-between;gap:6px;}
+.gshelf .gshelf-share-row button {display:flex;align-items:center;gap:5px;min-height:36px;padding:4px 10px;color:var(--ui-accent,#ffcb53);font-weight:650;}

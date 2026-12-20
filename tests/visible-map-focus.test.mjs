@@ -20,7 +20,7 @@ test('a bottom parked panel keeps the subject in the available area above it', (
   ]), { left: 0, top: 0, right: 360, bottom: 200 });
 });
 
-test('when the favorites sheet is leaving, the visible pin editor owns the focus point', async t => {
+for (const selector of ['.pin-editor', '.selection-tools.is-annotation']) test(`when the favorites sheet is leaving, ${selector} owns the focus point`, async t => {
   const {visibleMapFocusOffset} = await import('../modules/map/visibleFocusArea.ts');
   const {favoritesViewportPaddingForMap} = await import('../modules/collections/favoritesViewportPadding.ts');
   const original = globalThis.window;
@@ -32,7 +32,7 @@ test('when the favorites sheet is leaving, the visible pin editor owns the focus
   const toolbar = element(rect(0,800,390,857));
   const exitingSheet = element(rect(0,-405,390,34));
   const host = {
-    querySelector:selector=>selector==='.pin-editor'?editor:null,
+    querySelector:query=>query===selector?editor:null,
     querySelectorAll:selector=>selector.includes('.home-topbar')?[toolbar]:[exitingSheet,editor],
   };
   const map = {clientWidth:390,clientHeight:857,closest:()=>host,getBoundingClientRect:()=>rect(0,0,390,857),

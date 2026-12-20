@@ -24,8 +24,8 @@ val personalSigningKey = providers.environmentVariable("GUANYUN_SIGNING_KEY").or
 val productIdentity = rootProject.file("../config/product.ts").readText()
 val personalVersionName = Regex("APP_VERSION = '([^']+)'").find(productIdentity)?.groupValues?.get(1) ?: error("Missing app version")
 val personalVersionCode = Regex("APP_VERSION_CODE = ([0-9]+)").find(productIdentity)?.groupValues?.get(1)?.toInt() ?: error("Missing app version code")
-val vulkanVersionName = providers.gradleProperty("vulkanVersionName").orElse("0.2.282").get()
-val vulkanVersionCode = providers.gradleProperty("vulkanVersionCode").map(String::toInt).orElse(289).get()
+val vulkanVersionName = providers.gradleProperty("vulkanVersionName").orElse("0.2.286").get()
+val vulkanVersionCode = providers.gradleProperty("vulkanVersionCode").map(String::toInt).orElse(293).get()
 if (usePersonalSignature) {
     check(personalSigningKey.isFile) { "The existing personal Android signing key is unavailable; refusing a replacement identity." }
     val keyStore = KeyStore.getInstance("JKS").apply {

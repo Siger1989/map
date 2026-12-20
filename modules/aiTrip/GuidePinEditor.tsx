@@ -4,6 +4,7 @@ import type { Annotation } from '../annotations/data';
 import { patchAnnotation, sameAnnotation } from '../annotations/editorSession';
 import { readElevation } from '../terrain/elevation';
 import type { Guide } from './guides';
+import { changeGuidePin } from './guidePinChange';
 
 // A saved guide owns a snapshot. Never create or replace a same-named ordinary marker.
 export function GuidePinEditor({ guide, pin, onUpdate, actions, onShare, onClose, onBack }: {
@@ -25,13 +26,7 @@ export function GuidePinEditor({ guide, pin, onUpdate, actions, onShare, onClose
   function commit(remove = false) {
     const next = current.current;
     if (!remove && sameAnnotation(next, base.current)) return true;
-    const ok = onUpdate(guide.id, saved => {
-      const existing = saved.preview.pins.find(p => p.id === pin.id);
-      if (!existing || !sameAnnotation(existing, base.current)) throw new Error('攻略标记已更改');
-      const pins = remove ? saved.preview.pins.filter(p => p.id !== pin.id)
-        : saved.preview.pins.map(p => p.id === pin.id ? next : p);
-      return { ...saved, preview: { ...saved.preview, pins } };
-    });
+    const ok = onUpdate(guide.id, saved => changeGuidePin(saved, base.current, remove ? null : next));
     if (ok) base.current = next;
     setError(ok ? '' : '未保存。请检查可用空间或重新打开已变更的攻略。');
     return ok;

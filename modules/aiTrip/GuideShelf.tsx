@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, ChevronDown, ChevronRight, CircleHelp, Crosshair, Eye, EyeOff, MapPin, Pencil, Trash2 } from 'lucide-react';
+import { BookOpen, ChevronDown, ChevronRight, CircleHelp, Crosshair, Eye, EyeOff, MapPin, Pencil, Route, Share2, Trash2 } from 'lucide-react';
 import type { Guide } from './guides';
 import './guideShelf.css';
 
 const modeLabels = { pins: '标记', line: '示意线', bicycle: '骑行', auto: '驾车', pedestrian: '步行', area: '区域' };
 
-export function GuideShelf({ guides, query, initial, onLocate, onOpenPin, onUpdate }: {
+export function GuideShelf({ guides, query, initial, onLocate, onOpenPin, onUpdate, onShare }: {
   guides: Guide[];
   query: string;
   initial?: { id: string; pinId?: string };
+  onShare?: (guide: Guide) => void;
   onLocate: (guide: Guide, pinId?: string) => void;
   onOpenPin: (guide: Guide, pinId: string) => void;
   onUpdate: (id: string, change: (g: Guide) => Guide | null) => void;
@@ -93,6 +94,29 @@ export function GuideShelf({ guides, query, initial, onLocate, onOpenPin, onUpda
           </button>
         </div>
         {expanded && <div className="gshelf-detail">
+          <div className="gshelf-share-row">
+            <div className="gshelf-section-label">{lines.length ? '攻略路线' : '攻略详情'}</div>
+            {onShare && <button type="button" onClick={()=>onShare(guide)}><Share2 size={15}/>分享攻略</button>}
+          </div>
+          {lines.length > 0 && <>
+            {lines.map((line, index) => {
+              const name = line.name || `路线 ${index + 1}`;
+              const status = line.hidden ? '已隐藏' : guide.visible ? '已显示' : '随攻略隐藏';
+              const action = line.hidden ? '显示路线' : '隐藏路线';
+              return <div className="gshelf-route" key={line.id}>
+                <Route size={15} aria-hidden="true"/>
+                <b className="gshelf-route-name" title={name}>{name}</b>
+                <span className="gshelf-route-status">{status}</span>
+                <button className="gshelf-mini" title={action} aria-label={action + ' ' + name} onClick={() => patch(guide.id, current => ({
+                  ...current,
+                  preview: {
+                    ...current.preview,
+                    lines: current.preview.lines.map(item => item.id === line.id ? { ...item, hidden: !item.hidden } : item),
+                  },
+                }))}>{line.hidden ? <EyeOff size={15}/> : <Eye size={15}/>}</button>
+              </div>;
+            })}
+          </>}
           <div className="gshelf-section-label">攻略地点</div>
           {pins.length ? pins.map(pin => {
             const name = pin.name || '未命名地点';

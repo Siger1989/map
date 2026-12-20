@@ -12,6 +12,9 @@ import { usesSentinel, usesTianditu, SENTINEL_CREDIT } from '../../cartography/s
 import { basemapConfiguration, TIANDITU_CREDIT } from '../../cartography/basemaps.ts';
 import { TERRAIN_CREDIT } from '../../terrain/terrain.ts';
 import type { FeatureCollection } from 'geojson';
+import {
+  captureGuideCanvas, guideMapBounds, GUIDE_MAP_HEIGHT, GUIDE_MAP_WIDTH, validateGuidePixels,
+} from '../../routeShare/guideBaseMap.ts';
 
 export function createNativeShareStyle(
   client: NativeMapBridgeClient, mapId: string,
@@ -21,13 +24,49 @@ export function createNativeShareStyle(
     // Native print is the rendering authority; no synthetic web basemap is created.
     style: { version: 8, sources: {}, layers: [] },
     attribution: '当前地图图源及其原始署名 · 地形 FABDEM / Mapzen / SRTM',
-    renderNative: async (data, signal) => {
+    renderNativeGuide: async (points, signal) => {
+      const bounds = guideMapBounds(points);
+      // The current bridge only accepts normalized, non-crossing bounds.
+      if (bounds[1][0] > 180 + 1e-9 || bounds[1][0] - bounds[0][0] > 180) {
+        throw new Error('原生攻略底图暂不支持该经度范围');
+      }
+      bounds[1][0] = Math.min(bounds[1][0], 180);
+      const { settings, mapSource } = await readShareState(signal);
+      const terminalIndexes = new Map<string, number>();
+      const terminals: { point: typeof points[number] }[] = [];
+      const indexes = points.map(point => {
+        const key = point.join(',');
+        const index = terminalIndexes.get(key);
+        if (index !== undefined) return index;
+        terminalIndexes.set(key, terminals.length);
+        terminals.push({ point });
+        return terminals.length - 1;
+      });
+      const payload = {
+        state: { settings: { ...settings, terrain: false }, mapSource },
+        bounds, terminals, width: GUIDE_MAP_WIDTH, height: GUIDE_MAP_HEIGHT,
+      };
+      // Leave headroom for the bridge envelope and keep exact projection on the same native frame.
+      if (JSON.stringify(payload).length > 6 * 1024 * 1024) throw new Error('攻略地图坐标过多，超出原生出图容量');
+      const result = await client.request<{ dataUrl: string; width: number; height: number; terminals?: Array<{ x: number; y: number }> }>(
+        mapId, 'renderShareMap', payload, { signal, timeoutMs: 80_000 },
+      );
       signal.throwIfAborted();
-      const state = await readState(signal);
-      const sourceCredit = state.mapSource?.attribution || (usesTianditu(state.settings, basemapConfiguration().domestic)
-        ? TIANDITU_CREDIT : usesSentinel(state.settings) ? SENTINEL_CREDIT : '当前地形底图');
-      share.attribution = [sourceCredit, state.settings.roads || state.settings.labels ? 'OpenFreeMap © OpenMapTiles · OpenStreetMap contributors' : '', TERRAIN_CREDIT]
-        .filter(Boolean).join(' · ').replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&copy;/g, '©');
+      if (!/^data:image\/(png|jpeg);base64,/.test(result?.dataUrl) ||
+          result.width !== GUIDE_MAP_WIDTH || result.height !== GUIDE_MAP_HEIGHT ||
+          !Array.isArray(result.terminals) || result.terminals.length !== terminals.length ||
+          result.terminals.some(pixel => !pixel || typeof pixel !== 'object')) {
+        throw new Error('原生攻略底图或坐标返回无效');
+      }
+      validateGuidePixels(result.terminals);
+      const image = await decode(result.dataUrl, signal);
+      signal.throwIfAborted();
+      if (image.naturalWidth !== result.width || image.naturalHeight !== result.height) throw new Error('原生攻略底图尺寸无效');
+      const pixels = result.terminals;
+      return { canvas: captureGuideCanvas(image), points: indexes.map(index => pixels[index]) };
+    },
+    renderNative: async (data, signal) => {
+      const state = await readShareState(signal);
       const track = data.track ? { ...data.track, segments: data.segments } : {
         id: 'share', name: data.name, createdAt: 0, segments: data.segments,
         style: { color: '#4dffb5', width: 4 },
@@ -60,6 +99,16 @@ export function createNativeShareStyle(
     },
   };
   return share;
+
+  async function readShareState(signal: AbortSignal) {
+    signal.throwIfAborted();
+    const state = await readState(signal);
+    const sourceCredit = state.mapSource?.attribution || (usesTianditu(state.settings, basemapConfiguration().domestic)
+      ? TIANDITU_CREDIT : usesSentinel(state.settings) ? SENTINEL_CREDIT : '当前地形底图');
+    share.attribution = [sourceCredit, state.settings.roads || state.settings.labels ? 'OpenFreeMap © OpenMapTiles · OpenStreetMap contributors' : '', TERRAIN_CREDIT]
+      .filter(Boolean).join(' · ').replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&copy;/g, '©');
+    return state;
+  }
 }
 
 /** Native print matches mapImage.ts: a 15px dark under-stroke plus 9px colored track. */

@@ -1,0 +1,8 @@
+.observatory .guide-share-backdrop { z-index: 1500; }
+.observatory .route-dialog.guide-share { display:flex;flex-direction:column;gap:9px;width:min(94vw,520px);max-height:85dvh;padding:12px;box-sizing:border-box; }
+.guide-share header,.guide-share-buttons {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-shrink:0}
+.guide-share-buttons button {flex:1;min-width:0;min-height:40px;padding:4px;font-size:13px}
+.guide-share-scroll {overflow:auto;min-height:0;border-radius:9px;overscroll-behavior:contain;touch-action:pan-x pan-y;}
+.guide-share-scroll img {display:block;max-width:none;height:auto;}
+.guide-share small {font-size:12px;line-height:1.4}
+.guide-share-buttons .primary {background:var(--ui-accent,#ffcb53);color:#172522;font-weight:700}

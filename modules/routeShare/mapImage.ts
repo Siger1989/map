@@ -6,6 +6,11 @@ import { coloredLineParts, edgeColorIndex } from '../tracks/edgeColors';
 import { normalizeTrackStyle } from '../tracks/style';
 import { metricLineParts } from '../routeAnalysis/metrics';
 import type { ShareMapStyle } from './currentMapStyle';
+import type { Coordinate } from '../navigation/types';
+import {
+  captureGuideCanvas, guideMapBounds, GUIDE_MAP_HEIGHT, GUIDE_MAP_PADDING, GUIDE_MAP_WIDTH,
+  validateGuidePixels, type GuideBaseMap,
+} from './guideBaseMap';
 import { syncTrackNotes } from '../tracks/trackNotes';
 import {
   drawShareHeaderCard,
@@ -36,6 +41,57 @@ function ready(map: Map, event: 'load' | 'idle', signal: AbortSignal) {
     signal.addEventListener('abort', cancel, { once: true });
     if (signal.aborted) cancel();
   });
+}
+
+/** Captures the active basemap and projects guide geometry into the same frame. */
+export async function renderGuideBaseMap(points: Coordinate[], signal: AbortSignal, current: ShareMapStyle): Promise<GuideBaseMap> {
+  signal.throwIfAborted();
+  if (current.renderNativeGuide) return current.renderNativeGuide(points, signal);
+  if (current.renderNative || (typeof window !== 'undefined' && window.location?.origin === 'https://appassets.androidplatform.net' &&
+      typeof window.ShantuNativeMap?.postMessage === 'function')) {
+    throw new Error('原生地图尚未就绪，请稍后重试攻略出图');
+  }
+  if (!current.style.layers.length) throw new Error('当前攻略底图尚未就绪');
+  const bounds = guideMapBounds(points);
+  const [[west, south], [east, north]] = bounds;
+  const longitude = (west + east) / 2;
+  const ml = await import('maplibre-gl');
+  signal.throwIfAborted();
+  ml.setWorkerUrl('/vendor/maplibre/maplibre-gl-worker.mjs');
+  const container = document.createElement('div');
+  container.style.cssText = `position:fixed;left:-10000px;top:0;width:${GUIDE_MAP_WIDTH}px;height:${GUIDE_MAP_HEIGHT}px;pointer-events:none;`;
+  document.body.appendChild(container);
+  let map: Map | undefined;
+  try {
+    const printMap = new ml.Map({
+      container, pixelRatio: 1, interactive: false, attributionControl: false,
+      canvasContextAttributes: { preserveDrawingBuffer: true },
+      style: { ...current.style, terrain: undefined },
+      center: [longitude, (south + north) / 2],
+      zoom: 16, fadeDuration: 0,
+    });
+    map = printMap;
+    let failed = false;
+    printMap.on('error', () => { failed = true; });
+    if (west !== east || south !== north) {
+      printMap.fitBounds(bounds, { padding: GUIDE_MAP_PADDING, maxZoom: 16, duration: 0 });
+    }
+    await ready(printMap, 'idle', signal);
+    signal.throwIfAborted();
+    if (failed || !printMap.areTilesLoaded()) throw new Error('攻略底图加载失败');
+    const cameraLongitude = printMap.getCenter().lng;
+    const pixels = points.map(([lng, lat]) => {
+      const { x, y } = printMap.project([
+        cameraLongitude + ((((lng - cameraLongitude + 180) % 360) + 360) % 360) - 180, lat,
+      ]);
+      return { x, y };
+    });
+    validateGuidePixels(pixels);
+    return { canvas: captureGuideCanvas(printMap.getCanvas()), points: pixels };
+  } finally {
+    map?.remove();
+    container.remove();
+  }
 }
 /** Independent flat map with complete bounds and labels. The interactive map is never moved. */
 export async function renderRouteMap(data: ShareRoute, signal: AbortSignal, current?: ShareMapStyle) {

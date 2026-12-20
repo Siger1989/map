@@ -4,7 +4,27 @@ import { DEFAULT_LAYERS, applyLayerPatch, usesHighRasterQuality } from '../modul
 import { LAYER_PREFERENCES_KEY, parseLayerPreferences, readLayerPreferences, saveLayerPreferences } from '../modules/map/layerPreferences.ts';
 import { resolveAvailableMapSelection, resolveInitialMapSelection, settingsForBasemapSource, sourcePanelSettings } from '../modules/mapSources/selection.ts';
 
-test('fresh sources prefer the bundled Bing satellite entry and restore previous selections', () => {
+test('Tencent is the initial satellite map and upgrades previous satellite defaults only once', () => {
+  const tencent = { id:'device-243', name:'【腾讯】卫星地图', kind:'online', ovmap:{sourceId:243} };
+  const bing = { id:'device-201', name:'必应卫星图（19级）', kind:'online', ovmap:{sourceId:201} };
+  const tdt = { id:'device-235', name:'【天地图】卫星图2025', kind:'online', ovmap:{sourceId:235} };
+  const local = { id:'local', kind:'mbtiles', name:tencent.name };
+  const maps = [local, bing, tdt, tencent];
+  const satellite = { satellite:true, satelliteProvider:'tianditu', tiandituBase:'img' };
+  assert.equal(resolveInitialMapSelection(null, maps, false), tencent.id);
+  for (const id of [null, '', bing.id, tdt.id]) {
+    assert.equal(resolveInitialMapSelection(id, maps, true, satellite), tencent.id);
+    assert.equal(resolveInitialMapSelection(id, maps, true, null), id ?? '');
+  }
+  for (const id of [local.id, 'builtin-osm', tencent.id]) {
+    assert.equal(resolveInitialMapSelection(id, maps, true, satellite), id);
+  }
+  assert.equal(resolveInitialMapSelection('', maps, true, {...satellite, offlineBasemap:true}), '');
+  assert.equal(resolveInitialMapSelection('', maps, true, {...satellite, tiandituBase:'vec'}), '');
+  assert.equal(resolveInitialMapSelection('', [bing], true, satellite), '');
+});
+
+test('without Tencent the bundled Bing satellite entry remains the fallback', () => {
   const aerial = { id: 'aerial', name: '必应Aerial（19级）', kind: 'online', ovmap: { sourceId: 222 } };
   const satellite = { id: 'satellite', name: '必应卫星图（19级）', kind: 'online', ovmap: { sourceId: 201 } };
   const maps = [aerial, satellite];

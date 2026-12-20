@@ -67,7 +67,7 @@ export function visibleMapFocusOffset(map: HTMLElement): [number, number] | null
         bottom: Math.min(height, (rect.bottom - bounds.top) * sy + margin),
       }];
     });
-  const editor = host.querySelector<HTMLElement>('.pin-editor');
+  const editor = host.querySelector<HTMLElement>('.pin-editor') ?? host.querySelector<HTMLElement>('.selection-tools.is-annotation');
   // Exclude the departing collection sheet, whose bounds can still cover the
   // new editor while its closing animation runs.
   const panels = measure(editor ? [editor] : [

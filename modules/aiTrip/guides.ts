@@ -33,11 +33,11 @@ function isGuide(v:unknown):v is Guide {
     g.pending.every(p=>p && typeof p.name==='string'&&typeof p.note==='string'&&typeof p.city==='string');
 }
 // Compare content, not local ids or display preferences. A repeated tap must
-// not create a second copy just because a station was hidden.
+// not create a second copy after hiding a station or route.
 function semantic(draft:GuideDraft):string{
   const {title,body,mode,preview,pending,stats}=draft;
   return JSON.stringify({title,body,mode,preview,pending,stats},(key,value)=>
-    ['id','createdAt','updatedAt','visible'].includes(key)?undefined:value);
+    ['id','createdAt','updatedAt','visible','hidden'].includes(key)?undefined:value);
 }
 function withUniqueIds(draft:GuideDraft):GuideDraft {
   const copy=clone(draft);

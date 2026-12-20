@@ -31,7 +31,8 @@ export function favoritesViewportPaddingForMap(
   );
   if (!panel?.querySelector('.collection-workbench')) return null;
   // During the favorites exit animation the editor already owns the viewport.
-  if (mapElement.closest?.('.observatory.home-map')?.querySelector('.pin-editor')) return null;
+  const host = mapElement.closest?.('.observatory.home-map');
+  if (host?.querySelector('.pin-editor') || host?.querySelector('.selection-tools.is-annotation')) return null;
   const mapRect = mapElement.getBoundingClientRect();
   const toolbar = mapElement.ownerDocument.querySelector<HTMLElement>('.control-dock > .map-toolbar');
   const toolbarRect = toolbar?.getBoundingClientRect();

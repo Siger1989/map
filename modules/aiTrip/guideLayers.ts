@@ -3,7 +3,15 @@ import type { Preview } from './plan';
 
 // VK272–276 used a transaction id for new pins and their line/area. Do not
 // guess associations for pre-existing points reused by a later transaction.
-export type LegacyPrefs=Record<string,{title?:string;visible?:boolean;hidden?:string[];removed?:boolean}>;
+type LegacyGuidePref = {
+  title?: string;
+  visible?: boolean;
+  hidden?: string[];
+  // Overrides the track store only for lines explicitly changed in the guide.
+  lineHidden?: Record<string, boolean>;
+  removed?: boolean;
+};
+export type LegacyPrefs = Record<string, LegacyGuidePref>;
 const roadModes={骑行:'bicycle',步行:'pedestrian',驾车:'auto'} as const;
 export function oldGuides(objects:Preview,prefs:LegacyPrefs):Guide[]{
   const groups=new Map<string,Guide>();
@@ -30,7 +38,8 @@ export function oldGuides(objects:Preview,prefs:LegacyPrefs):Guide[]{
     if(!line.id.startsWith('trip-'))continue;
     const g=group(line.id);
     if(g){
-      g.preview.lines.push(line);
+      const hidden = prefs[g.id]?.lineHidden?.[line.id];
+      g.preview.lines.push(hidden === undefined ? line : { ...line, hidden });
       const mode=/^攻略(骑行|步行|驾车)(?:\s|$)/.exec(line.name)?.[1] as keyof typeof roadModes | undefined;
       g.mode=mode?roadModes[mode]:'line';
     }
@@ -47,9 +56,24 @@ export function oldGuides(objects:Preview,prefs:LegacyPrefs):Guide[]{
   return [...groups.values()].sort((a,b)=>b.createdAt-a.createdAt);
 }
 
-export function guideLayers(guides:Guide[]){
+export function legacyGuidePref(guide: Guide, originalLines: Preview['lines']): LegacyGuidePref {
+  const originalHidden = new Map(originalLines.map(line => [line.id, !!line.hidden]));
+  const lineHidden = Object.fromEntries(guide.preview.lines
+    .filter(line => !!line.hidden !== originalHidden.get(line.id))
+    .map(line => [line.id, !!line.hidden]));
+  return {
+    visible: guide.visible,
+    title: guide.title,
+    hidden: guide.preview.pins.filter(pin => !pin.visible).map(pin => pin.id),
+    lineHidden,
+  };
+}
+
+export function guideLayers(guides: Guide[], prefs: LegacyPrefs = {}) {
   const preview:Preview={pins:[],lines:[],areas:[]};
   const hidden=new Set<string>();
+  // The track overlay already excludes tracks hidden in the original store.
+  const shownLegacyLines: Preview['lines'] = [];
   const owners=new Map<string,{id:string;pinId?:string}>();
   for(const guide of guides){
     const legacy=guide.id.startsWith('trip-');
@@ -59,9 +83,10 @@ export function guideLayers(guides:Guide[]){
       if(!legacy)preview.pins.push(p);
     }
     for(const l of guide.preview.lines){
-      if(!guide.visible){if(legacy)hidden.add(l.id);continue;}
+      if(!guide.visible || l.hidden){if(legacy)hidden.add(l.id);continue;}
       owners.set(l.id,{id:guide.id});
       if(!legacy)preview.lines.push(l);
+      else if (prefs[guide.id]?.lineHidden?.[l.id] === false) shownLegacyLines.push(l);
     }
     for(const a of guide.preview.areas||[]){
       if(!guide.visible){if(legacy)hidden.add(a.id);continue;}
@@ -69,5 +94,5 @@ export function guideLayers(guides:Guide[]){
       if(!legacy)preview.areas!.push(a);
     }
   }
-  return {preview,hidden,owners};
+  return {preview,hidden,owners,shownLegacyLines};
 }

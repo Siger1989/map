@@ -133,16 +133,16 @@
   position: absolute; top: 32px; left: 4px; right: 4px; margin: 4px 0; padding: 4px 8px;
   font-size: 11px; line-height: 1.4; color:var(--ui-glass-ink,var(--ui-ink)); background: var(--ui-material-toast,var(--ui-glass-surface)); border-radius: var(--ui-radius-control); box-shadow:var(--ui-glass-shadow); backdrop-filter:var(--ui-glass-filter); -webkit-backdrop-filter:var(--ui-glass-filter);
 }
-.map-comparison-track-selection {
+:is(.map-comparison-track-selection, .map-comparison-marker-selection) {
   position: absolute; z-index: 8; left: 8px; bottom: calc(44px + var(--home-bottom) + 4px);
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px; width: min(230px, calc(100% - 16px));
   box-sizing: border-box; padding: 3px 4px 3px 8px; border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-card); background: var(--ui-material-panel,var(--ui-glass-surface)); color: var(--ui-glass-ink,var(--ui-ink));
   box-shadow: var(--ui-glass-shadow); backdrop-filter:var(--ui-glass-filter); -webkit-backdrop-filter:var(--ui-glass-filter); pointer-events: auto;
 }
-.map-comparison-track-selection strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
-.map-comparison-ui .map-comparison-track-selection button { flex: 0 0 44px; min-width: 44px; min-height: 44px; height: 44px; padding: 0 4px; color: var(--ui-accent); }
-.map-comparison-ui .map-comparison-track-selection > button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font-size: 10px; line-height: 11px; }
+:is(.map-comparison-track-selection, .map-comparison-marker-selection) strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.map-comparison-ui :is(.map-comparison-track-selection, .map-comparison-marker-selection) button { flex: 0 0 44px; min-width: 44px; min-height: 44px; height: 44px; padding: 0 4px; color: var(--ui-accent); }
+.map-comparison-ui :is(.map-comparison-track-selection, .map-comparison-marker-selection) > button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font-size: 10px; line-height: 11px; }
 .map-comparison-track-delete-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; width: 100%; padding-top: 4px; border-top: 1px solid var(--ui-line); }
 .map-comparison-track-delete-confirm span { flex: 1 0 100%; font-size: 11px; line-height: 1.35; }
 .map-comparison-ui .map-comparison-track-delete-confirm button { flex: 1 1 44px; min-width: 44px; }

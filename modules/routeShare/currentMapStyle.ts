@@ -1,10 +1,13 @@
 import type { StyleSpecification } from 'maplibre-gl';
+import type { Coordinate } from '../navigation/types';
+import type { GuideBaseMap } from './guideBaseMap';
 
 export type ShareMapStyle = {
   style: StyleSpecification;
   attribution: string;
   /** Native hosts print an independent native map without moving the live camera. */
   renderNative?: (data: import('./data').ShareRoute, signal: AbortSignal) => Promise<HTMLCanvasElement>;
+  renderNativeGuide?: (points: Coordinate[], signal: AbortSignal) => Promise<GuideBaseMap>;
 };
 
 /** Copy current basemap/thematic layers; route editing and location overlays are supplied separately. */

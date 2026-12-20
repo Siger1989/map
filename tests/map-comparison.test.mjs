@@ -1008,6 +1008,45 @@ test('selecting an existing marker from either map opens its shared editor slot'
   assert.ok(f.host.querySelector('[aria-label="共享标记工作区"]'));
 });
 
+test('visible saved pins open one quick menu across both maps before the editor', async t => {
+  const f = await mount(t);
+  const recentered = [];
+  f.props.operations.onRecenterMarker = id => recentered.push(id);
+  f.props.children = f.React.cloneElement(f.props.children, {
+    annotations: [
+      { id: 'first-pin', name: '第一个标记', kind: 'pin', visible: true },
+      { id: 'second-pin', name: '第二个标记', kind: 'pin', visible: true },
+    ],
+  });
+  await f.render(f.session);
+  const quickMenu = () => f.host.querySelector('[aria-label="双图标记快捷菜单"]');
+  await f.act(async () => counters.latest['map-comparison-primary'].onAnnotationSelect('first-pin'));
+  assert.equal(quickMenu().querySelector('strong').textContent, '第一个标记');
+  assert.equal(f.host.querySelector('[aria-label="共享标记工作区"]'), null);
+  await f.act(async () => quickMenu().querySelector('button').click());
+  assert.deepEqual(recentered, ['first-pin']);
+  await f.act(async () => counters.latest['map-comparison-secondary'].onAnnotationSelect('second-pin'));
+  assert.equal(quickMenu().querySelector('strong').textContent, '第二个标记');
+  assert.deepEqual(f.markerState.selectCalls, []);
+  await f.act(async () => counters.latest['map-comparison-secondary'].onSelectionClear());
+  assert.equal(quickMenu(), null);
+  f.props.children = f.React.cloneElement(f.props.children, { annotationSelected: 'second-pin' });
+  await f.render(f.session);
+  await f.act(async () => counters.latest['map-comparison-secondary'].onAnnotationSelect('second-pin'));
+  await f.act(async () => counters.latest['map-comparison-secondary'].onAnnotationSelect('second-pin'));
+  assert.deepEqual(f.markerState.selectCalls, ['second-pin']);
+  assert.ok(f.host.querySelector('[aria-label="共享标记工作区"]'));
+  assert.equal(quickMenu(), null);
+  await f.act(async () => f.host.querySelector('[aria-label="关闭共享标记工作区"]').click());
+  await f.act(async () => counters.latest['map-comparison-secondary'].onAnnotationSelect('second-pin'));
+  await f.act(async () => quickMenu().querySelector('[aria-label="关闭双图标记菜单"]').click());
+  assert.equal(quickMenu(), null);
+  await f.act(async () => counters.latest['map-comparison-secondary'].onAnnotationSelect('second-pin'));
+  await f.act(async () => [...quickMenu().querySelectorAll('button')].find(button => button.textContent === '详情').click());
+  assert.ok(f.host.querySelector('[aria-label="共享标记工作区"]'));
+  assert.deepEqual(recentered, ['first-pin'], 'opening details does not recenter the camera');
+});
+
 test('draw mode uses both standard gesture bridges and the existing snap settings', async t => {
   const f = await mount(t);
   await f.act(async () => [...f.host.querySelectorAll('.map-comparison-actions button')].find(button => button.textContent === '画线').click());
