@@ -4,6 +4,7 @@ import type { Preview } from './plan';
 // VK272–276 used a transaction id for new pins and their line/area. Do not
 // guess associations for pre-existing points reused by a later transaction.
 export type LegacyPrefs=Record<string,{title?:string;visible?:boolean;hidden?:string[];removed?:boolean}>;
+const roadModes={骑行:'bicycle',步行:'pedestrian',驾车:'auto'} as const;
 export function oldGuides(objects:Preview,prefs:LegacyPrefs):Guide[]{
   const groups=new Map<string,Guide>();
   function group(key:string){
@@ -28,7 +29,11 @@ export function oldGuides(objects:Preview,prefs:LegacyPrefs):Guide[]{
   for(const line of objects.lines){
     if(!line.id.startsWith('trip-'))continue;
     const g=group(line.id);
-    if(g){g.preview.lines.push(line);g.mode='line';}
+    if(g){
+      g.preview.lines.push(line);
+      const mode=/^攻略(骑行|步行|驾车)(?:\s|$)/.exec(line.name)?.[1] as keyof typeof roadModes | undefined;
+      g.mode=mode?roadModes[mode]:'line';
+    }
   }
   for(const area of objects.areas||[]){
     if(!area.id.startsWith('trip-'))continue;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { newAnnotation } from '../modules/annotations/data.ts';
 
-test('pin name is selected once and the model menu adds a prism at the pin coordinates', async (t) => {
+test('existing pins open without focus and the unified editor retains marker actions', async (t) => {
   const { window } = (await import('linkedom')).parseHTML('<html><body><div id="root"></div></body></html>');
   Object.assign(globalThis, { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true });
   globalThis.requestAnimationFrame = callback => setTimeout(callback, 0);
@@ -31,11 +31,16 @@ test('pin name is selected once and the model menu adds a prism at the pin coord
   const { PinEditor } = await import('../.openai/pin-editor-interactions/PinEditor.js');
   const { useAnnotations } = await import('../.openai/pin-editor-interactions/useAnnotations.js');
   let annotationState;
-  function Probe({ pane }) {
+  let quickActions = 0;
+  let guideReturns = 0;
+  let mapReturns = 0;
+  function Probe({ pane, guideTitle, autoFocusName }) {
     annotationState = useAnnotations();
     const item = annotationState.items.find(value => value.id === 'pin');
     return React.createElement('div', { 'data-pane': pane }, item && React.createElement(PinEditor, {
-      state: annotationState, item, photos: [{ id: 'photo-1', name: 'photo.jpg', title: '照片', url: 'data:image/png;base64,' }], onClose() {}, onShare() {}, onAdjust() {}, onCapture() {}, onImport() {}, onPhoto() {},
+      state: annotationState, item, photos: [{ id: 'photo-1', name: 'photo.jpg', title: '照片', url: 'data:image/png;base64,' }], onClose() { mapReturns++; }, onShare() {}, onAdjust() {}, onCapture: guideTitle ? undefined : () => {}, onImport() {}, onPhoto() {},
+      guideTitle, autoFocusName, onBackToGuide: guideTitle ? () => { guideReturns++; } : undefined,
+      pinActions: React.createElement('button', { onClick: () => { quickActions++; } }, '回中'),
       onAddModel: (kind, coordinates) => annotationState.addAndEdit(kind, coordinates),
     }));
   }
@@ -45,11 +50,13 @@ test('pin name is selected once and the model menu adds a prism at the pin coord
   await act(async () => root.render(React.createElement(Probe, { pane: 'main' })));
   assert.equal(document.querySelector('.pin-editor-header strong'), null, 'the redundant editor title does not compete with actions');
   const name = document.querySelector('[aria-label="标记名称"]');
-  assert.equal(document.activeElement, name);
-  assert.equal(name.selectionStart, 0);
-  assert.equal(name.selectionEnd, name.value.length);
-  assert.equal(focusCount, 1);
-  assert.equal(selectCount, 1);
+  assert.notEqual(document.activeElement, name);
+  assert.equal(focusCount, 0);
+  assert.equal(selectCount, 0);
+  const quick = document.querySelector('.pin-quick-actions');
+  assert.ok(quick.nextElementSibling.contains(name));
+  await act(async () => quick.querySelector('button').click());
+  assert.equal(quickActions, 1);
   assert.equal(document.querySelector('[aria-label="复制信息"]'), null, 'the detail header no longer duplicates the parent copy action');
   assert.equal(document.querySelector('[aria-label="分享完整标记信息"]'), null, 'the coordinate row no longer duplicates the header share action');
   const editCoordinates = document.querySelector('[aria-label="编辑标记坐标"]');
@@ -59,6 +66,7 @@ test('pin name is selected once and the model menu adds a prism at the pin coord
   const longitude = document.querySelector('[aria-label="经度"]');
   assert.ok(longitude, 'the edit coordinate entry opens the real coordinate editor');
   assert.ok(document.querySelector('[aria-label="纬度"]'));
+  assert.ok(document.querySelector('[aria-label="复制 Google Maps 格式坐标"]'));
   await act(async () => document.querySelector('.pin-picker-back').click());
   assert.ok(document.querySelector('[aria-label="编辑标记坐标"]'), 'back returns to the pin details');
   await act(async () => document.querySelector('.pin-danger').click());
@@ -69,7 +77,22 @@ test('pin name is selected once and the model menu adds a prism at the pin coord
   assert.ok(document.querySelector('[aria-label="查看照片 photo.jpg"]'), 'cancel keeps its associated photo visible');
   await act(async () => root.render(React.createElement(Probe, { pane: 'moved' })));
   assert.equal(focusCount, 1, 'same marker rerender/pane move does not steal focus');
-  assert.equal(selectCount, 1, 'same marker rerender does not select again');
+  assert.equal(selectCount, 0, 'same marker rerender does not select the name');
+  await act(async () => root.render(React.createElement(Probe, { pane: 'comparison', guideTitle: '周末路线' })));
+  assert.equal(document.querySelector('.pin-guide-back strong').textContent, '周末路线');
+  assert.equal(document.querySelector('.pin-photo-actions'), null);
+  assert.ok(document.querySelector('.pin-quick-actions'));
+  await act(async () => document.querySelector('.pin-guide-back').click());
+  assert.equal(guideReturns, 1);
+  await act(async () => document.querySelector('[aria-label="返回地图"]').click());
+  assert.equal(mapReturns, 1);
+
+  await act(async () => root.render(React.createElement(Probe, { pane: 'comparison', autoFocusName: true })));
+  const newName = document.querySelector('[aria-label="标记名称"]');
+  assert.equal(document.activeElement, newName);
+  assert.equal(newName.selectionStart, 0);
+  assert.equal(newName.selectionEnd, newName.value.length);
+  assert.equal(selectCount, 1);
   await act(async () => document.querySelector('.pin-add-model-trigger').click());
   const prismButton = [...document.querySelectorAll('.pin-model-options button')].find(button => button.textContent.includes('轮廓模型'));
   assert.ok(prismButton);

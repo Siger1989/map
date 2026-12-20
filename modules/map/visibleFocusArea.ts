@@ -3,7 +3,7 @@ import { searchViewport } from '../input/floatingGeometry.ts';
 
 const PANELS = [
   '#map-control-panel[data-panel-kind]', '.place-search-results', '.place-selected-place',
-  '.home-map-popup', '.marker-editor', '.guidance-card', '.selected-route-info',
+  '.home-map-popup', '.marker-editor', '.pin-editor', '.guidance-card', '.selected-route-info',
   '.home-route-card', '.home-journey-points', '.route-display-settings',
   '.raster-level-panel', '.layer-window', '.section-list', '.map-comparison-property',
   '.map-comparison-edit-window', '.map-comparison-planned-route', '.map-comparison-track-selection',
@@ -67,7 +67,10 @@ export function visibleMapFocusOffset(map: HTMLElement): [number, number] | null
         bottom: Math.min(height, (rect.bottom - bounds.top) * sy + margin),
       }];
     });
-  const panels = measure([
+  const editor = host.querySelector<HTMLElement>('.pin-editor');
+  // Exclude the departing collection sheet, whose bounds can still cover the
+  // new editor while its closing animation runs.
+  const panels = measure(editor ? [editor] : [
     ...host.querySelectorAll<HTMLElement>(PANELS),
     ...map.ownerDocument.querySelectorAll<HTMLElement>('body > .floating-search .place-search-results'),
   ], 14);

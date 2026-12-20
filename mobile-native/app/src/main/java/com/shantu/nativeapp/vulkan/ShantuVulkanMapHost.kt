@@ -639,9 +639,23 @@ class ShantuVulkanMapHost(
                                     .put("coordinates", JSONArray().put(coord.second).put(coord.first)))
                             }
                         } else {
-                            val exactIds = entry.controller.pickObjectIds(event.x, event.y, (6.0 * scale).toFloat())
+                            val exact = entry.controller.pickObjectIds(event.x, event.y, (6.0 * scale).toFloat())
                             val nearIds = entry.controller.pickObjectIds(event.x, event.y, (18.0 * scale).toFloat())
-                            val mergedIds = (exactIds + nearIds).distinct()
+                            // A guide and an ordinary favorite can share the same position.
+                            // Resolve only a direct touch of the topmost visible guide badge.
+                            val direct = if (exact.size > 1 && exact.any(::isGuideObject))
+                                entry.controller.pickObjectIds(event.x, event.y, 0f).lastOrNull() else null
+                            val exactIds = if (direct != null) listOf(direct) else exact
+                            val guideLines = if (nearIds.isEmpty() &&
+                                entry.renderState.optJSONObject("trackOverlay")?.has("guideDistances") == true) {
+                                val radius = (9 * scale).toFloat()
+                                val bounds = RectF(event.x - radius, event.y - radius, event.x + radius, event.y + radius)
+                                entry.controller.pickObjectIds(bounds).mapNotNull { key ->
+                                    val pick = entry.geometryPicks[key] ?: entry.geometryPicks[key.substringBeforeLast(':')]
+                                    pick?.takeIf { isGuideObject(it) }
+                                }
+                            } else emptyList()
+                            val mergedIds = (exactIds + nearIds + guideLines).distinct()
                             val tap = JSONObject()
                                 .put("x", cx).put("y", cy)
                                 .put("point", JSONObject().put("x", cx).put("y", cy))
@@ -755,6 +769,10 @@ class ShantuVulkanMapHost(
             restoreCamera(entry, camera)
         }
 
+        val distances = state.optJSONObject("trackOverlay")?.optJSONArray("guideDistances")
+        if (distances?.toString() != previous.optJSONObject("trackOverlay")?.optJSONArray("guideDistances")?.toString()) {
+            entry.controller.replaceGuideDistances(distances ?: JSONArray())
+        }
         val annotations = state.optJSONArray("annotations")
         if (annotations?.toString() != previous.optJSONArray("annotations")?.toString()) {
             entry.controller.replaceMarkers(annotations ?: JSONArray())
@@ -1150,6 +1168,13 @@ class ShantuVulkanMapHost(
         val x = to.optDouble("x", Double.NaN) * scale; val y = to.optDouble("y", Double.NaN) * scale
         if (!lon.isFinite() || !lat.isFinite() || lon !in -180.0..180.0 || lat !in -90.0..90.0 || !x.isFinite() || !y.isFinite()) return
         lockCoordinateAtScreen(entry, lat, lon, x, y)
+    }
+
+    private fun isGuideObject(id: String): Boolean {
+        if (id.startsWith("guide-") || id.startsWith("trip-")) return true
+        if (!id.startsWith("shantu-bridge:")) return false
+        val trackId = runCatching { JSONObject(id.substringAfter(':')).optString("trackId") }.getOrNull() ?: return false
+        return trackId.startsWith("guide-") || trackId.startsWith("trip-")
     }
 
     private fun lockCoordinateAtScreen(entry: MapEntry, latitude: Double, longitude: Double, targetX: Double, targetY: Double) {

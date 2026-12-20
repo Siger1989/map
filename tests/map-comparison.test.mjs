@@ -270,7 +270,7 @@ function makeFixture(React) {
     onClose() { plannedRouteCalls.close += 1; props.plannedRoute = null; },
   };
   const mapPickCalls = [];
-  const child = React.createElement(MapProbe, { ...overlays, ...trackCallbacks, onMapPick: point => mapPickCalls.push(point), drawingActive: false, persistCamera: true, settings: settingsCurrent, ref: primary });
+  const child = React.createElement(MapProbe, { annotations: [], ...overlays, ...trackCallbacks, onMapPick: point => mapPickCalls.push(point), drawingActive: false, persistCamera: true, settings: settingsCurrent, ref: primary });
   props = {
     session,
     primary,

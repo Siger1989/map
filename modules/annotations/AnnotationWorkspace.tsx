@@ -1,5 +1,5 @@
 import { MarkerSolarTimeline } from '../sky/MarkerSolarTimeline';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ComparisonEditorPositionButton } from '../mapComparison/ComparisonEditorPosition';
 import {
   Camera,
@@ -60,6 +60,10 @@ export function AnnotationWorkspace({
   cameraRetry,
   onCameraRetry,
   onAddModel,
+  pinActions,
+  autoFocusName,
+  guideTitle,
+  onBackToGuide,
 }: {
   state: AnnotationsState;
   shownItem: Annotation;
@@ -80,6 +84,10 @@ export function AnnotationWorkspace({
   cameraBusy?: boolean;
   cameraRetry?: boolean;
   onCameraRetry?: () => void;
+  pinActions?: ReactNode;
+  autoFocusName?: boolean;
+  guideTitle?: string;
+  onBackToGuide?: () => void;
   onAddModel?: (kind: Exclude<AnnotationChoice, 'pin'>, coordinates: Coordinate) => boolean;
 }) {
   const [copyInfoStatus, setCopyInfoStatus] = useState('');
@@ -147,6 +155,7 @@ export function AnnotationWorkspace({
     };
   }, []);
   useEffect(() => {
+    if (item.kind === 'pin') return;
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || dragging) return;
       event.preventDefault();
@@ -155,7 +164,7 @@ export function AnnotationWorkspace({
     };
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
-  }, [dragging]);
+  }, [dragging, item.kind]);
   useEffect(() => {
     if (!state.dirty) return;
     const leave = (e: BeforeUnloadEvent) => {
@@ -201,7 +210,7 @@ export function AnnotationWorkspace({
   } catch {
     /* Exact coordinates remain in details if region cache is unavailable. */
   }
-  if (item.kind === 'pin') return <PinEditor state={state} item={item} photos={photos} pendingPhoto={pendingPhoto} onClose={onClose} onShare={onShare} onAdjust={onAdjust} onCapture={onCapture} onImport={onImport} onPhoto={onPhoto} cameraStatus={cameraStatus} cameraBusy={cameraBusy} cameraRetry={cameraRetry} onCameraRetry={onCameraRetry} onAddModel={onAddModel}/>;
+  if (item.kind === 'pin') return <PinEditor state={state} item={item} photos={photos} pendingPhoto={pendingPhoto} onClose={onClose} onShare={onShare} onAdjust={onAdjust} onCapture={onCapture} onImport={onImport} onPhoto={onPhoto} cameraStatus={cameraStatus} cameraBusy={cameraBusy} cameraRetry={cameraRetry} onCameraRetry={onCameraRetry} onAddModel={onAddModel} pinActions={pinActions} autoFocusName={autoFocusName} guideTitle={guideTitle} onBackToGuide={onBackToGuide}/>;
   return (
     <section
       ref={root}

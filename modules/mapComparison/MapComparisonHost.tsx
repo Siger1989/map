@@ -36,6 +36,7 @@ type Props = {
   search?: ReactNode;
   onDrawingInput?: (index: 0 | 1, event: DrawingInput) => void;
   drawingOverlay?: (index: 0 | 1, map: RefObject<MapHandle | null>) => ReactNode;
+  distanceOverlay?: (map: RefObject<MapHandle | null>) => ReactNode;
   editorPaneOverlay?: (index: 0 | 1, map: RefObject<MapHandle | null>) => ReactNode;
   markerEditor?: (onClose: () => void) => ReactNode;
   editorOverlay?: ReactNode;
@@ -97,7 +98,7 @@ type Props = {
 const noop = () => {};
 
 /** The primary map remains mounted in its original DOM position during comparison. */
-export function MapComparisonHost({ session, primary, onClose, onUse, children, operations, view, search, onDrawingInput, drawingOverlay, editorPaneOverlay, markerEditor, editorOverlay, editorDialog, plannedRoute }: Props) {
+export function MapComparisonHost({ session, primary, onClose, onUse, children, operations, view, search, onDrawingInput, drawingOverlay, distanceOverlay, editorPaneOverlay, markerEditor, editorOverlay, editorDialog, plannedRoute }: Props) {
   const secondary = useRef<MapHandle | null>(null);
   const camera = useRef<CameraSnapshot | null>(null);
   const secondaryReady = useRef(false);
@@ -295,6 +296,7 @@ export function MapComparisonHost({ session, primary, onClose, onUse, children, 
   }), [editorPane, landscape]);
   return <>
     {cloneElement(children, session ? mapProps(0) : {})}
+    {!session && distanceOverlay?.(primary)}
     {session && <>
       {cloneElement(children, {
         ...mapProps(1),
@@ -319,6 +321,7 @@ export function MapComparisonHost({ session, primary, onClose, onUse, children, 
         </header>
         <div className="map-comparison-panes">
           {([0, 1] as const).map(index => <section key={index} className="map-comparison-pane" aria-label={`${side(index)}方地图`}>
+            {distanceOverlay?.(index === 0 ? primary : secondary)}
             <div className="map-comparison-toolbar">
               <span>{side(index)}</span>
               <ComparisonSourceSelector side={side(index)} pane={index} choices={session.choices} selectedId={choice(index).id} onSelect={id => select(index, id)} onTriggerRef={element => { sourceControls.current[index] = element; }}
@@ -423,10 +426,11 @@ export function MapComparisonHost({ session, primary, onClose, onUse, children, 
         </div>
         {properties === 'line' && operations?.style && operations.onStyle && <ComparisonLineProperties style={operations.style} onChange={operations.onStyle} onClose={() => setProperties(null)} />}
         {markerWorkspace && <section className="map-comparison-edit-window map-comparison-editor-slot" data-kind="marker" data-pane={editorPane} aria-label="双图标记编辑窗口">
-          <button type="button" aria-label="双图标记回中" onClick={() => {
-            const selected = children.props.annotations.find(item => item.id === children.props.annotationSelected);
-            if (selected) primary.current?.focusPoint(selected.coordinates);
-          }}>回中</button>
+          {children.props.annotations.find(item => item.id === children.props.annotationSelected)?.kind !== 'pin' &&
+            <button type="button" aria-label="双图标记回中" onClick={() => {
+              const selected = children.props.annotations.find(item => item.id === children.props.annotationSelected);
+              if (selected) primary.current?.focusPoint(selected.coordinates);
+            }}>回中</button>}
           <ComparisonEditorPosition.Provider value={editorPosition}>
             <div className="map-comparison-editor-content">{markerWorkspace}</div>
           </ComparisonEditorPosition.Provider>

@@ -60,6 +60,8 @@ import { samePlannedRoute } from '@/modules/navigation/routeVisibility';
 import { copyAndOpenPlaceNavigation } from '@/modules/placeShare/delivery';
 import { annotationSharePlace } from '@/modules/annotations/share';
 import { AnnotationCoordinateInfo } from '@/modules/annotations/AnnotationCoordinateInfo';
+import { formatCoordinateQuery } from '@/modules/coordinates/coordinateQuery';
+import { writeClipboard } from '@/modules/platform/macNative';
 import { AnnotationQuickName } from '@/modules/annotations/AnnotationQuickName';
 import { useAnnotationCoordinateElevation } from '@/modules/annotations/useAnnotationCoordinateElevation';
 import { RasterLevelControl } from '@/modules/cartography/RasterLevelControl';
@@ -195,6 +197,9 @@ import {
   INITIAL_SECTION_STATUS,
   type SectionSettings,
 } from '@/modules/section/types';
+import { GuidePinEditor } from '@/modules/aiTrip/GuidePinEditor';
+import { GuideDistanceOverlay } from '@/modules/aiTrip/GuideDistanceOverlay';
+import { guideDistances } from '@/modules/aiTrip/guideDistances';
 import { useAnnotations } from '@/modules/annotations/useAnnotations';
 import { AnnotationPanel } from '@/modules/annotations/AnnotationPanel';
 import { OpenMarkerSky, type SkyOrigin } from '@/modules/sky/markerView';
@@ -447,6 +452,20 @@ export default function Home() {
   const annotations = useAnnotations();
   const library=useGuideLibrary(annotations.items,tracks.saved,areas.items);
   const {preview:guidePreview,hidden:hiddenLegacy,owners:guideOwners}=library.layers;
+  const [guideTarget, setGuideTarget] = useState<{id: string; pinId: string}>();
+  const selectedGuide = library.guides.find(g => g.id === guideTarget?.id);
+  const guidePin = selectedGuide?.preview.pins.find(pin => pin.id === guideTarget?.pinId);
+  const snapshotPin = selectedGuide && !selectedGuide.id.startsWith('trip-') ? guidePin : undefined;
+  const guideLegs = useMemo(() => {
+    const guides = [...library.guides];
+    const line = tripPreview.lines[0];
+    if (line) guides.unshift({id:'preview', mode:line.name.startsWith('攻略示意线')?'line':'auto',
+      preview:tripPreview, visible:true, title:'', body:'', createdAt:0, pending:[]});
+    return {
+      labels: guides.flatMap(guideDistances),
+      stops: guides.flatMap(g => g.visible ? g.preview.pins.filter(p => p.visible).map(p => p.coordinates) : []),
+    };
+  }, [library.guides, tripPreview]);
   const guideDrawings=useMemo(()=>({
     pins:[...guidePreview.pins,...tripPreview.pins],
     lines:[...guidePreview.lines,...tripPreview.lines],
@@ -469,6 +488,9 @@ export default function Home() {
   const mapSources = useMapSources();
   const offline = useOffline();
   const [comparison, setComparison] = useState<ComparisonSession | null>(null);
+  useEffect(() => {
+    if (panel !== 'annotations' && !comparison) setGuideTarget(undefined);
+  }, [panel, comparison]);
   const [favoriteSourceOpen, setFavoriteSourceOpen] = useState(false);
   const domesticBasemap = usesTianditu(layers, basemapConfiguration().domestic);
   const rasterMaxLevel = mapSources.source ? mapSources.source.kind === 'image' ? 0 : mapSources.source.maxzoom
@@ -1307,7 +1329,22 @@ export default function Home() {
     (item) => item.id === annotations.selected,
   );
   useEffect(() => setConfirmDeleteAnnotationId(null), [panel, selectedAnnotation?.id]);
-  useEffect(() => setMarkerNavigationStatus(''), [selectedAnnotation?.id]);
+  useEffect(() => setMarkerNavigationStatus(''), [selectedAnnotation?.id, snapshotPin?.id]);
+  const activePin = snapshotPin ?? (selectedAnnotation?.kind === 'pin' ? selectedAnnotation : null);
+  const activePinId = activePin?.id;
+  useEffect(() => {
+    if (!activePinId || panel !== 'annotations' || comparison || annotations.picking || focusLock.locked || follow.following) return;
+    const point = activePin!.coordinates;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        const current = map.current;
+        if (!current || current.isUserInteracting?.() || !document.querySelector('.pin-editor')) return;
+        current.focusPoint(point, current.cameraSnapshot()?.zoom ?? view.zoom);
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+    // Only focus on entry. Typing, elevation refresh and camera gestures must not restart it.
+  }, [activePinId, panel, comparison, annotations.picking]);
   const selectedCoordinatePreview = !!(featureMove?.target.kind === 'annotation' && featureMove.target.id === selectedAnnotation?.id);
   const selectedCoordinateSampler = useCallback((point: Coordinate) => map.current?.groundElevation(point) ?? null, []);
   const selectedCoordinateElevation = useAnnotationCoordinateElevation(
@@ -1544,7 +1581,13 @@ export default function Home() {
     return true;
   };
   panelTransitionGate.current = (next) => prepareFeatureSwitch(next !== 'track', next !== 'track');
-  const requestComparisonExit = (exit: () => void = () => setComparison(null)) => {
+  const leaveComparison = () => {
+    // A comparison selection belongs to its pane. Don't reopen the old toolbar on the main map.
+    if (activePin && !annotations.select(null)) return;
+    setGuideTarget(undefined);
+    setComparison(null);
+  };
+  const requestComparisonExit = (exit: () => void = leaveComparison) => {
     const current = editor.currentSession();
     comparisonExitGate.request({
       editingRoute: !!current,
@@ -2017,11 +2060,51 @@ export default function Home() {
     if (!base.visible) return lines.length ? { ...base, visible:true, saved:lines, draft:[], nodes:[], linePoint:null, activeNode:null } : base;
     return { ...base, saved:[...base.saved.filter(t=>!hiddenLegacy.has(t.id)), ...lines] };
   }, [routeDisplay.tracks, sharedRoute, guideDrawings.lines,hiddenLegacy]);
+  const mapTracksWithDistances = useMemo(() => mapTracks.visible && guideLegs.labels.length
+    ? { ...mapTracks, guideDistances: guideLegs.labels } : mapTracks, [mapTracks, guideLegs.labels]);
+  function openGuidePin(guide: Guide, pinId: string, inComparison = false) {
+    const pin = guide.preview.pins.find(p => p.id === pinId);
+    if (!pin || focusLock.locked || editor.session || measurement.active || survey.active || !switchFromSection()) return false;
+    if (!annotations.select(guide.id.startsWith('trip-') ? pin.id : null)) return false;
+    preserveFavoritesFocus();
+    setTrackLinePoint(null);
+    setActiveTrackNode(null);
+    areas.select(null);
+    setProfileOpen(false);
+    tracks.select(null);
+    setAdjustingPinId(null);
+    setGuideTarget({id:guide.id,pinId});
+    if (!inComparison) {
+      setPanel('annotations');
+      userBrowse();
+      position.free();
+      follow.pause();
+    }
+    return true;
+  }
   function openGuide(target:{id:string;pinId?:string}){
     if(focusLock.locked || editor.session || measurement.active || survey.active)return;
+    const guide = library.guides.find(g => g.id === target.id);
+    if (guide && target.pinId) { openGuidePin(guide, target.pinId); return; }
+    if (!annotations.select(null)) return;
+    setGuideTarget(undefined);
     setCollectionSelectedKeys([]);setCollectionOutputKey(null);
     library.setInitial({...target});
     setPanel('favorites');
+  }
+  function guideMapPadding() {
+    const panel = document.querySelector('#map-control-panel[data-panel-kind="favorites"]')?.getBoundingClientRect();
+    const mapArea = document.querySelector('.observatory.home-map > .map-canvas')?.getBoundingClientRect();
+    const toolbar = document.querySelector('.control-dock > .map-toolbar')?.getBoundingClientRect();
+    const padding = {top:44,bottom:38,left:44,right:44};
+    if (!panel || !mapArea) return padding;
+    if (panel.width >= mapArea.width * 0.7) {
+      padding.top = Math.max(padding.top, panel.bottom - mapArea.top + 36);
+    } else if (panel.left <= mapArea.left + 24) {
+      padding.left = Math.max(padding.left, panel.right - mapArea.left + 20);
+    }
+    if (toolbar?.height) padding.bottom = Math.max(padding.bottom, mapArea.bottom - toolbar.top + 12);
+    return padding;
   }
   function locateGuide(guide:Guide,pinId?:string){
     const pin=pinId?guide.preview.pins.find(p=>p.id===pinId):undefined;
@@ -2036,10 +2119,13 @@ export default function Home() {
         pins:g.preview.pins.map(p=>p.id===pinId?{...p,visible:true}:p)}}));
       if(!updated)return;
     }
-    preserveFavoritesFocus();setPanel(null);userBrowse();follow.pause();
+    preserveFavoritesFocus();
+    if (panel !== 'favorites') setPanel(null);
+    userBrowse();position.free();follow.pause();
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
-      if(points.length===1)map.current?.focusPoint(points[0]!);
-      else map.current?.fitCollection(points,{top:115,bottom:120,left:50,right:85});
+      if(points.length===1)map.current?.focusPoint(points[0]!, map.current?.cameraSnapshot()?.zoom ?? view.zoom);
+      else map.current?.fitCollection(points,panel === 'favorites'
+        ? guideMapPadding() : {top:115,bottom:120,left:50,right:85});
     }));
   }
   const previewCacheTrip = (trip: import('@/modules/outdoor/offline').TripPackage) => {
@@ -2285,11 +2371,67 @@ export default function Home() {
       }}
     />
   );
-  const renderMarkerWorkspace = (onClose: () => void) => selectedAnnotation && !annotations.picking ? (
+  const pinActions = (item: Annotation, independent = false) => {
+    const navigate = (slot: 'start' | 'end') => {
+      if (!switchFromSection()) return;
+      navigation.place(slot, {name: item.name || '标记位置', coordinates: [...item.coordinates]});
+      follow.pause();
+      setPanel('route');
+    };
+    return <>
+      <button disabled={!!featureMove} onClick={() => {
+        position.free(); follow.pause(); recenterCoordinates([item.coordinates], 'marker');
+      }}>回中</button>
+      {!independent && !item.trackAnchor && !item.sectionAnchor && !comparison && <button onClick={() => {
+        setAnnotationTab('position'); setAdjustingPinId(item.id); setPanel(null);
+        position.free(); follow.pause();
+        map.current?.focusPoint(item.coordinates, map.current?.cameraSnapshot()?.zoom ?? view.zoom);
+      }}>移动</button>}
+      <button disabled={markerNavigationBusy} onClick={() => {
+        setMarkerNavigationBusy(true); setMarkerNavigationStatus('');
+        void copyAndOpenPlaceNavigation(annotationSharePlace(item)).then(setMarkerNavigationStatus)
+          .catch(e => setMarkerNavigationStatus((e as Error)?.message || '复制地点导航失败'))
+          .finally(() => setMarkerNavigationBusy(false));
+      }}>{markerNavigationBusy ? '复制中…' : '复制导航'}</button>
+      <button disabled={markerNavigationBusy} onClick={() => {
+        setMarkerNavigationBusy(true); setMarkerNavigationStatus('');
+        void writeClipboard(formatCoordinateQuery(item.coordinates))
+          .then(() => setMarkerNavigationStatus('坐标已复制，可粘贴到地图搜索'))
+          .catch(() => setMarkerNavigationStatus('复制失败，请检查剪贴板权限'))
+          .finally(() => setMarkerNavigationBusy(false));
+      }}>复制坐标</button>
+      <button onClick={() => navigate('start')}>设为起点</button>
+      <button onClick={() => navigate('end')}>设为终点</button>
+      {markerNavigationStatus && <p role="status">{markerNavigationStatus}</p>}
+    </>;
+  };
+  const renderMarkerWorkspace = (onClose: () => void) => {
+    const backToGuide = () => {
+      if (!guideTarget) return;
+      onClose();
+      if (comparison) setComparison(null);
+      setCollectionSelectedKeys([]); setCollectionOutputKey(null);
+      library.setInitial({...guideTarget});
+      setPanel('favorites');
+    };
+    if (snapshotPin && selectedGuide) return <GuidePinEditor key={snapshotPin.id} guide={selectedGuide}
+      pin={snapshotPin} onUpdate={library.onUpdate} actions={pinActions(snapshotPin, true)}
+      onClose={() => { setGuideTarget(undefined); onClose(); }} onBack={backToGuide}
+      onShare={item => openPlaceShareDialog({place:annotationSharePlace(item)})}/>;
+    return selectedAnnotation && !annotations.picking ? (
     <AnnotationWorkspace
       key={`annotation-workspace:${selectedAnnotation.id}`}
-      state={annotations}
-      shownItem={selectedAnnotation}
+      state={selectedAnnotation.id === guidePin?.id && selectedGuide ? {
+        ...annotations,
+        update: (id, patch) => patch.visible === undefined ? annotations.update(id, patch)
+          : library.onUpdate(selectedGuide.id, g => ({...g,preview:{...g.preview,
+              pins:g.preview.pins.map(p => p.id === id ? {...p,visible:patch.visible!} : p)}})),
+        error: annotations.error || library.error,
+      } : annotations}
+      shownItem={selectedAnnotation.id === guidePin?.id ? {...selectedAnnotation, visible:guidePin.visible} : selectedAnnotation}
+      pinActions={pinActions(selectedAnnotation)}
+      guideTitle={selectedAnnotation.id === guidePin?.id ? selectedGuide?.title : undefined}
+      onBackToGuide={backToGuide}
       tab={annotationTab}
       onTab={setAnnotationTab}
       onAddModel={(kind, coordinates) => annotations.addAndEdit(kind, coordinates)}
@@ -2336,6 +2478,7 @@ export default function Home() {
       }}
     />
   ) : null;
+  };
   const routeEditorDialog = editor.session && unsavedExit ? <RouteUnsavedDialog
     onSave={() => { if (saveEditor()) comparisonExitGate.resolve(true); }}
     onDiscard={() => { closeEditor(); comparisonExitGate.resolve(true); }}
@@ -2476,7 +2619,7 @@ export default function Home() {
             else terrainPrint.close();
             return;
           }
-          if (comparison) { event.preventDefault(); setComparison(null); return; }
+          if (comparison) { event.preventDefault(); leaveComparison(); return; }
           if (navigation.picking !== null) {
             event.preventDefault();
             navigation.setPicking(null);
@@ -2578,6 +2721,8 @@ export default function Home() {
         )}
         {focusLock.locked && !guidance.session && recorder.record.phase === 'recording' && <section className="focus-live-data" aria-label="锁定实时数据"><span>正在记录 · {cameraFix ? `${cameraFix.coordinates[1].toFixed(5)}, ${cameraFix.coordinates[0].toFixed(5)}` : '等待定位'}</span>{lockedMarkerNotice && <span role="status" aria-live="polite"> · {lockedMarkerNotice}</span>}</section>}
         <MapComparisonHost session={comparison} primary={map} view={view} search={comparison ? placeSearch : null}
+          distanceOverlay={pane => typeof window !== 'undefined' && !window.ShantuNativeMap && mapTracks.visible && guideLegs.labels.length > 0 && <GuideDistanceOverlay map={pane}
+            labels={guideLegs.labels} stops={guideLegs.stops} epoch={mapReadyEpoch}/>}
           editorOverlay={comparison ? routeEditorOverlay : null}
           plannedRoute={panel === 'route' && navigation.route && !editor.session ? {
             name: navigation.route.name || defaultRouteName({ name: navigation.start?.name || '起点' }, { name: navigation.end?.name || '终点' }),
@@ -2650,7 +2795,7 @@ export default function Home() {
           )}
           onClose={() => requestComparisonExit()} onUse={choice => requestComparisonExit(() => {
           selectBasemapSource(choice.settings, choice.source?.id ?? '');
-          setComparison(null);
+          leaveComparison();
         })} markerEditor={renderMarkerWorkspace} operations={{
           onMark: (coordinates, kind) => annotations.add(kind, coordinates),
           onOutline: () => {
@@ -2683,7 +2828,13 @@ export default function Home() {
           error: tracks.error || annotations.error,
           style: tracks.style,
           onStyle: tracks.setStyle,
-          onSelectMarker: id => annotations.items.some(item => item.id === id) && annotations.select(id),
+          onSelectMarker: id => {
+            const owner = guideOwners.get(id);
+            const guide = owner && library.guides.find(g => g.id === owner.id);
+            if (guide) return openGuidePin(guide, id, true);
+            setGuideTarget(undefined);
+            return annotations.items.some(item => item.id === id) && annotations.select(id);
+          },
           selectedTrack: !editor.session && selectedTrack ? { id: selectedTrack.id, name: selectedTrack.name } : null,
           onRecenterSelectedTrack: () => selectedTrack && recenterObject({ kind: 'track', id: selectedTrack.id }),
           onPlaySelectedTrack: selectedTrack?.segments.some(line => line.length > 0)
@@ -2735,7 +2886,7 @@ export default function Home() {
           routeOverlay={plannedEdit.current && editor.session ? { ...routeDisplay.route, route: null } : routeDisplay.route}
           guidanceOverlay={guidanceOverlay}
           navigationCues={navigationCues}
-          trackOverlay={mapTracks}
+          trackOverlay={mapTracksWithDistances}
           areaOverlay={areaOverlay}
           onModelTerrainStatus={setModelTerrainStatus}
           onAreaSelect={(id) => {
@@ -2806,7 +2957,7 @@ export default function Home() {
           roadSnapping={tracks.roadSnapping}
           nodeSnapping={tracks.snapping}
           riverSnapping={tracks.riverSnapping}
-          annotationSelected={annotations.selected}
+          annotationSelected={snapshotPin?.id ?? annotations.selected}
           annotationEditingId={annotations.edit?.draft.id}
           measurementPicking={measurement.active || !!survey.picking}
           annotationPicking={
@@ -2842,7 +2993,12 @@ export default function Home() {
           onTrackLineSelect={point => { const owner=guideOwners.get(point.trackId);if(owner){openGuide(owner);return;} if (point.trackId === SOCIAL_ROUTE_ID || (editor.session && panel !== null)) return; if (!focusLock.locked && switchFromSection()) selectLinePoint(point); }}
           onTrackNodeSelect={(node) => {
             const guide=guideOwners.get(node.trackId);
-            if(guide){openGuide(guide);return;}
+            if (guide) {
+              const saved = library.guides.find(g => g.id === guide.id);
+              const stop = saved?.preview.pins.find(p => p.visible && equalCoordinate(p.coordinates, node.coordinate));
+              openGuide(stop ? {...guide, pinId:stop.id} : guide);
+              return;
+            }
             if (editor.session && panel !== null) return;
             if (!switchFromSection()) return;
             if (node.trackId === 'live-recording') return;
@@ -2934,6 +3090,14 @@ export default function Home() {
           }}
           onAnnotationSelect={(id) => {
             const guide=guideOwners.get(id);
+            if (guide && navigation.picking !== null) {
+              const pin = mapAnnotations.find(p => p.id === id);
+              if (pin) {
+                navigation.place(navigation.picking, {name:pin.name || '标记位置',coordinates:[...pin.coordinates]});
+                setPanel('route');
+              }
+              return;
+            }
             if(guide){openGuide(guide);return;}
             if (tripChatOpen && tripPreview.pins.some(pin=>pin.id===id)) {
               setTripPinRequest({id});
@@ -2989,6 +3153,7 @@ export default function Home() {
               return;
             }
             if (!annotations.select(id)) return;
+            setGuideTarget(undefined);
             tracks.select(
               annotations.items.find((a) => a.id === id)?.trackAnchor
                 ?.trackId ?? null,
@@ -2996,7 +3161,7 @@ export default function Home() {
             tracks.finish();
             navigation.setPicking(null);
             setAdjustingPinId(null);
-            setPanel(null);
+            setPanel(annotations.items.find(item => item.id === id)?.kind === 'pin' ? 'annotations' : null);
           }}
           onAnnotationNavigate={(id, slot) => {
             navigateAnnotationTo(id, slot);
@@ -3983,7 +4148,7 @@ export default function Home() {
               onDetails={() => { setOutdoorRecording(true); setPanel('outdoor'); }}
             />
           )}
-        {selectedAnnotation &&
+        {(selectedAnnotation || snapshotPin) &&
           (panel === 'annotations' || annotations.selectionRequest) &&
           !annotations.picking && (
             renderMarkerWorkspace(() => {
@@ -4156,7 +4321,7 @@ export default function Home() {
           active={
             panel === 'layers' ||
             panel === 'friends' ||
-            (panel === 'annotations' && selectedAnnotation)
+            (panel === 'annotations' && (selectedAnnotation || snapshotPin))
               ? null
               : panel
           }
@@ -4458,7 +4623,7 @@ export default function Home() {
             />
             </Suspense>
           )}
-          {panel === 'annotations' && !selectedAnnotation && (
+          {panel === 'annotations' && !selectedAnnotation && !snapshotPin && (
             <AnnotationPanel
               onShare={(id) => {
                 setCollectionOutputKey(`annotation:${id}`);
@@ -4483,7 +4648,7 @@ export default function Home() {
           {panel === 'favorites' && (
             <CollectionsPanel
               guideShelf={{guides:library.guides,initial:library.initial,error:library.error,
-                onLocate:locateGuide,onUpdate:library.onUpdate}}
+                onLocate:locateGuide,onOpenPin:openGuidePin,onUpdate:library.onUpdate}}
               initialTerrainModelId={initialTerrainModelId}
               terrainModelSources={terrainModelSources}
               initialFolderName={photoCollectionOpen ? '照片' : undefined}

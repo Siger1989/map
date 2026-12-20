@@ -113,6 +113,7 @@ internal class ShantuVulkanController private constructor(
     private val routeMap = linkedMapOf<String, RouteRecord>()
     private val areaMap = linkedMapOf<String, RouteRecord>()
     private val markerMap = linkedMapOf<String, MarkerRecord>()
+    private val distanceMarkers = mutableListOf<MarkerRecord>()
     private val photoMarkers = mutableListOf<MarkerRecord>()
     private var positionState: NativePositionState? = null
     private var selectedMarkerId: String? = null
@@ -304,7 +305,10 @@ internal class ShantuVulkanController private constructor(
 
     fun projectCoordinate(lat: Double, lon: Double, alt: Double = Double.NaN): Pair<Double, Double>? {
         if (disposed || nativeHandle == 0L) return null
-        val res = ShantuVulkanNative.nativeProject(nativeHandle, lat, lon, alt) ?: return null
+        // The renderer is built with -ffast-math. Resolve the terrain sentinel
+        // here so std::isfinite(NaN) cannot be optimized to true in native code.
+        val height = if (alt.isFinite()) alt else if (isTerrainEnabled()) getElevation(lat, lon) ?: 0.0 else 0.0
+        val res = ShantuVulkanNative.nativeProject(nativeHandle, lat, lon, height) ?: return null
         return if (res.size >= 2 && res[0].isFinite() && res[1].isFinite()) res[0] to res[1] else null
     }
 
@@ -545,7 +549,7 @@ internal class ShantuVulkanController private constructor(
 
     private fun rebuildBadges() {
         markerMap.replaceAll { _, marker -> badge(marker) }
-        if (markerMap.isNotEmpty() || photoMarkers.isNotEmpty()) pushMarkersToNative()
+        if (markerMap.isNotEmpty() || photoMarkers.isNotEmpty() || distanceMarkers.isNotEmpty()) pushMarkersToNative()
     }
 
     fun setSelectedMarker(id: String?) {
@@ -688,10 +692,60 @@ internal class ShantuVulkanController private constructor(
         pushMarkersToNative()
     }
 
+    // Route labels are display-only sprites anchored to the native terrain. An
+    // empty ID excludes them from tap, drag and rectangle selection.
+    fun replaceGuideDistances(labels: JSONArray) {
+        distanceMarkers.clear()
+        val density = NativeMarkerPresentation.densityBucket(cssScale)
+        val seen = mutableMapOf<Pair<Double, Double>, Int>()
+        for (index in 0 until labels.length()) {
+            val label = labels.optJSONObject(index) ?: continue
+            val coordinates = label.optJSONArray("coordinates") ?: continue
+            val lon = coordinates.optDouble(0, Double.NaN)
+            val lat = coordinates.optDouble(1, Double.NaN)
+            if (lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
+            val text = label.optString("text").trim().take(30)
+            if (text.isEmpty()) continue
+            val key = spriteKey("guide-distance:$density:$text")
+            val size = badgeSizes.getOrPut(key) {
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    textSize = 12f * density
+                    isFakeBoldText = true
+                    textAlign = Paint.Align.CENTER
+                }
+                val w = kotlin.math.ceil(paint.measureText(text)).toInt() + 14 * density
+                val h = 21 * density
+                val image = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(image)
+                val r = 7f * density
+                paint.color = 0xff6ce9cd.toInt()
+                canvas.drawRoundRect(0f, 0f, w.toFloat(), h.toFloat(), r, r, paint)
+                val inset = density.toFloat()
+                paint.color = 0xf21a302e.toInt()
+                canvas.drawRoundRect(inset, inset, w - inset, h - inset, r-inset, r-inset, paint)
+                paint.color = Color.WHITE
+                canvas.drawText(text, w * .5f, (h - paint.ascent() - paint.descent()) * .5f, paint)
+                try { ensureSpriteUploaded(key, image) } finally { image.recycle() }
+                w to h
+            }
+            val location = kotlin.math.round(lat * 1e5) to kotlin.math.round(lon * 1e5)
+            val row = seen.getOrDefault(location, 0)
+            seen[location] = row + 1
+            distanceMarkers += MarkerRecord("", lat, lon, text, "", Color.WHITE,
+                size.first.toFloat() / density, size.second.toFloat() / density,
+                .5f, -.12f - row * 1.1f, 0f, key)
+        }
+        pushMarkersToNative()
+    }
+
     private fun pushMarkersToNative() {
         if (disposed || nativeHandle == 0L) return
         val combined = ArrayList<MarkerRecord>(markerMap.size + photoMarkers.size + 3)
         val photoSize = (when (markerMode) { "label" -> 40f; "icon" -> 28f; else -> 22f } * cssScale).toFloat()
+        val scale = cssScale.toFloat()
+        for (leg in distanceMarkers) {
+            combined += leg.copy(widthPx = leg.widthPx * scale, heightPx = leg.heightPx * scale)
+        }
         combined.addAll(markerMap.values)
         photoMarkers.forEach { combined.add(it.copy(widthPx = photoSize, heightPx = photoSize)) }
         val selected = selectedMarkerId?.takeIf { markerMode != "dot" }?.let { id ->
