@@ -1,0 +1,11 @@
+© OpenStreetMap contributors · https://www.openstreetmap.org/copyright
+This separate, unencrypted TSV database is distributed under the Open Database License 1.0.
+https://opendatacommons.org/licenses/odbl/1-0/
+Geofabrik Yunnan extract, OSM timestamp 2026-12-19T21:20:56Z
+https://download.geofabrik.de/asia/china/yunnan.html
+Source PBF SHA256 368a556b89f4dc4e4414d5b9ce62bcec8a4d16795f6bfc2b601ee62e0cce0905
+Changes by Shantu: select named nodes and simple closed ways for amenities,
+shops, leisure, offices, crafts and tourism. Closed ways use an interior
+reference point, not a door. See scripts/build-osm-poi.py.
+UTF-8 TSV columns: name, WGS84 longitude, WGS84 latitude, address, OSM node/way ID.
+The complete derivative database is available as assets/poi-osm/yunnan.tsv in the APK.

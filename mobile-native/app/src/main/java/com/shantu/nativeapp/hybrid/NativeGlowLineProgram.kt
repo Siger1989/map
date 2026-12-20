@@ -1,5 +1,7 @@
 package com.shantu.nativeapp.hybrid
 
+import earth.worldwind.draw.Drawable
+import earth.worldwind.draw.DrawContext
 import earth.worldwind.draw.DrawShapeState
 import earth.worldwind.geom.Position
 import earth.worldwind.render.RenderContext
@@ -41,7 +43,7 @@ internal open class NativeGlowLineProgram(shadowsEnabled: Boolean = false) : Tri
                         float d = clamp(abs(glowCross), 0.0, 1.0);
                         float outerBloom = exp(-d * d * 4.2) * (1.0 - smoothstep(0.68, 1.0, d));
                         float innerBody  = exp(-d * d * 15.0);
-                        float hotCore    = smoothstep(0.22, 0.04, d);
+                        float hotCore    = 1.0 - smoothstep(0.04, 0.22, d);
                         vec3 baseRgb = color.a > 0.0001 ? (color.rgb / color.a) : color.rgb;
                         vec3 coreRgb = mix(baseRgb, vec3(1.0, 0.99, 0.92), 0.84);
                         vec3 finalRgb = mix(baseRgb, coreRgb, clamp(innerBody * 0.45 + hotCore * 0.78, 0.0, 1.0));
@@ -67,12 +69,36 @@ internal open class NativeGlowLineProgram(shadowsEnabled: Boolean = false) : Tri
 
 internal class NativeGlowLineProgramShadow : NativeGlowLineProgram(shadowsEnabled = true)
 
+/**
+ * WorldWind 2.1.1 batches adjacent surface shapes by isDynamic only, using
+ * the first shape's shader for the whole batch. MVT tiles can inherit that flag
+ * from a recycled path. Reserve one sorted interval for our glow shader, with
+ * two non-shape sentinels per frame, independent of the number of segments.
+ */
+internal object GlowSurfaceBatch : Drawable {
+    const val ORDER = 0.125
+    fun delimit(rc: RenderContext) {
+        if (rc.isPickMode || rc.hasUserProperty(this)) return
+        rc.putUserProperty(this, true)
+        rc.offerSurfaceDrawable(this, ORDER - 0.001)
+        rc.offerSurfaceDrawable(this, ORDER + 0.001)
+    }
+    override fun draw(dc: DrawContext) = Unit
+    override fun recycle() = Unit
+}
+
 internal class NativeGlowPath(
     positions: List<Position>,
     attributes: ShapeAttributes,
 ) : Path(positions, attributes) {
     init {
         isDynamic = true
+        zOrder = GlowSurfaceBatch.ORDER
+    }
+
+    override fun makeDrawable(rc: RenderContext) {
+        if (isSurfaceShape) GlowSurfaceBatch.delimit(rc)
+        super.makeDrawable(rc)
     }
 
     override fun drawOutline(rc: RenderContext, drawState: DrawShapeState, cameraDistance: Double) {

@@ -36,14 +36,18 @@ void main() {
         vCross = 0.0;
         return;
     }
+    if (clipA.w <= 0.05) {
+        float t = (0.05 - clipA.w) / max(clipB.w - clipA.w, 1e-5);
+        clipA = mix(clipA, clipB, clamp(t, 0.0, 1.0));
+    }
     if (clipB.w <= 0.05) {
-        float t = (clipA.w - 0.05) / max(clipA.w - clipB.w, 1e-5);
+        float t = (0.05 - clipB.w) / max(clipA.w - clipB.w, 1e-5);
         clipB = mix(clipA, clipB, clamp(t, 0.0, 1.0));
     }
 
     vec2 vp = max(ubo.viewportAndMode.xy, vec2(1.0));
-    vec2 ndcA = clipA.xy / max(abs(clipA.w), 1e-5);
-    vec2 ndcB = clipB.xy / max(abs(clipB.w), 1e-5);
+    vec2 ndcA = clipA.xy / max(clipA.w, 1e-5);
+    vec2 ndcB = clipB.xy / max(clipB.w, 1e-5);
     vec2 dirPx = (ndcB - ndcA) * vp * 0.5;
     float len = length(dirPx);
     vec2 perpPx = (len > 1e-4) ? vec2(-dirPx.y / len, dirPx.x / len) : vec2(0.0, 1.0);

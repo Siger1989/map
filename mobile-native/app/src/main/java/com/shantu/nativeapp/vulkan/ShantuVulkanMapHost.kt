@@ -127,8 +127,6 @@ class ShantuVulkanMapHost(
         var capturedGestureId: Long? = null,
         var drawingTwoFingerNav: Boolean = false,
         val geometryPicks: MutableMap<String, String> = hashMapOf(),
-        val routeIds: MutableSet<String> = linkedSetOf(),
-        val trackIds: MutableSet<String> = linkedSetOf(),
         val areaIds: MutableSet<String> = linkedSetOf(),
         var disposed: Boolean = false,
     )
@@ -761,20 +759,16 @@ class ShantuVulkanMapHost(
         if (annotations?.toString() != previous.optJSONArray("annotations")?.toString()) {
             entry.controller.replaceMarkers(annotations ?: JSONArray())
         }
-        state.optJSONObject("renderGeometry")?.let { rg ->
-            if (rg.toString() != previous.optJSONObject("renderGeometry")?.toString()) applyRenderGeometry(entry, rg)
-        }
-        if (state.optJSONObject("renderGeometry")?.has("routes") != true) {
-            val ro = state.optJSONObject("routeOverlay")
-            if (ro?.toString() != previous.optJSONObject("routeOverlay")?.toString()) {
-                applyRouteOverlay(entry, ro ?: JSONObject())
-            }
-        }
-        if (state.optJSONObject("renderGeometry") == null) {
-            val to = state.optJSONObject("trackOverlay")
-            if (to?.toString() != previous.optJSONObject("trackOverlay")?.toString()) {
-                applyTrackOverlay(entry, to ?: JSONObject())
-            }
+        val geometry = state.optJSONObject("renderGeometry")
+        if (geometry?.toString() != previous.optJSONObject("renderGeometry")?.toString() ||
+            (geometry?.has("routes") != true && state.optJSONObject("routeOverlay")?.toString() != previous.optJSONObject("routeOverlay")?.toString()) ||
+            (geometry?.has("tracks") != true && state.optJSONObject("trackOverlay")?.toString() != previous.optJSONObject("trackOverlay")?.toString())) {
+            val lines = linkedMapOf<String, Triple<List<Pair<Double, Double>>, Int, Float>>()
+            entry.geometryPicks.clear()
+            if (geometry != null) collectRenderGeometry(entry, geometry, lines)
+            if (geometry?.has("routes") != true) state.optJSONObject("routeOverlay")?.let { collectRouteOverlay(it, lines) }
+            if (geometry?.has("tracks") != true) state.optJSONObject("trackOverlay")?.let { collectTrackOverlay(it, lines) }
+            entry.controller.syncSceneRoutes(lines)
         }
         val ao = state.optJSONObject("areaOverlay")
         if (ao?.toString() != previous.optJSONObject("areaOverlay")?.toString()) {
@@ -882,9 +876,10 @@ class ShantuVulkanMapHost(
         ))
     }
 
-    private fun applyRenderGeometry(entry: MapEntry, geometry: JSONObject) {
-        val nextMap = linkedMapOf<String, Triple<List<Pair<Double, Double>>, Int, Float>>()
-        entry.geometryPicks.clear()
+    private fun collectRenderGeometry(
+        entry: MapEntry, geometry: JSONObject,
+        nextMap: MutableMap<String, Triple<List<Pair<Double, Double>>, Int, Float>>,
+    ) {
         for (group in listOf("routes", "tracks", "guidance", "transient", "cad")) {
             val features = geometry.optJSONObject(group)?.optJSONArray("features") ?: continue
             for (i in 0 until features.length()) {
@@ -894,7 +889,12 @@ class ShantuVulkanMapHost(
                 val props = feat.optJSONObject("properties") ?: JSONObject()
                 props.optJSONObject("nativePick")?.let { entry.geometryPicks["rg:$group:$i"] = "shantu-bridge:$it" }
                 val role = props.optString("role")
-                val color = parseColor(props.optString("color", if (role == "ribbon") "#f5b83d" else "#d0f76b"))
+                // The Vulkan ribbon shader already draws the halo and core.
+                if (role == "routeGlow" || role == "routeOutline" && props.optString("navigationState") != "traveled" ||
+                    role == "ribbonGlow" || role == "ribbonOutline" || role == "ribbonCore") continue
+                val base = parseColor(props.optString("color", if (role == "ribbon") "#f5b83d" else "#d0f76b"))
+                val opacity = props.optDouble("opacity", 1.0).takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 1.0
+                val color = (base and 0xffffff) or ((Color.alpha(base) * opacity + 0.5).toInt() shl 24)
                 val width = props.optDouble("width", 4.0).toFloat().coerceIn(2.0f, 14.0f)
                 if (type == "LineString") {
                     val coords = readCoordinates(geom.optJSONArray("coordinates") ?: JSONArray())
@@ -912,37 +912,41 @@ class ShantuVulkanMapHost(
                 }
             }
         }
-        entry.controller.syncPrefixedRoutes("rg:", nextMap)
     }
 
-    private fun applyRouteOverlay(entry: MapEntry, overlay: JSONObject) {
-        val nextMap = linkedMapOf<String, Triple<List<Pair<Double, Double>>, Int, Float>>()
-        val routeObj = overlay.optJSONObject("route")
-        val mainCoords = readCoordinates(
-            routeObj?.optJSONArray("coordinates") ?: overlay.optJSONArray("coordinates") ?: JSONArray(),
-        )
-        if (mainCoords.size >= 2) {
-            val color = parseColor(overlay.optString("color", "#7bdc72"))
-            val width = overlay.optDouble("width", 4.5).toFloat().coerceIn(2.0f, 12.0f)
-            nextMap["ro:__planned-route"] = Triple(mainCoords, color, width)
+    private fun collectRouteOverlay(
+        overlay: JSONObject, nextMap: MutableMap<String, Triple<List<Pair<Double, Double>>, Int, Float>>,
+    ) {
+        val route = overlay.optJSONObject("route")
+        val width = overlay.optDouble("width", 4.5).toFloat().coerceIn(2f, 12f)
+        val color = overlay.optString("color", "#7bdc72")
+        val parts = overlay.optJSONArray("displayParts") ?: JSONArray()
+        var hasParts = false
+        for (i in 0 until parts.length()) {
+            val part = parts.optJSONObject(i) ?: continue
+            val coords = readCoordinates(part.optJSONArray("coordinates") ?: continue)
+            if (coords.size < 2) continue
+            hasParts = true
+            nextMap["ro:__route-display-$i"] = Triple(coords, parseColor(part.optString("color", color)),
+                part.optDouble("width", width.toDouble()).toFloat().coerceIn(2f, 12f))
         }
-        val parts = overlay.optJSONArray("displayParts")
-        if (parts != null) {
-            for (i in 0 until parts.length()) {
-                val part = parts.optJSONObject(i) ?: continue
+        if (!hasParts) {
+            val coords = readCoordinates(route?.optJSONArray("coordinates") ?: overlay.optJSONArray("coordinates") ?: JSONArray())
+            if (coords.size >= 2) nextMap["ro:__planned-route"] = Triple(coords, parseColor(color), width)
+        } else {
+            val segments = route?.optJSONArray("segments") ?: return
+            for (i in 0 until segments.length()) {
+                val part = segments.optJSONObject(i) ?: continue
+                if (part.optString("kind") != "access") continue
                 val coords = readCoordinates(part.optJSONArray("coordinates") ?: continue)
-                if (coords.size < 2) continue
-                val color = parseColor(part.optString("color", "#7bdc72"))
-                nextMap["ro:__route-display-$i"] = Triple(coords, color, 4.5f)
+                if (coords.size >= 2) nextMap["ro:__route-access-$i"] = Triple(coords, parseColor("#ffcb65"), 4f)
             }
         }
-        entry.routeIds.clear()
-        entry.routeIds.addAll(nextMap.keys)
-        entry.controller.syncPrefixedRoutes("ro:", nextMap)
     }
 
-    private fun applyTrackOverlay(entry: MapEntry, overlay: JSONObject) {
-        val nextMap = linkedMapOf<String, Triple<List<Pair<Double, Double>>, Int, Float>>()
+    private fun collectTrackOverlay(
+        overlay: JSONObject, nextMap: MutableMap<String, Triple<List<Pair<Double, Double>>, Int, Float>>,
+    ) {
         if (overlay.optBoolean("visible", true)) {
             val saved = overlay.optJSONArray("saved") ?: JSONArray()
             for (i in 0 until saved.length()) {
@@ -971,9 +975,6 @@ class ShantuVulkanMapHost(
                 }
             }
         }
-        entry.trackIds.clear()
-        entry.trackIds.addAll(nextMap.keys)
-        entry.controller.syncPrefixedRoutes("tr:", nextMap)
     }
 
     private fun applyAreaOverlay(entry: MapEntry, overlay: JSONObject) {

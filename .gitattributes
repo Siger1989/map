@@ -8,3 +8,6 @@ references/chat-attachments-20261008/** -text -whitespace
 
 # Reproducible GeoNames shards. Review scripts/build-geonames-cn.py instead of generated rows.
 public/place-cn/[0-9]*.txt -diff -text
+
+# Preserve ODbL regional data, including each final OSM identifier.
+public/poi-osm/*.tsv -diff -text

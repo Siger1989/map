@@ -20,6 +20,7 @@ export default defineConfig(({ mode }) => {
   return ({
   worker: { format: 'es' },
   define: {
+    'process.env.NEXT_PUBLIC_SHANTU_PLACE_API_URL': JSON.stringify(env.NEXT_PUBLIC_SHANTU_PLACE_API_URL ?? ''),
     'process.env.NEXT_PUBLIC_SHANTU_SOCIAL_API_URL': JSON.stringify(
       env.VITE_SHANTU_SOCIAL_API_URL || env.NEXT_PUBLIC_SHANTU_SOCIAL_API_URL || '',
     ),

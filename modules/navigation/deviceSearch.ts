@@ -3,7 +3,7 @@ import { coordinate, type RoutePlace } from './types.ts';
 type Device = {
   devicePlaceSearch?(text: string): string;
   devicePlaceResult?(token: string): string;
-  openAmapKeyword?(text: string): boolean;
+  importAmapPlace?(text: string): boolean;
 };
 export function deviceBridge(): Device | undefined {
   if (typeof window !== 'undefined') return (window as unknown as { GuanyunNative?: Device }).GuanyunNative;

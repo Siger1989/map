@@ -438,6 +438,8 @@ export default function Home() {
   const position = usePosition();
   const tracks = useManualTracks();
   const annotations = useAnnotations();
+  const [pendingPinName, setPendingPinName] = useState('');
+  useEffect(() => { if (annotations.picking !== 'pin') setPendingPinName(''); }, [annotations.picking]);
   const recorder = useRecording();
   const photos = useTripPhotos();
   const [gpsPhotoBusy, setGpsPhotoBusy] = useState(false);
@@ -2191,6 +2193,15 @@ export default function Home() {
   const placeSearch = (
     <PlaceSearch
       savedPins={annotations.items}
+      onPickNamed={name => {
+        tracks.pause();
+        follow.pause();
+        navigation.setPicking(null);
+        setPendingPinName(name);
+        annotations.setPicking('pin');
+        map.current?.stop();
+        setPanel(null);
+      }}
       onShare={(place) => openPlaceShareDialog({ place: { name: place.name, coordinates: [...place.coordinates] } })}
       center={mapCenter}
       zoom={view.zoom}
@@ -2970,7 +2981,10 @@ export default function Home() {
             }
             if (annotations.picking) {
               // Placing a marker does not request a new camera or detail level.
-              if (!annotations.place(coordinates)) annotations.setPicking(null);
+              const placed = annotations.picking === 'pin' && pendingPinName
+                ? annotations.savePlace({ name: pendingPinName, coordinates })
+                : annotations.place(coordinates);
+              if (!placed) annotations.setPicking(null);
               setPanel('annotations');
               return;
             }
@@ -3576,7 +3590,7 @@ export default function Home() {
             点击地图
             {annotations.picking === 'move'
               ? '移动标记'
-              : `放置${ANNOTATION_CHOICES[annotations.picking]}`}
+              : pendingPinName ? '标记「' + pendingPinName + '」' : `放置${ANNOTATION_CHOICES[annotations.picking]}`}
             <button
               onClick={() => {
                 annotations.setPicking(null);

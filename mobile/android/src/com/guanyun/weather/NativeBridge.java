@@ -22,6 +22,11 @@ final class NativeBridge {
     @JavascriptInterface public String photoImportInfo() { return activity.trustedForeground() && files != null ? files.photoImportInfo() : "{}"; }
     @JavascriptInterface public void incomingPlaceDismiss(String token) { if (activity.trustedForeground() && token != null && token.length() <= 64 && activity.incomingPlaces != null) activity.incomingPlaces.dismiss(token); }
     @JavascriptInterface public boolean incomingPlaceRetry(String token) { return activity.trustedForeground() && token != null && token.length() <= 64 && activity.incomingPlaces != null && activity.incomingPlaces.retry(token); }
+    @JavascriptInterface public boolean importAmapPlace(String raw) {
+        if (!activity.trustedForeground() || activity.incomingPlaces == null || raw == null || raw.length() > 8192) return false;
+        Intent intent = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, raw);
+        return activity.incomingPlaces.accept(intent);
+    }
     final ForegroundLocation position;
     final CompassSensor compass;
     final MotionSensor motion;

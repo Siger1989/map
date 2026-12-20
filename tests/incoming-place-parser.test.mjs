@@ -92,6 +92,33 @@ test('Tencent marker links support encoded marker payloads and qqmap scheme', ()
   }
 });
 
+test('AMap marker URI imports one named point and converts declared Gaode coordinates', () => {
+  const gaode = parseIncomingPlace('https://uri.amap.com/marker?position=116.404,39.915&name=%E6%B5%8B%E8%AF%95%E5%85%A5%E5%8F%A3&coordinate=gaode');
+  const wgs84 = parseIncomingPlace('https://uri.amap.com/marker?position=116.404,39.915&name=GPS&coordinate=wgs84');
+  assert.equal(gaode.kind, 'place');
+  assert.equal(wgs84.kind, 'place');
+  if (gaode.kind === 'place') {
+    assert.equal(gaode.format, 'amap-marker');
+    assert.equal(gaode.inputDatum, 'GCJ-02');
+    assert.equal(gaode.place.name, '测试入口');
+    assert.ok(Math.abs(gaode.place.coordinates[0] - 116.39775550083061) < 1e-9);
+    assert.ok(Math.abs(gaode.place.coordinates[1] - 39.91359571849836) < 1e-9);
+  }
+  if (wgs84.kind === 'place') assert.deepEqual(wgs84.place.coordinates, [116.404, 39.915]);
+});
+
+test('AMap marker URI rejects ambiguity, unsupported coordinate systems, and non-marker routes', () => {
+  for (const input of [
+    'https://uri.amap.com/marker?position=116,39&position=117,40&name=two',
+    'https://uri.amap.com/marker?position=116,39&coordinate=bd09',
+    'https://uri.amap.com/marker?position=181,39&name=bad',
+    'https://uri.amap.com/marker?position=116,39&name=one&name=two',
+    'https://uri.amap.com/navigation?from=116,39&to=117,40',
+    'https://uri.amap.com/position?name=unknown&coordinate=gaode',
+    'https://uri.amap.com.evil/marker?position=116,39&name=bad',
+  ]) assert.equal(parseIncomingPlace(input).kind, 'unsupported', input);
+});
+
 test('Tencent coordinate URLs reject ambiguous, invalid, out-of-range, and untrusted forms', () => {
   for (const value of [
     'https://apis.map.qq.com/uri/v1/geocoder?coord=39,116&coord=40,117',

@@ -21,6 +21,7 @@ final class IncomingPlaces {
 
     private final Notifier notifier;
     private final GooglePlaceLinkResolver resolver;
+    private final AmapPlaceLinkResolver amapResolver = new AmapPlaceLinkResolver();
     private final ThreadPoolExecutor executor;
     private final ScheduledThreadPoolExecutor deadlines;
     private final long resolutionTimeoutMs;
@@ -29,6 +30,7 @@ final class IncomingPlaces {
     private long attempt;
     private String token = "", raw = "", reason = "", state = "empty", title = "";
     private boolean retryable, closed;
+    private String source = "";
 
     IncomingPlaces(MainActivity activity) { this(activity::notifyIncomingPlace, new GooglePlaceLinkResolver()); }
 
@@ -57,14 +59,20 @@ final class IncomingPlaces {
         String unsupportedReason = null;
         String candidateTitle = "";
         boolean google = false;
+        boolean amap = false;
         if (Intent.ACTION_VIEW.equals(action)) {
             Uri uri = intent.getData();
             if (uri == null) return false;
             if ("geo".equalsIgnoreCase(uri.getScheme()) || isTencentPlace(uri)) candidate = intent.getDataString();
             else if (GooglePlaceLinkResolver.isGoogleMapsUrl(intent.getDataString())) {
                 candidate = intent.getDataString(); google = true;
-            } else if (isAmapPoiUrl(intent.getDataString())) {
+            } else if (AmapPlaceLinkResolver.isAmapUrl(intent.getDataString())) {
                 candidate = intent.getDataString();
+                amap = true;
+            } else if (isAmapHost(uri)) {
+                candidate = "";
+                amap = true;
+                unsupportedReason = "高德路线或不含坐标的链接无法确认单个地点，请分享带坐标的地点链接。";
             } else return false;
         } else if (Intent.ACTION_SEND.equals(action)) {
             CharSequence text;
@@ -73,8 +81,9 @@ final class IncomingPlaces {
             String mime = intent.getType();
             String textValue = text == null ? "" : text.toString();
             String googleUrl = GooglePlaceLinkResolver.extractGoogleMapsUrl(textValue);
-            String amapUrl = extractSingleAmapPoiUrl(textValue);
-            boolean hasAmapLink = containsAmapPoiLink(textValue);
+            String amapUrl = extractSingleAmapUrl(textValue);
+            boolean hasAmapLink = containsAmapLink(textValue);
+            amap = hasAmapLink;
             boolean placeText = googleUrl != null || amapUrl != null || looksLikeSupportedPlace(textValue);
             boolean placeGoogle = googleUrl != null;
             boolean placeAmap = amapUrl != null;
@@ -90,6 +99,7 @@ final class IncomingPlaces {
             } else if (placeText && (!(placeGoogle || placeAmap) || plainText) && !(placeGoogle && hasFile) && !(placeAmap && hasFile) && (plainText || !hasFile)) {
                 candidate = placeGoogle ? googleUrl : placeAmap ? amapUrl : textValue;
                 google = placeGoogle;
+                amap = placeAmap;
                 if (google) candidateTitle = sharedTitle(intent, textValue, googleUrl);
             } else {
                 if (mime != null && mime.toLowerCase(java.util.Locale.ROOT).startsWith("image/")) {
@@ -106,7 +116,7 @@ final class IncomingPlaces {
                         candidate = phrase;
                     }
                     unsupportedReason = textValue.toLowerCase(java.util.Locale.ROOT).contains("https://surl.amap.com/")
-                        ? "高德短链接尚未接入解析。本版支持带坐标的高德地点长链接；路线分享暂不支持自动导入。"
+                        ? "高德短链接无法确认唯一地点，请分享单个地点链接。"
                         : "无法从此分享确认地点，请分享带坐标的单个地点链接。";
                 } else return false;
             }
@@ -119,6 +129,7 @@ final class IncomingPlaces {
             cancelResolutionLocked();
             token = id = UUID.randomUUID().toString();
             title = candidateTitle;
+            source = google ? "google" : amap ? "amap" : "";
             raw = candidate.length() <= LIMIT ? candidate : "";
             reason = "";
             retryable = false;
@@ -134,6 +145,8 @@ final class IncomingPlaces {
                 raw = "";
                 state = "resolving";
                 retryUrl = candidate;
+            } else if (amap && AmapPlaceLinkResolver.isShort(candidate)) {
+                raw=""; state="resolving"; retryUrl=candidate;
             } else {
                 state = "received";
             }
@@ -145,6 +158,7 @@ final class IncomingPlaces {
     }
 
     private void scheduleResolve(String id, String url) {
+        final boolean resolvingAmap = "amap".equals(source);
         synchronized (this) {
             if (closed || !id.equals(token) || !"resolving".equals(state)) return;
             final long currentAttempt = ++attempt;
@@ -153,11 +167,14 @@ final class IncomingPlaces {
                 // operation may not return in time to enforce its own budget.
                 deadline = deadlines.schedule(() -> expire(id, currentAttempt), resolutionTimeoutMs, TimeUnit.MILLISECONDS);
                 resolving = executor.submit(() -> {
-                    GooglePlaceLinkResolver.Result result = resolver.resolve(url);
+                    boolean amap = resolvingAmap;
+                    GooglePlaceLinkResolver.Result googleResult = amap ? null : resolver.resolve(url);
+                    AmapPlaceLinkResolver.Result amapResult = amap ? amapResolver.resolve(url) : null;
                     synchronized (IncomingPlaces.this) {
                         if (closed || !id.equals(token) || currentAttempt != attempt || !"resolving".equals(state)) return;
-                        if (result.success) { raw = result.url; state = "received"; reason = ""; retryable = false; }
-                        else { raw = ""; state = "failed"; reason = result.reason; retryable = result.retryable; }
+                        boolean success=amap?amapResult.success:googleResult.success;
+                        if (success) { raw = amap?amapResult.url:googleResult.url; state = "received"; reason = ""; retryable = false; }
+                        else { raw = ""; state = "failed"; reason = amap?amapResult.reason:googleResult.reason; retryable = amap?amapResult.retryable:googleResult.retryable; }
                         if (deadline != null) deadline.cancel(false);
                         deadline = null;
                         resolving = null;
@@ -176,7 +193,7 @@ final class IncomingPlaces {
         synchronized (this) {
             if (closed || !id.equals(token) || currentAttempt != attempt || !"resolving".equals(state)) return;
             cancelWorkLocked();
-            raw = ""; state = "failed"; reason = GooglePlaceLinkResolver.NETWORK_HELP; retryable = true;
+            raw = ""; state = "failed"; reason = "amap".equals(source) ? "高德短链接连接超时，请重试。" : GooglePlaceLinkResolver.NETWORK_HELP; retryable = true;
         }
         notifier.notifyIncomingPlace();
     }
@@ -232,35 +249,22 @@ final class IncomingPlaces {
         return (web || app) && uri.getUserInfo() == null && uri.getPort() == -1 && uri.getFragment() == null;
     }
 
-    private static boolean isAmapPoiUrl(String value) {
-        if (value == null || value.length() > LIMIT) return false;
-        Uri uri = Uri.parse(value);
-        return "https".equalsIgnoreCase(uri.getScheme())
-            && "m.amap.com".equalsIgnoreCase(uri.getHost())
-            && "/poi/detail".equals(uri.getPath())
-            && uri.getUserInfo() == null && (uri.getPort() == -1 || uri.getPort() == 443) && uri.getFragment() == null;
-    }
-
-    private static String extractSingleAmapPoiUrl(String text) {
+    private static String extractSingleAmapUrl(String text) {
         if (text == null || text.length() > LIMIT) return null;
         java.util.regex.Matcher matcher = URL_TOKEN.matcher(text);
-        String found = null;
-        while (matcher.find()) {
-            String token = matcher.group();
-            while (!token.isEmpty() && ".,;!?)".indexOf(token.charAt(token.length() - 1)) >= 0) token = token.substring(0, token.length() - 1);
-            if (!isAmapPoiUrl(token)) continue;
-            if (found != null) return null;
-            found = token;
-        }
-        if (found == null) return null;
-        int urls = 0;
-        matcher = URL_TOKEN.matcher(text);
-        while (matcher.find()) urls++;
-        return urls == 1 ? found : null;
+        if (!matcher.find()) return null;
+        String token = matcher.group().replaceAll("[.,;!?，。；]+$", "");
+        if (matcher.find()) return null;
+        return AmapPlaceLinkResolver.isAmapUrl(token) ? token : null;
     }
 
-    private static boolean containsAmapPoiLink(String text) {
-        return text != null && URL_TOKEN.matcher(text).find() && text.toLowerCase(java.util.Locale.ROOT).contains("amap.com/poi/detail");
+    private static boolean containsAmapLink(String text) {
+        return text != null && URL_TOKEN.matcher(text).find() && text.toLowerCase(java.util.Locale.ROOT).contains("amap.com/");
+    }
+
+    private static boolean isAmapHost(Uri uri) {
+        String host=uri==null?null:uri.getHost(); if(host==null)return false;host=host.toLowerCase(java.util.Locale.ROOT);
+        return host.endsWith(".amap.com")||"amap.com".equals(host);
     }
 
     private static boolean looksLikeSupportedPlace(String text) {
@@ -290,7 +294,7 @@ final class IncomingPlaces {
 
     synchronized String info() {
         try {
-            return new JSONObject().put("token", token).put("raw", raw).put("state", state).put("reason", reason)
+            return new JSONObject().put("token", token).put("raw", raw).put("state", state).put("reason", reason).put("source", source)
                 .put("title", title).put("retryable", retryable).toString();
         } catch (Exception ignored) { return "{}"; }
     }

@@ -10,7 +10,7 @@ void main() {
     float d = clamp(abs(vCross), 0.0, 1.0);
     float outerBloom = exp(-d * d * 4.2) * (1.0 - smoothstep(0.68, 1.0, d));
     float innerBody  = exp(-d * d * 15.0);
-    float hotCore    = smoothstep(0.24, 0.04, d);
+    float hotCore    = 1.0 - smoothstep(0.04, 0.24, d);
 
     vec3 baseLin = pow(max(vColor.rgb, vec3(0.0)), vec3(2.2));
     vec3 coreLin = mix(baseLin, vec3(1.18, 1.15, 0.98), 0.80);

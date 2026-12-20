@@ -11,6 +11,7 @@ import { PlaceResultList, SearchFeedback, SearchFooter, SearchHistoryList, Selec
 import { parseIncomingPlace } from '../incomingPlace/parser';
 import { useSearchHistory } from '../navigation/useSearchHistory';
 
+import { configuredMerchantEndpoint, configureMerchantEndpoint } from '../navigation/merchantSearch';
 import { deviceBridge, queryDevice } from '../navigation/deviceSearch';
 import type { Annotation } from '../annotations/data';
 
@@ -37,6 +38,7 @@ function withSavedPins(pins: readonly SavedPin[], query: string, remote: RoutePl
 
 export function PlaceSearch({
   savedPins = [],
+  onPickNamed,
   center,
   zoom,
   onOpen,
@@ -45,6 +47,7 @@ export function PlaceSearch({
   onShare,
 }: {
   savedPins?: readonly SavedPin[];
+  onPickNamed?: (name: string) => void;
   center: Coordinate | null;
   zoom: number;
   onOpen: () => void;
@@ -67,6 +70,10 @@ export function PlaceSearch({
   const shared = PLACE_LINK.test(query) ? parseIncomingPlace(query) : null;
   const lookup = usePlaceSearch({ query: shared ? '' : query, enabled: open && !selectedPlace && !shared, composing, near: center });
   const native = deviceBridge();
+  const [serviceUrl, setServiceUrl] = useState(configuredMerchantEndpoint);
+  const [serviceInfo, setServiceInfo] = useState('');
+  const shortAmap = shared?.kind === 'unsupported' && !!native?.importAmapPlace &&
+    /https?:\/\/(?:surl|s)\.amap\.com\//i.test(query) && query.match(/(?:https?:\/\/|qqmap:\/\/|\bgeo:)/gi)?.length === 1;
   const keyword = !shared && !lookup.isCoordinateQuery && open && !selectedPlace && !composing ? query.trim() : '';
   const [extra, setExtra] = useState<{ term: string; places: RoutePlace[]; message: string; busy?: boolean }>();
   const request = useRef<AbortController | null>(null);
@@ -90,7 +97,7 @@ export function PlaceSearch({
   const search = shared ? {
     ...lookup, isCoordinateQuery: true, busy: false, suggestions: [], warnings: [],
     places: shared.kind === 'place' ? [shared.place] : [],
-    error: shared.kind === 'unsupported' ? '这个链接里没有可确认的地点。请从微信复制地点名称和地址后搜索，或粘贴带坐标的地图链接。' : '',
+    error: shared.kind === 'unsupported' && !shortAmap ? '这个链接里没有可确认的地点。请从微信复制地点名称和地址后搜索，或粘贴带坐标的地图链接。' : '',
   } : open && !composing && !lookup.isCoordinateQuery
     ? { ...lookup, places: withSavedPins(savedPins, query, device?.places.length ? [...device.places, ...lookup.places] : lookup.places) }
     : lookup;
@@ -275,12 +282,27 @@ export function PlaceSearch({
             city={search.city} onCityChange={search.setCity}
             nationwide={search.nationwide} onNationwideChange={search.setNationwide}
           />}
+          {filtersOpen && <details className="merchant-service">
+            <summary>高德商户检索 · {configuredMerchantEndpoint() ? '已配置' : '未配置'}</summary>
+            <p>填写山兔检索服务的 HTTPS 域名。启用后，自动搜索会将关键词和城市发送至该服务。请勿在此填写高德密钥。</p>
+            <input type="url" aria-label="山兔检索服务地址" placeholder="https://…" value={serviceUrl} onChange={e => setServiceUrl(e.target.value)} />
+            <button type="button" onClick={() => {
+              try { configureMerchantEndpoint(serviceUrl); setServiceInfo(serviceUrl.trim() ? '地址已保存，请搜索地点验证服务。' : '已关闭商户检索。'); }
+              catch { setServiceInfo('请检查 HTTPS 域名或设备存储权限。'); }
+            }}>保存设置</button>
+            <output>{serviceInfo}</output>
+          </details>}
           <div className="place-search-options">
-            {keyword.length >= 2 && (native?.devicePlaceSearch || native?.openAmapKeyword) &&
+            {shortAmap && <div className="place-search-more"><button type="button" onClick={() => {
+              if (native?.importAmapPlace?.(query)) { closeSearch(); input?.blur(); }
+            }}>解析高德链接并核对地点</button></div>}
+            {keyword.length >= 2 && (native?.devicePlaceSearch || onPickNamed) &&
               (device || !search.places.some(place => normalizeName(place.name) === normalizeName(keyword))) &&
               <div className="place-search-more">
-                {native.devicePlaceSearch && <button type="button" disabled={device?.busy} onClick={findMore}>用手机系统查</button>}
-                {native.openAmapKeyword && <button type="button" onClick={() => native.openAmapKeyword?.(keyword)}>去高德搜索 ↗</button>}
+                {onPickNamed && keyword.length <= 60 && <button type="button" onClick={() => {
+                  closeSearch(); input?.blur(); onPickNamed(keyword);
+                }}>用此名称在地图上选点</button>}
+                {native?.devicePlaceSearch && <button type="button" disabled={device?.busy} onClick={findMore}>用手机系统查</button>}
                 {device?.message && <small role="status">{device.message}</small>}
               </div>}
             <PlaceResultList places={search.places} query={query} near={center} onExpandDetail={() => setListExpanded(true)} onNavigate={onNavigate ? (place) => {

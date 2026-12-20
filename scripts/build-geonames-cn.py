@@ -31,10 +31,7 @@ def bucket(name: str) -> int:
 
 def main() -> None:
     if len(sys.argv) != 2:
-        raise SystemExit("Usage (Python >=3.10): python scripts/build-geonames-cn.py path/to/CN.zip
-Source: https://download.geonames.org/export/dump/CN.zip (CC BY 4.0).
-The download changes daily. See public/place-cn/LICENSE.txt for attribution.
-Archive used in VK270: ae237d8750288557369b5cd75c99e314ee879185cb109129dd4899ca236f92fc")
+        raise SystemExit("Usage: python scripts/build-geonames-cn.py path/to/CN.zip")
     source = Path(sys.argv[1])
     with zipfile.ZipFile(source) as zf:
         cn = next(n for n in zf.namelist() if n.endswith("CN.txt"))

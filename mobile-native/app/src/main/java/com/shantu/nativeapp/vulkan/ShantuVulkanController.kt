@@ -472,12 +472,13 @@ internal class ShantuVulkanController private constructor(
         if (routeMap.isNotEmpty()) { routeMap.clear(); pushRoutesToNative() }
     }
 
-    fun syncPrefixedRoutes(prefix: String, next: Map<String, Triple<List<Pair<Double, Double>>, Int, Float>>) {
+    // Replace both representations in one native snapshot, never an intermediate empty frame.
+    fun syncSceneRoutes(next: Map<String, Triple<List<Pair<Double, Double>>, Int, Float>>) {
         var changed = false
         val iter = routeMap.keys.iterator()
         while (iter.hasNext()) {
             val k = iter.next()
-            if (k.startsWith(prefix) && !next.containsKey(k)) {
+            if ((k.startsWith("rg:") || k.startsWith("ro:") || k.startsWith("tr:")) && !next.containsKey(k)) {
                 iter.remove()
                 changed = true
             }
@@ -485,9 +486,12 @@ internal class ShantuVulkanController private constructor(
         for ((k, v) in next) {
             val (coords, color, width) = v
             if (coords.size >= 2) {
-                routeMap[k] = RouteRecord(color, width, coords)
-                changed = true
-            }
+                val replacement = RouteRecord(color, width, coords)
+                if (routeMap[k] != replacement) {
+                    routeMap[k] = replacement
+                    changed = true
+                }
+            } else if (routeMap.remove(k) != null) changed = true
         }
         if (changed) pushRoutesToNative()
     }

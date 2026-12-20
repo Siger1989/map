@@ -3,7 +3,7 @@ import { importCoordinate } from '../dataTransfer/coordinateSystem.ts';
 
 export type IncomingPlaceDatum = 'WGS84' | 'GCJ-02';
 export type ParsedIncomingPlace =
-  | { kind: 'place'; place: RoutePlace; inputDatum: IncomingPlaceDatum; format: 'geo-uri' | 'tencent-marker' | 'tencent-geocoder' | 'qqmap-marker' | 'qqmap-geocoder' | 'google-maps' | 'amap-poi' }
+  | { kind: 'place'; place: RoutePlace; inputDatum: IncomingPlaceDatum; format: 'geo-uri' | 'tencent-marker' | 'tencent-geocoder' | 'qqmap-marker' | 'qqmap-geocoder' | 'google-maps' | 'amap-poi' | 'amap-marker' }
   | { kind: 'unsupported'; reason: string };
 
 const MAX_TEXT = 8192;
@@ -163,6 +163,28 @@ function parseAmapPoi(urlText: string): ParsedIncomingPlace {
   return placeResult(coordinate, 'GCJ-02', parts[3]!, parts[4], 'amap-poi');
 }
 
+function isAmapMarkerUrl(url: URL): boolean {
+  return url.protocol === 'https:' && url.hostname.toLowerCase() === 'uri.amap.com' && url.pathname === '/marker' &&
+    !url.username && !url.password && !url.port && !url.hash;
+}
+
+function parseAmapMarker(urlText: string): ParsedIncomingPlace {
+  let url: URL;
+  try { url = new URL(urlText); } catch { return { kind: 'unsupported', reason: UNSUPPORTED }; }
+  if (!isAmapMarkerUrl(url)) return { kind: 'unsupported', reason: UNSUPPORTED };
+  const positions = url.searchParams.getAll('position');
+  const names = url.searchParams.getAll('name');
+  const coordinates = url.searchParams.getAll('coordinate');
+  if (positions.length !== 1 || names.length > 1 || coordinates.length > 1 ||
+      [...url.searchParams.keys()].some(key => !['position', 'name', 'coordinate', 'callnative'].includes(key)))
+    return { kind: 'unsupported', reason: '高德标记链接必须只包含一个明确坐标。' };
+  const coordinate = parsePair(positions[0] ?? '', 'lon-lat');
+  if (!coordinate) return { kind: 'unsupported', reason: '高德标记中的坐标无效或超出山兔地图支持范围。' };
+  const datum = coordinates[0] ?? 'gaode';
+  if (datum !== 'gaode' && datum !== 'wgs84') return { kind: 'unsupported', reason: '高德标记链接声明了不支持的坐标类型。' };
+  return placeResult(coordinate, datum === 'wgs84' ? 'WGS84' : 'GCJ-02', names[0] || '高德标记', undefined, 'amap-marker');
+}
+
 function isGoogleMapsUrl(url: URL): boolean {
   const host = url.hostname.toLowerCase();
   return url.protocol === 'https:' && (host === 'google.com' || host === 'www.google.com' || host === 'maps.google.com') &&
@@ -300,7 +322,7 @@ export function parseIncomingPlace(input: unknown, sharedName?: string): ParsedI
     try { return isGoogleMapsUrl(new URL(match.url)); } catch { return false; }
   });
   const amapMatches = [...text.matchAll(/https:\/\/[^\s<>"']+/ig)].map(match => trimSharePunctuation(match[0])).filter(value => {
-    try { return isAmapPoiUrl(new URL(value)); } catch { return false; }
+    try { const url = new URL(value); return isAmapPoiUrl(url) || isAmapMarkerUrl(url); } catch { return false; }
   });
   const shortGoogleLinks = [...text.matchAll(/https:\/\/[^\s<>"']+/ig)].some(match => {
     try {
@@ -315,7 +337,10 @@ export function parseIncomingPlace(input: unknown, sharedName?: string): ParsedI
     return { kind: 'unsupported', reason: UNSUPPORTED };
   if ((googleMatches.length || amapMatches.length) && httpsLinks.length !== 1) return { kind: 'unsupported', reason: UNSUPPORTED };
   if (geoMatches.length + tencentMatches.length + googleMatches.length + amapMatches.length !== 1) return { kind: 'unsupported', reason: UNSUPPORTED };
-  if (amapMatches.length === 1) return parseAmapPoi(amapMatches[0]!);
+  if (amapMatches.length === 1) {
+    const url = new URL(amapMatches[0]!);
+    return isAmapMarkerUrl(url) ? parseAmapMarker(amapMatches[0]!) : parseAmapPoi(amapMatches[0]!);
+  }
   if (geoMatches.length === 1) {
     const match = geoMatchResults[0]!;
     const tail = text.slice(match.index! + match[0].length);

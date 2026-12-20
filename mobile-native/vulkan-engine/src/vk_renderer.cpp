@@ -1942,14 +1942,16 @@ bool VulkanRenderer::drawFrame() {
                     Vec3d pB = geodeticToEcef(latB, lonB, altB) - cam.eyeEcef;
                     Vec3f a{static_cast<float>(pA.x), static_cast<float>(pA.y), static_cast<float>(pA.z)};
                     Vec3f b{static_cast<float>(pB.x), static_cast<float>(pB.y), static_cast<float>(pB.z)};
-                    // Proper non-overlapping quad: (A_L, A_R, B_R) + (A_L, B_R, B_L)
-                    // Note: reversed tangent (b->a) flips perpendicular side, so side=-1 is B_R and side=+1 is B_L!
+                    // Keep one canonical A->B tangent across both ends so vCross
+                    // remains a parallel screen-space coordinate across each quad.
+                    // B looks back at A. Negate width there to undo the reversed
+                    // extrusion normal, leaving the signed cross coordinate alone.
                     lineVerts.push_back({a, b, col, {-1.f, halfW}});
                     lineVerts.push_back({a, b, col, {+1.f, halfW}});
-                    lineVerts.push_back({b, a, col, {-1.f, halfW}});
+                    lineVerts.push_back({b, a, col, {+1.f, -halfW}});
                     lineVerts.push_back({a, b, col, {-1.f, halfW}});
-                    lineVerts.push_back({b, a, col, {-1.f, halfW}});
-                    lineVerts.push_back({b, a, col, {+1.f, halfW}});
+                    lineVerts.push_back({b, a, col, {+1.f, -halfW}});
+                    lineVerts.push_back({b, a, col, {-1.f, -halfW}});
                 }
             }
         }

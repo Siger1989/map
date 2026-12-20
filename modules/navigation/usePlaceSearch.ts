@@ -5,6 +5,8 @@ import {
   type SearchPageToken,
 } from './provider';
 import type { Coordinate, RoutePlace } from './types';
+import { configuredMerchantEndpoint, findMerchants, merchantConfigChanged } from './merchantSearch';
+import { openPlaces, mergeOpenPlaces } from './openPlaces';
 import { gazetteerPlaces, supplementPlaces } from './localGazetteer';
 import { formatCoordinateQuery, parseCoordinateQuery } from '../coordinates/coordinateQuery.ts';
 
@@ -61,7 +63,32 @@ export function usePlaceSearch({
   const requestRef = useRef<AbortController | null>(null);
   const pageRequestRef = useRef<AbortController | null>(null);
   const pageLoadingRef = useRef(false);
-  const searchKey = JSON.stringify([query, enabled, composing, source, city, nationwide, revision]);
+  const [merchantUrl, setMerchantUrl] = useState(configuredMerchantEndpoint);
+  const [merchants, setMerchants] = useState<{key: string; places: RoutePlace[]; warning?: string; busy?: boolean} | null>(null);
+  const searchKey = JSON.stringify([query, enabled, composing, source, city, nationwide, revision, merchantUrl]);
+  useEffect(() => {
+    const update = () => setMerchantUrl(configuredMerchantEndpoint());
+    window.addEventListener(merchantConfigChanged, update);
+    return () => window.removeEventListener(merchantConfigChanged, update);
+  }, []);
+  // Keep this independent from slower global fallback queries. No device location,
+  // saved marker data, share links or API keys travel in this request.
+  useEffect(() => {
+    if (!merchantUrl || !enabled || composing || source !== 'auto' || query.trim().length < 2 ||
+        coordinateInput.status !== 'not-coordinate') return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setMerchants({ key: searchKey, places: [], busy: true });
+      try {
+        const results = await findMerchants(merchantUrl, query, nationwide ? '' : city, controller.signal);
+        if (!controller.signal.aborted) setMerchants({ key: searchKey, places: results });
+      } catch {
+        if (!controller.signal.aborted) setMerchants({ key: searchKey, places: [], warning: '高德商户检索暂不可用，其他来源仍可使用。' });
+      }
+    }, 500);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [merchantUrl, enabled, composing, source, query, nationwide, city, coordinateInput.status, searchKey]);
+  const merchant = merchants?.key === searchKey ? merchants : null;
   const currentResponse = response?.key === searchKey ? response : null;
   const coordinatePlace: RoutePlace | null = enabled && coordinateInput.status === 'valid'
     ? {
@@ -72,6 +99,17 @@ export function usePlaceSearch({
         coordinateSystem: 'WGS84',
       }
     : null;
+  const [openResults, setOpenResults] = useState<{ key: string; places: RoutePlace[] } | null>(null);
+  useEffect(() => {
+    if (!enabled || composing || source !== 'auto' || coordinateInput.status !== 'not-coordinate') return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void openPlaces(query, nationwide ? '' : city, nearRef.current, controller.signal).then(results => {
+        if (!controller.signal.aborted) setOpenResults({ key: searchKey, places: results });
+      }).catch(() => { /* Missing optional region pack must not block other providers. */ });
+    }, 150);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [enabled, composing, source, coordinateInput.status, query, nationwide, city, searchKey]);
   const [gazetteer, setGazetteer] = useState<{ key: string; places: RoutePlace[] } | null>(null);
   useEffect(() => {
     if (!enabled || composing || source !== 'auto' || (city.trim() && !nationwide) || coordinateInput.status !== 'not-coordinate') return;
@@ -83,15 +121,18 @@ export function usePlaceSearch({
     }, 240);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [enabled, composing, source, city, nationwide, coordinateInput.status, query, searchKey]);
-  const places = coordinatePlace ? [coordinatePlace] : supplementPlaces(currentResponse?.places ?? [],
+  const online = merchant?.places.length ? appendUnique(merchant.places, currentResponse?.places ?? [],
+    place => place.name + '|' + place.coordinates.map(n => n.toFixed(5)).join(',')) : currentResponse?.places ?? [];
+  const candidates = mergeOpenPlaces(online, openResults?.key === searchKey ? openResults.places : []);
+  const places = coordinatePlace ? [coordinatePlace] : supplementPlaces(candidates,
     gazetteer?.key === searchKey ? gazetteer.places : [], query);
   const suggestions = currentResponse?.suggestions ?? [];
-  const warnings = currentResponse?.warnings ?? [];
+  const warnings = merchant?.warning ? [merchant.warning, ...currentResponse?.warnings ?? []] : currentResponse?.warnings ?? [];
   const error = enabled && coordinateInput.status === 'invalid'
     ? coordinateInput.error
     : currentResponse?.error ?? '';
   const next = currentResponse?.next;
-  const busy = coordinateInput.status !== 'not-coordinate' ? false : busyKey === searchKey;
+  const busy = coordinateInput.status !== 'not-coordinate' ? false : busyKey === searchKey || !!merchant?.busy;
 
   useEffect(() => {
     nearRef.current = near;

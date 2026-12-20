@@ -399,6 +399,20 @@ test('PlaceSearch renders real filter, result detail, share, count, and load-mor
   assert.equal(document.querySelectorAll('[data-place-result]').length, 2);
   assert.equal(document.querySelector('[data-place-result] strong').textContent, '示例豆仓');
   assert.match(document.querySelector('[data-place-result]').textContent, /我的收藏/);
+  const shop = {name:'示例茶铺（公园东门店）',source:'amap',precision:'poi',coordinates:[102.7,25.04]};
+  globalThis.__searchUiSnapshot = {...globalThis.__searchUiSnapshot, places:[shop]};
+  await setQueryThroughInput('示例茶铺');
+  assert.match(document.querySelector('[data-place-result]').textContent, /高德地图/);
+  await React.act(async () => document.querySelector('[data-place-result]').click());
+  assert.deepEqual(globalThis.__selectCalls.at(-1),shop);
+  let pinName;
+  props.onPickNamed = name => { pinName = name; };
+  globalThis.__searchUiSnapshot = {...globalThis.__searchUiSnapshot, places:[]};
+  await React.act(async () => root.render(render()));
+  await setQueryThroughInput('自选示例店铺');
+  const pick = Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('用此名称在地图上选点'));
+  await React.act(async () => pick.click());
+  assert.equal(pinName, '自选示例店铺');
 });
 
 test('RoutePanel keeps route search options stable while filters collapse and footer paging stays available', async (t) => {

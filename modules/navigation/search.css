@@ -712,3 +712,9 @@ html[data-shantu-keyboard='open'] .floating-search[data-search-owner='route'] {
 .place-search-more { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
 .place-search-more > button { color: var(--ui-input-ink,var(--ui-ink)); background: var(--ui-input-bg,rgba(128,128,128,.15)); border: 1px solid var(--ui-line); border-radius: var(--ui-radius-control); padding: 5px 9px; min-height: 32px; font-size: 12px; }
 .place-search-more > small { flex-basis: 100%; color: var(--ui-muted); }
+
+.merchant-service { flex: 0 0 auto; font-size: 12px; padding: 4px 6px; max-height: 142px; overflow-y: auto; }
+.merchant-service summary { cursor: pointer; color: var(--ui-ink); }
+.merchant-service p { margin: 4px 0; }
+.merchant-service input { width: 100%; min-width: 0; }
+.merchant-service output { display: block; overflow-wrap: anywhere; }

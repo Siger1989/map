@@ -9,7 +9,7 @@ type PlaceBridge = {
   incomingPlaceDismiss(token: string): void;
   incomingPlaceRetry?(token: string): void;
 };
-type IncomingState = { token: string; raw: string; parsed: ParsedIncomingPlace | null; searchText?: boolean; resolving?: boolean; retryable?: boolean };
+type IncomingState = { token: string; raw: string; parsed: ParsedIncomingPlace | null; searchText?: boolean; resolving?: boolean; retryable?: boolean; source?: 'amap' | 'google' };
 
 function nativeBridge(): PlaceBridge | undefined {
   if (typeof window === 'undefined') return undefined;
@@ -52,13 +52,13 @@ export function IncomingPlacePrompt({ onNavigate, onSave, onAutoSave, saveError,
       if (!native || document.hidden) return;
       try {
         const snapshot = native.incomingPlaceInfo();
-        const info = JSON.parse(snapshot) as { token?: unknown; raw?: unknown; reason?: unknown; title?: unknown; state?: unknown; retryable?: unknown };
+        const info = JSON.parse(snapshot) as { token?: unknown; raw?: unknown; reason?: unknown; title?: unknown; state?: unknown; retryable?: unknown; source?: unknown };
         if (typeof info.token !== 'string' || !info.token || info.token === handledToken.current || typeof info.raw !== 'string') { waiting = false; return; }
         if (snapshot === previous) return;
         previous = snapshot;
         waiting = info.state === 'resolving';
         if (info.state === 'resolving') {
-          if (alive) setIncoming({ token: info.token, raw: '', parsed: null, resolving: true });
+          if (alive) setIncoming({ token: info.token, raw: '', parsed: null, resolving: true, source: info.source === 'amap' ? 'amap' : 'google' });
           return;
         }
         if (info.raw.length > 8192) {
@@ -73,7 +73,7 @@ export function IncomingPlacePrompt({ onNavigate, onSave, onAutoSave, saveError,
           kind: 'unsupported' as const,
           reason: typeof info.reason === 'string' && info.reason ? info.reason : '分享内容无法安全读取。',
         };
-        if (alive) setIncoming({ token: info.token, raw: info.raw, parsed, retryable: info.retryable === true });
+        if (alive) setIncoming({ token: info.token, raw: info.raw, parsed, retryable: info.retryable === true, source: info.source === 'amap' ? 'amap' : 'google' });
       } catch { /* A malformed external intent never becomes a destination. */ }
       finally {
         // Completion events can arrive while the page is loading/resuming.
@@ -110,7 +110,7 @@ export function IncomingPlacePrompt({ onNavigate, onSave, onAutoSave, saveError,
   const place = incoming.parsed?.kind === 'place' ? incoming.parsed.place : null;
   const unsupportedReason = incoming.parsed?.kind === 'unsupported' ? incoming.parsed.reason : '';
   const automatic = incoming.parsed?.kind === 'place' && ['google-maps', 'amap-poi'].includes(incoming.parsed.format) && !!onAutoSave;
-  const sourceName = incoming.parsed?.kind === 'place' && incoming.parsed.format === 'amap-poi' ? '高德' : 'Google';
+  const sourceName = incoming.parsed?.kind === 'place' && ['amap-poi', 'amap-marker'].includes(incoming.parsed.format) || incoming.source === 'amap' ? '高德' : 'Google';
   const saved = automatic && autoResult?.token === incoming.token && autoResult.ok;
   const failedSave = automatic && autoResult?.token === incoming.token && !autoResult.ok;
   return <section role="dialog" aria-labelledby="incoming-place-title" aria-modal="false" aria-busy={incoming.resolving || undefined} style={{
@@ -121,7 +121,7 @@ export function IncomingPlacePrompt({ onNavigate, onSave, onAutoSave, saveError,
     boxShadow: '0 8px 28px rgba(0,0,0,.36)', font: '14px/1.45 system-ui, sans-serif',
   }}>
     <h2 id="incoming-place-title" style={{ margin: '0 0 4px', flexShrink: 0, fontSize: 14, fontWeight: 650 }}>
-      {incoming.searchText ? '收到地点文字' : incoming.resolving ? '正在读取 Google 地点…' : saved ? `已添加${sourceName === 'Google' ? ' Google ' : '高德'}地点` : place ? '收到一个地点' : '无法读取这个地点分享'}
+      {incoming.searchText ? '收到地点文字' : incoming.resolving ? (incoming.source === 'amap' ? '正在读取高德地点…' : '正在读取 Google 地点…') : saved ? `已添加${sourceName === 'Google' ? ' Google ' : '高德'}地点` : place ? '收到一个地点' : '无法读取这个地点分享'}
     </h2>
     <div style={{ overflowY: 'auto', minHeight: 0 }}>
     {place ? <>
@@ -137,7 +137,7 @@ export function IncomingPlacePrompt({ onNavigate, onSave, onAutoSave, saveError,
         : '导航会保存同名标记并设为路线终点，确认路线后再开始。'}</div>
     </> : incoming.searchText ? <div style={{ overflowWrap: 'anywhere' }}>{incoming.raw}
       <div>没有坐标。点击搜索后将联网查找，请核对结果。</div>
-    </div> : <div role={incoming.resolving ? 'status' : undefined} style={{ color: 'var(--ui-muted, #c2d6d0)' }}>{incoming.resolving ? '收到的是不含坐标的 Google 短链接，正在联网展开地点链接（最多约 12 秒）。带坐标的链接会直接识别。' : unsupportedReason}</div>}
+    </div> : <div role={incoming.resolving ? 'status' : undefined} style={{ color: 'var(--ui-muted, #c2d6d0)' }}>{incoming.resolving ? `收到的是不含坐标的${incoming.source === 'amap' ? '高德' : 'Google'}短链接，正在联网展开地点链接（最多约 12 秒）。带坐标的链接会直接识别。` : unsupportedReason}</div>}
     </div>
     {saveAttempted && !saved && saveError && <p role="alert" style={{ color: 'var(--ui-danger)', margin: '4px 0', fontSize: 12 }}>{saveError}</p>}
     <div style={{ display: 'flex', flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end', gap: 4, marginTop: 4 }}>
