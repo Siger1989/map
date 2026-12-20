@@ -45,6 +45,7 @@ import type { MapSource } from '../mapSources/types';
 
 const TerrainPrintModels = lazy(() => import('../terrainPrint/TerrainPrintModels').then(module => ({ default: module.TerrainPrintModels })));
 type Props = ComponentProps<typeof RouteCollectionsPanel> & {
+  guideShelf?: ComponentProps<typeof WorkbenchPanel>['guideShelf'];
   initialFolderName?: string;
   onImport?: () => void;
   onImportedData?: (data: Transfer) => void;
@@ -277,6 +278,7 @@ export function CollectionsPanel(props: Props) {
   if (legacy)
     return (
       <WorkbenchPanel
+        guideShelf={props.guideShelf}
         initialFolderName={props.initialFolderName}
         onImport={() => setImportOpen(true)}
         onTerrainModels={() => setTerrainModelsOpen(true)}

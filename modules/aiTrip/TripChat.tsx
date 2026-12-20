@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, ChevronDown, MapPinned, Settings2, Sparkles, X } from 'lucide-react';
 import { GEMINI_CHAT, tripBridge, requestTrip, listTripModels, type TripAnswer, type TripChatMessage, type TripConfig, type TripMode } from './client';
-import { emptyPreview, previewOf, savePreview, hasPinChanges, type Match, type Preview } from './plan';
+import { saveGuide, type Guide } from './guides';
+import { emptyPreview, previewOf, type Match, type Preview } from './plan';
 import { locateTrip } from './lookup';
 import { getAutoOrigin, needsOrigin } from './autoOrigin';
 import type { PositionFix } from '../position/types';
@@ -63,11 +64,13 @@ function modelFor(endpoint:string,fallback:string) {
   catch { return fallback; }
 }
 
-export function TripChat({onPreview,onSave,onClose,fix,locate,pinRequest}:{
+export function TripChat({onPreview,onOpenGuide,onViewGuide,savedGuides,onClose,fix,locate,pinRequest}:{
   pinRequest?: {id:string};
   fix?:PositionFix|null;locate?:()=>void;
   onPreview:(preview:Preview,focus:boolean,persisted?:boolean)=>void;
-  onSave:()=>void;
+  onOpenGuide?:(id:string)=>void;
+  onViewGuide?:(guide:Guide)=>void;
+  savedGuides?:Guide[];
   onClose:()=>void;
 }) {
   const [messages,setMessages] = useState<Bubble[]>([]);
@@ -128,7 +131,7 @@ export function TripChat({onPreview,onSave,onClose,fix,locate,pinRequest}:{
   const [mode,setMode]=useState<TripMode>('line');
   const [road,setRoad]=useState<PlannedRoute|null>(null);
   const [ascent,setAscent]=useState<number|null>(null);
-  const [overwrite,setOverwrite]=useState(false);
+
   const context=selectedContext(materials.extras);
   const hasMaterials=!!(context||materials.article||materials.image);
   const [settings,setSettings] = useState(false);
@@ -137,7 +140,10 @@ export function TripChat({onPreview,onSave,onClose,fix,locate,pinRequest}:{
   const [rows,setRows] = useState<Match[]>([]);
   const [busy,setBusy] = useState('');
   const [status,setStatus] = useState('');
-  const [saved,setSaved] = useState(false);
+  const [savedId,setSavedId]=useState('');
+  const stored=savedGuides?.find(g=>g.id===savedId);
+  const saved=!!savedId && (!savedGuides || !!stored);
+  const [guideBody,setGuideBody]=useState('');
   const request = useRef<AbortController|null>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const preview = previewOf(rows,mode,road);
@@ -164,7 +170,7 @@ export function TripChat({onPreview,onSave,onClose,fix,locate,pinRequest}:{
     setBusy('');
   }
   function reset() {
-    cancel(); setMaterials(blankMaterials);setEditing(false);setMode('line');setRoad(null);setAscent(null);setOverwrite(false);setRows([]); setMessages([]); setText(''); setSaved(false); setStatus('');
+    cancel(); setMaterials(blankMaterials);setEditing(false);setMode('line');setRoad(null);setAscent(null);setRows([]); setMessages([]);setGuideBody(''); setText(''); setSavedId(''); setStatus('');
     onPreview(emptyPreview,false);
   }
   const defaults = provider===4 ? geminiPresets : [providers[provider]!.model];
@@ -200,7 +206,7 @@ export function TripChat({onPreview,onSave,onClose,fix,locate,pinRequest}:{
     }
   }
   function update(next:Match[],focus=true,nextMode:TripMode=mode,keepRoad=false) {
-    setRows(next); setSaved(false);setOverwrite(false);setStatus('');setMode(nextMode);
+    setRows(next); setSavedId('');setStatus('');setMode(nextMode);
     if(!keepRoad){setRoad(null);setAscent(null);}
     onPreview(previewOf(next,nextMode,keepRoad?road:null),focus);
   }
@@ -215,10 +221,10 @@ export function TripChat({onPreview,onSave,onClose,fix,locate,pinRequest}:{
   async function calculateRoad() {
     if(!isRoad(mode)||request.current)return;
     const c=new AbortController(); request.current=c;
-    setBusy('正在按道路规划'+modes[mode]+'路线…');setStatus('');setOverwrite(false);
+    setBusy('正在按道路规划'+modes[mode]+'路线…');setStatus('');
     try {
       const result=await buildRoad(rows,mode,c.signal);
-      c.signal.throwIfAborted();setRoad(result);setSaved(false);setAscent(null);
+      c.signal.throwIfAborted();setRoad(result);setSavedId('');setAscent(null);
       onPreview(previewOf(rows,mode,result),true);
     } catch {
       if(!c.signal.aborted)setStatus('规划失败，请检查地点、路网覆盖或网络。没有用直线代替道路。');
@@ -229,7 +235,7 @@ export function TripChat({onPreview,onSave,onClose,fix,locate,pinRequest}:{
     const c=new AbortController();request.current=c;setBusy('正在估算爬升…');setStatus('');
     try {
       const metres=await climbMetres(road,c.signal);
-      if(!c.signal.aborted){setAscent(metres);if(metres==null)setStatus('海拔数据不可用，暂时无法估算爬升。');}
+      if(!c.signal.aborted){setAscent(metres);if(metres!=null)setSavedId('');if(metres==null)setStatus('海拔数据不可用，暂时无法估算爬升。');}
     } catch {if(!c.signal.aborted)setStatus('暂时无法估算爬升。');}
     finally{if(request.current===c){request.current=null;setBusy('');}}
   }
@@ -252,7 +258,7 @@ export function TripChat({onPreview,onSave,onClose,fix,locate,pinRequest}:{
     const question = text.trim();
     const prompt=question.replace(/https:\/\/[^\s<>"，。！？、）】』」]+/gi,'').trim()||'请根据所附资料提取行程，按游览顺序标记地点并把攻略写进每站备注。';
     const history: Bubble[] = sample ? [] : [...messages,{role:'user',content:prompt}];
-    setStatus(''); setSettings(false);setOverwrite(false);
+    setStatus(''); setSettings(false);
     if (!sample) { setText(''); setMessages(history); }
     try {
       let extras=materials.extras;
@@ -271,6 +277,7 @@ export function TripChat({onPreview,onSave,onClose,fix,locate,pinRequest}:{
       controller.signal.throwIfAborted();
       if(!sample)setMaterials({...materials,article:'',image:'',url:''});
       setMessages([...history,{role:'assistant',content:answer.reply,answer}]);
+      if(!answer.stops.length && !rows.length){setGuideBody(answer.reply);setSavedId('');}
       if (answer.stops.length) {
         setBusy('正在核对 ' + answer.stops.length + ' 个地点…');
         const nextMode:TripMode=sample?'line':answer.mode||(/骑行|自行车/.test(prompt)?'bicycle':/徒步|步行/.test(prompt)?'pedestrian':mode);
@@ -279,6 +286,9 @@ export function TripChat({onPreview,onSave,onClose,fix,locate,pinRequest}:{
           !/^(当前位置|我的位置|当前定位|出发位置)$/.test(stops[0]!.name) && stops.length<8) {
           stops.unshift({name:'当前位置',city:stops[0]!.city,note:'出发点',icon:'flag'});
         }
+        setGuideBody(answer.reply);
+        setRows([]);setSavedId('');setRoad(null);setAscent(null);
+        onPreview(emptyPreview,false);
         let lastCount=0;
         const matches=await locateTrip(stops,controller.signal,sample,sample?{}:extras,partial=>{
           if(controller.signal.aborted)return;
@@ -311,18 +321,31 @@ export function TripChat({onPreview,onSave,onClose,fix,locate,pinRequest}:{
       if (request.current === controller) { request.current = null; setBusy(''); }
     }
   }
-  function save(replace?:boolean) {
-    if (!count || saved || busy) return;
+  const canCollect=!!(rows.length || guideBody.trim());
+  function save(){
+    if(!canCollect || saved || busy)return;
     try {
-      if(replace===undefined&&hasPinChanges(preview)){setFolded(false);setOverwrite(true);return;}
-      savePreview(preview,localStorage,replace===true);setOverwrite(false);setSaved(true);onSave();onPreview(preview,true,true);setFolded(true);
-      setStatus('已保存到收藏，关闭对话后仍会保留。');
-    } catch { setFolded(false);setStatus('保存未完成，请检查收藏数量和存储空间。'); }
+      const names=rows.map(r=>r.name).filter(name=>name!=='当前位置');
+      const title=(names.length?names.join(' → '):guideBody.split('\n')[0]||'我的攻略').slice(0,60);
+      const guide=saveGuide({title,body:guideBody,mode,preview,
+        pending:rows.filter(row=>row.selected<0).map(({name,city,note})=>({name,city,note})),
+        ...(road?{stats:formatDistance(road.distance)+' · 预计 '+formatDuration(road.duration)+(ascent!==null?' · 爬升约 '+Math.round(ascent)+' 米':'')}:{})});
+      setSavedId(guide.id);
+      onPreview(preview,count>0,true);
+      setFolded(count>0);
+      setStatus('整份攻略已保存到「收藏 → 攻略」。');
+    } catch {setFolded(false);setStatus('攻略未能保存，原收藏已保留。请检查本机存储空间。');}
+  }
+  function viewMap(){
+    if(stored&&onViewGuide)onViewGuide(stored);
+    else onPreview(preview,true,saved);
+    setFolded(true);
   }
   if (folded) return <div className="trip-return" data-map-ui onPointerDown={e=>e.stopPropagation()}>
     <button type="button" onClick={()=>setFolded(false)}><Sparkles size={16}/> 返回攻略
       {count>0?' · 已标 '+count+' 站':''}{busy?' · 处理中':count<rows.length?' · 待核对 '+(rows.length-count):saved?' · 已收藏':''}</button>
-    {count>0&&!saved&&!busy&&<button className="trip-collect" onClick={()=>save()}>收藏</button>}
+    {saved&&onOpenGuide&&<button className="trip-collect" onClick={()=>onOpenGuide(savedId)}>查看攻略</button>}
+    {count>0&&!saved&&!busy&&<button className="trip-collect" onClick={save}>收藏攻略</button>}
   </div>;
   return <aside className="trip-chat" role="dialog" aria-label="AI 攻略" data-map-ui
     onPointerDown={e=>e.stopPropagation()} onWheel={e=>e.stopPropagation()}>
@@ -404,7 +427,7 @@ export function TripChat({onPreview,onSave,onClose,fix,locate,pinRequest}:{
         <button className="trip-primary" aria-label="返回对话" onClick={()=>{setSecret('');setManual(false);setConfirmClear(false);setStatus('');setSettings(false);}}>返回对话</button>
       </div> : <>
         {!messages.length && <div className="trip-intro">
-          <b>这次想去哪儿？</b><p>{automatic?'问附近或从这里出发，发送时自动获取位置。':'已关闭自动定位，可在资料中手动添加位置。'}生成后直接看地图，点标记看攻略，收藏后长期保留。</p>
+          <b>这次想去哪儿？</b><p>{automatic?'问附近或从这里出发，发送时自动获取位置。':'已关闭自动定位，可在资料中手动添加位置。'}生成后直接看地图，点标记查看备注，整份行程可存入「收藏 → 攻略」。</p>
           {locked && <button className="trip-primary" onClick={openSettings}>解锁 Gemini</button>}
           <button onClick={()=>setText('帮我规划昆明半日游，逛翠湖、看历史建筑，最后喝杯咖啡。')}>昆明半日游，散步和咖啡</button>
           <button onClick={()=>{setText('根据我的定位，规划明天的骑行环线，标出补水点、拍照点和休息时间，最后回到起点。');}}>从当前位置出发，明天去骑行</button>
@@ -412,7 +435,7 @@ export function TripChat({onPreview,onSave,onClose,fix,locate,pinRequest}:{
         </div>}
         <div role="log" aria-live="polite">{messages.map((m,i)=><p className={'trip-bubble '+m.role} key={i}>{m.content}</p>)}</div>
         {!!rows.length && <div className="trip-stops">
-          <strong>已定位 {count} / {rows.length} 站 · 备注将随标记收藏</strong>
+          <strong>已定位 {count} / {rows.length} 站 · 备注随整份攻略保存</strong>
           {rows.map((r,i)=><div className="trip-stop" key={i} data-trip-id={'trip-preview-'+i}>
             <b>{i+1}　{r.name}</b><small style={{whiteSpace:'pre-wrap'}}>{r.city} · {r.note}</small>
             {r.options.length ? <select disabled={!!busy} aria-label={'核对'+r.name} value={r.selected} onChange={e=>update(rows.map((item,j)=>j===i?{...item,selected:Number(e.target.value)}:item))}>
@@ -458,12 +481,10 @@ export function TripChat({onPreview,onSave,onClose,fix,locate,pinRequest}:{
     {(status || busy) && <div role="status" className="trip-status">{busy || status}</div>}
     {editing && <footer><button className="trip-primary trip-done" onClick={()=>{setEditing(false);setStatus('');}}>返回对话</button></footer>}
     {!settings && !editing && <footer>
-      {overwrite&&<><small>已有同名同位置标记。是否更新备注、图标和颜色？</small>
-        <div className="trip-actions"><button onClick={()=>save(false)}>保留原有</button>
-        <button onClick={()=>save(true)}>确认更新</button><button onClick={()=>setOverwrite(false)}>取消</button></div></>}
-      {count>0 && !overwrite && <div className="trip-actions">
-        <button onClick={()=>{onPreview(preview,true,saved);setFolded(true);}}>看地图</button>
-        <button className="trip-primary" disabled={saved || !!busy} onClick={()=>save()}>{saved?'已收藏':preview.areas?.length?'保存标记和区域':preview.lines.length?'保存标记和连线':'仅保存已定位标记'}</button>
+      {canCollect && <div className="trip-actions">
+        {count>0&&<button onClick={viewMap}>看地图</button>}
+        <button className="trip-primary" disabled={!!busy || (saved&&!onOpenGuide)}
+          onClick={()=>saved?onOpenGuide?.(savedId):save()}>{saved?'查看已收藏攻略':'收藏整份攻略'}</button>
       </div>}
       {!materials.extras.origin&&<button className="trip-auto" role="switch" aria-checked={automatic} disabled={!!busy}
         onClick={()=>{setAutomatic(!automatic);try{localStorage.setItem('trip-auto-origin',automatic?'off':'on');}catch{ /* session only */ }}}>

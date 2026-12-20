@@ -63,13 +63,15 @@ test('category tabs pan with mouse and touch, reorder only after stationary long
   const all = () => host.querySelector('[data-collection-tab="all"]');
   const route = () => host.querySelector('[data-collection-tab="route"]');
   const setButtonRects = () => {
-    const positions = { regions: 10, all: 60, hidden: 110, route: 160 };
+    const positions = { regions: 10, all: 60, guide: 110, hidden: 160, route: 210 };
     for (const button of nav.querySelectorAll('[data-collection-tab]')) {
       const left = positions[button.dataset.collectionTab];
       button.getBoundingClientRect = () => ({ left, right: left + 40, top: 0, bottom: 36, width: 40, height: 36 });
     }
   };
   setButtonRects();
+  assert.deepEqual([...nav.querySelectorAll('[data-collection-tab]')].slice(0,5).map(b=>b.dataset.collectionTab),
+    ['regions','all','guide','hidden','route'],'existing order gains the guide tab beside All');
 
   await act(async () => {
     all().dispatchEvent(pointer(window, 'pointerdown', { kind: 'mouse', x: 70 }));
@@ -92,11 +94,11 @@ test('category tabs pan with mouse and touch, reorder only after stationary long
   await act(async () => {
     all().dispatchEvent(pointer(window, 'pointerdown', { id: 3, kind: 'touch', x: 70 }));
     await new Promise(resolve => setTimeout(resolve, 480));
-    nav.dispatchEvent(pointer(window, 'pointermove', { id: 3, kind: 'touch', x: 180 }));
-    nav.dispatchEvent(pointer(window, 'pointerup', { id: 3, kind: 'touch', x: 180 }));
+    nav.dispatchEvent(pointer(window, 'pointermove', { id: 3, kind: 'touch', x: 230 }));
+    nav.dispatchEvent(pointer(window, 'pointerup', { id: 3, kind: 'touch', x: 230 }));
   });
   assert.equal(reordered.length, 1, 'stationary long press activates reorder');
-  assert.equal(reordered[0][3], 'all');
+  assert.deepEqual(reordered[0].slice(0,5), ['regions','guide','hidden','route','all']);
   assert.deepEqual(selected, [], 'reorder gesture does not select');
 
   await act(async () => {

@@ -149,6 +149,12 @@ test('AI chat keeps follow-up context, previews sourced points and does not expo
   assert.equal(preview.lines.length,0);
   const points=preview.pins.map(p=>p.coordinates);
   await click('.trip-collect');
+  const [whole]=JSON.parse(prefs.get('shantu-guides-v1'));
+  assert.equal(whole.body,'按要求安排');
+  assert.equal(whole.preview.pins.length,2);
+  assert.equal(whole.preview.pins[1].note,'停留一刻钟');
+  assert.ok(!JSON.stringify(whole).includes('example-only'));
+  assert.ok(!JSON.stringify(whole).includes('测试文章，推荐桥头休息'));
   assert.equal(persisted,true);
   assert.equal(focus,true);
   assert.deepEqual(preview.pins.map(p=>p.coordinates),points);

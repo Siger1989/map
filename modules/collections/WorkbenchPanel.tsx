@@ -52,6 +52,7 @@ import { useWorkbenchData } from './useWorkbenchData';
 import { catalogEntries } from './catalog';
 import { collectionSpreadsheet, collectionTransfer } from './export';
 import { selectedWorkbenchKeys } from './workbenchShareData';
+import { GuideShelf } from '../aiTrip/GuideShelf';
 import { CollectionTabs } from './CollectionTabs';
 import { matchesCollectionTab } from './tabOrder';
 import './workbenchCache.css';
@@ -59,6 +60,7 @@ import { CachePackageList } from './CachePackageList';
 import type { TripPackage } from '../outdoor/offline';
 
 type Props = {
+  guideShelf?: Omit<import('react').ComponentProps<typeof GuideShelf>, 'query'> & {error:string};
   initialFolderName?: string;
   onImport?: () => void;
   onTerrainModels?: () => void;
@@ -95,7 +97,7 @@ export function WorkbenchPanel(props: Props) {
     }
   }, [items, props.initialFolderName]);
   const [query, setQuery] = useState(''),
-    [type, setType] = useState('all'),
+    [type, setType] = useState(props.guideShelf?.initial?'guide':'all'),
     [regionMode, setRegionMode] = useState(false);
   const [sort, setSort] = useState<WorkbenchSortOrder>('manual'),
     [sortCenter, setSortCenter] = useState<[number, number]>(props.center);
@@ -103,6 +105,12 @@ export function WorkbenchPanel(props: Props) {
   const [batch, setBatch] = useState(false),
     [checked, setChecked] = useState(new Set<string>()),
     [active, setActive] = useState('');
+  const guideMode=type==='guide';
+  useEffect(()=>{
+    if(!props.guideShelf?.initial)return;
+    setType('guide');setRegionMode(false);setQuery('');
+    setBatch(false);setChecked(new Set());setActive('');
+  },[props.guideShelf?.initial]);
   const [selectionFlash, setSelectionFlash] = useState('');
   const selectionFlashFrame = useRef<number | null>(null);
   const selectionFlashTimer = useRef<number | null>(null);
@@ -567,12 +575,12 @@ export function WorkbenchPanel(props: Props) {
             <div>
               <strong>收藏</strong>
               <small>
-                {batch || checked.size > 0
+                {guideMode ? (props.guideShelf?.guides.length ?? 0)+' 份攻略' : batch || checked.size > 0
                   ? `已选 ${checked.size} 项`
                   : `${workbenchLeaves(items).length} 项`}
               </small>
             </div>
-            {props.onImport && <button aria-label="导入收藏文件" onClick={props.onImport}>导入</button>}
+            {!guideMode&&<>{props.onImport && <button aria-label="导入收藏文件" onClick={props.onImport}>导入</button>}
             {props.onTerrainModels && <button type="button" aria-label="模型预览" title="模型预览" onClick={props.onTerrainModels}><Box size={17} /></button>}
             <button
               aria-label={batch ? '完成多选' : '进入多选'}
@@ -594,6 +602,7 @@ export function WorkbenchPanel(props: Props) {
             >
               <Trash2 size={18} />
             </button>
+            </>}
             <button
               className="workbench-close ui-panel-close"
               aria-label="关闭收藏"
@@ -605,12 +614,12 @@ export function WorkbenchPanel(props: Props) {
           </header>
           <div className="workbench-search">
             <SmartInput
-              aria-label={type === 'cache' ? '搜索缓存路线和图源' : '搜索收藏'}
-              placeholder={type === 'cache' ? '搜索缓存路线 / 图源' : '搜索收藏'}
+              aria-label={guideMode?'搜索攻略':type === 'cache' ? '搜索缓存路线和图源' : '搜索收藏'}
+              placeholder={guideMode?'搜索攻略、地名或备注':type === 'cache' ? '搜索缓存路线 / 图源' : '搜索收藏'}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
-            <WorkbenchSort
+            {!guideMode&&<><WorkbenchSort
               value={sort}
               onChange={(value) => {
                 setSort(value);
@@ -635,6 +644,7 @@ export function WorkbenchPanel(props: Props) {
             >
               <MoreHorizontal size={19} />
             </button>
+            </>}
           </div>
           <CollectionTabs
             order={store.data?.collections?.tabOrder}
@@ -643,6 +653,10 @@ export function WorkbenchPanel(props: Props) {
             disabled={!store.ready}
             onSelect={(key) => {
               cancelSelectionFlash();
+              if(key==='guide'||guideMode){
+                setBatch(false);setChecked(new Set());setActive('');setRegionMode(false);setQuery('');swipe.cancel();
+                if(key==='regions')setType('all');
+              }
               if (key === 'regions') {
                 setRegionMode(!regionMode);
                 setActive('');
@@ -654,12 +668,14 @@ export function WorkbenchPanel(props: Props) {
               return ok;
             }}
           />
-          {sort !== 'manual' && (
+          {!guideMode && sort !== 'manual' && (
             <div className="workbench-sort-label">
               {WORKBENCH_SORTS.find((s) => s.id === sort)!.detail}
               {sort === 'nearest' || sort === 'farthest' ? ' · 地图中心' : ''}
             </div>
           )}
+          {guideMode && props.guideShelf?.error && <div className="workbench-status" role="alert">{props.guideShelf.error}</div>}
+          {guideMode && props.guideShelf ? <GuideShelf {...props.guideShelf} query={query}/> :
           <div ref={swipe.list} className="workbench-tree-list">
             <div className="workbench-tree-content">
             {type === 'all' && (
@@ -682,8 +698,8 @@ export function WorkbenchPanel(props: Props) {
             ) : sortWorkbenchItems(view, sort, sortCenter).map((i) => row(i))}
             {!view.length && type !== 'cache' && <p className="workbench-empty">{type === 'hidden' ? '暂无隐藏项目' : type === 'route' ? '暂无匹配的行程或路线计划' : '没有匹配的收藏'}</p>}
             </div>
-          </div>
-          {batch && (
+          </div>}
+          {!guideMode && batch && (
             <div className="workbench-batch">
               <button
                 disabled={!checked.size}

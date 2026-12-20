@@ -163,6 +163,8 @@ import {
 } from '@/modules/navigation/types';
 import { normalizeTrackStyle } from '@/modules/tracks/style';
 import { emptyPreview, type Preview } from '@/modules/aiTrip/plan';
+import { useGuideLibrary } from '@/modules/aiTrip/useGuideLibrary';
+import type { Guide } from '@/modules/aiTrip/guides';
 import { TripChat } from '@/modules/aiTrip/TripChat';
 import { useManualTracks } from '@/modules/tracks/useManualTracks';
 import { focusLockVisibility } from '@/modules/controls/focusLockVisibility';
@@ -443,6 +445,14 @@ export default function Home() {
   const position = usePosition();
   const tracks = useManualTracks();
   const annotations = useAnnotations();
+  const library=useGuideLibrary(annotations.items,tracks.saved,areas.items);
+  const {preview:guidePreview,hidden:hiddenLegacy,owners:guideOwners}=library.layers;
+  const guideDrawings=useMemo(()=>({
+    pins:[...guidePreview.pins,...tripPreview.pins],
+    lines:[...guidePreview.lines,...tripPreview.lines],
+    areas:[...(guidePreview.areas??[]),...(tripPreview.areas??[])],
+  }),[guidePreview,tripPreview]);
+  useEffect(()=>{if(panel!=='favorites')library.setInitial(undefined);},[panel]);
   const [pendingPinName, setPendingPinName] = useState('');
   useEffect(() => { if (annotations.picking !== 'pin') setPendingPinName(''); }, [annotations.picking]);
   const recorder = useRecording();
@@ -593,7 +603,7 @@ export default function Home() {
   };
   const areaOverlay = useMemo(
     () => ({
-      items: tripPreview.areas?.length ? [...areas.items,...tripPreview.areas] : areas.items,
+      items: [...areas.items.filter(a=>!hiddenLegacy.has(a.id)),...guideDrawings.areas],
       selected: areas.selected,
       draft: areas.draft,
       preview:
@@ -605,7 +615,7 @@ export default function Home() {
             }
           : null,
     }),
-    [areas.items, areas.selected, areas.draft, featureMove, tripPreview.areas],
+    [areas.items, areas.selected, areas.draft, featureMove, guideDrawings.areas,hiddenLegacy],
   );
   const [sectionListOpen, setSectionListOpen] = useState(false);
   const {
@@ -1288,8 +1298,8 @@ export default function Home() {
       ? { ...a, visible: false, _hiddenByPhoto: true } : a);
   }, [annotationOverlay, photoOverlay]);
   const mapAnnotations = useMemo(
-    () => [...displayedAnnotations, ...(editor.session?.pendingMarkers ?? []), ...teamPins, ...sharedPin, ...tripPreview.pins],
-    [displayedAnnotations, editor.session?.pendingMarkers, teamPins, sharedPin, tripPreview.pins],
+    () => [...displayedAnnotations.filter(p=>!hiddenLegacy.has(p.id)), ...(editor.session?.pendingMarkers ?? []), ...teamPins, ...sharedPin, ...guideDrawings.pins],
+    [displayedAnnotations, editor.session?.pendingMarkers, teamPins, sharedPin, guideDrawings.pins,hiddenLegacy],
   );
   const mapSection = useMemo(() => section.survey ? { ...section, enabled: false } : section, [section]);
   const mapSections = useMemo(() => sections.items.filter(s => !s.settings.survey), [sections.items]);
@@ -2002,10 +2012,36 @@ export default function Home() {
   const socialRoutes = useMemo(() => (panel === 'friends' || chatCompact) ? cacheRoutes.map(socialRouteChoice) : [], [cacheRoutes, panel, chatCompact]);
   const mapTracks = useMemo(() => {
     const base = socialRouteOverlay(routeDisplay.tracks, sharedRoute);
-    if (!tripPreview.lines.length) return base;
-    if (!base.visible) return { ...base, visible:true, saved:tripPreview.lines, draft:[], nodes:[], linePoint:null, activeNode:null };
-    return { ...base, saved:[...base.saved, ...tripPreview.lines] };
-  }, [routeDisplay.tracks, sharedRoute, tripPreview.lines]);
+    const lines=guideDrawings.lines;
+    if (!lines.length && !hiddenLegacy.size) return base;
+    if (!base.visible) return lines.length ? { ...base, visible:true, saved:lines, draft:[], nodes:[], linePoint:null, activeNode:null } : base;
+    return { ...base, saved:[...base.saved.filter(t=>!hiddenLegacy.has(t.id)), ...lines] };
+  }, [routeDisplay.tracks, sharedRoute, guideDrawings.lines,hiddenLegacy]);
+  function openGuide(target:{id:string;pinId?:string}){
+    if(focusLock.locked || editor.session || measurement.active || survey.active)return;
+    setCollectionSelectedKeys([]);setCollectionOutputKey(null);
+    library.setInitial({...target});
+    setPanel('favorites');
+  }
+  function locateGuide(guide:Guide,pinId?:string){
+    const pin=pinId?guide.preview.pins.find(p=>p.id===pinId):undefined;
+    const points=pin?[pin.coordinates]:[
+      ...guide.preview.pins.filter(p=>p.visible).map(p=>p.coordinates),
+      ...guide.preview.lines.flatMap(l=>l.segments.flat()),
+      ...(guide.preview.areas??[]).flatMap(a=>a.boundary),
+    ];
+    if(!points.length){setMapStatus('暂无可显示的地点，请先显示标记。');return;}
+    if(!guide.visible || pin?.visible===false){
+      const updated=library.onUpdate(guide.id,g=>({...g,visible:true,preview:{...g.preview,
+        pins:g.preview.pins.map(p=>p.id===pinId?{...p,visible:true}:p)}}));
+      if(!updated)return;
+    }
+    preserveFavoritesFocus();setPanel(null);userBrowse();follow.pause();
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if(points.length===1)map.current?.focusPoint(points[0]!);
+      else map.current?.fitCollection(points,{top:115,bottom:120,left:50,right:85});
+    }));
+  }
   const previewCacheTrip = (trip: import('@/modules/outdoor/offline').TripPackage) => {
     const preview = cachePackagePreview(trip);
     if (preview.plannedBounds) {
@@ -2703,6 +2739,8 @@ export default function Home() {
           areaOverlay={areaOverlay}
           onModelTerrainStatus={setModelTerrainStatus}
           onAreaSelect={(id) => {
+            const guide=guideOwners.get(id);
+            if(guide){openGuide(guide);return;}
             if (focusLock.locked) return;
             if (editor.session || !switchFromSection()) return;
             areas.select(id);
@@ -2783,6 +2821,8 @@ export default function Home() {
             survey.picking || survey.dragging || survey.markerTarget,
           )}
           onTrackSelect={(id) => {
+            const guide=guideOwners.get(id);
+            if(guide){openGuide(guide);return;}
             if (id === SOCIAL_ROUTE_ID) return;
             if (focusLock.locked || !switchFromSection()) return;
             if (id.startsWith('favorite:')) {
@@ -2799,8 +2839,10 @@ export default function Home() {
               setPanel('route');
             });
           }}
-          onTrackLineSelect={point => { if (point.trackId === SOCIAL_ROUTE_ID || (editor.session && panel !== null)) return; if (!focusLock.locked && switchFromSection()) selectLinePoint(point); }}
+          onTrackLineSelect={point => { const owner=guideOwners.get(point.trackId);if(owner){openGuide(owner);return;} if (point.trackId === SOCIAL_ROUTE_ID || (editor.session && panel !== null)) return; if (!focusLock.locked && switchFromSection()) selectLinePoint(point); }}
           onTrackNodeSelect={(node) => {
+            const guide=guideOwners.get(node.trackId);
+            if(guide){openGuide(guide);return;}
             if (editor.session && panel !== null) return;
             if (!switchFromSection()) return;
             if (node.trackId === 'live-recording') return;
@@ -2891,6 +2933,8 @@ export default function Home() {
             }
           }}
           onAnnotationSelect={(id) => {
+            const guide=guideOwners.get(id);
+            if(guide){openGuide(guide);return;}
             if (tripChatOpen && tripPreview.pins.some(pin=>pin.id===id)) {
               setTripPinRequest({id});
               return;
@@ -4010,7 +4054,7 @@ export default function Home() {
               onView={point => { userBrowse(); recenterCoordinates([[point.lng, point.lat]], 'marker'); }} />} />
           </Suspense>
         </SpringPresence>
-        {tripChatOpen && <TripChat
+        {tripChatOpen && <div hidden={panel==='favorites'}><TripChat
           fix={displayedFix?.provider==='ip' ? null : displayedFix}
           locate={() => position.locate()}
           pinRequest={tripPinRequest}
@@ -4024,9 +4068,11 @@ export default function Home() {
             if (points.length === 1) map.current?.focusPoint(points[0]!);
             else map.current?.fitCollection(points, {top:115, bottom:112, left:72, right:90});
           }}
-          onSave={() => tracks.setVisible(true)}
+          onOpenGuide={id=>openGuide({id})}
+          onViewGuide={guide=>locateGuide(guide)}
+          savedGuides={library.guides}
           onClose={() => { setTripPinRequest(undefined); setTripPreview(emptyPreview); setTripChatOpen(false); }}
-        />}
+        /></div>}
         <ControlDock
           onTripChat={() => {
             if (!prepareFeatureSwitch(false)) return;
@@ -4436,6 +4482,8 @@ export default function Home() {
           )}
           {panel === 'favorites' && (
             <CollectionsPanel
+              guideShelf={{guides:library.guides,initial:library.initial,error:library.error,
+                onLocate:locateGuide,onUpdate:library.onUpdate}}
               initialTerrainModelId={initialTerrainModelId}
               terrainModelSources={terrainModelSources}
               initialFolderName={photoCollectionOpen ? '照片' : undefined}

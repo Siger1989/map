@@ -2,6 +2,7 @@
 export const COLLECTION_TABS = {
   regions: '地区',
   all: '全部',
+  guide: '攻略',
   cache: '地图缓存',
   hidden: '隐藏',
   route: '行程',
@@ -42,6 +43,10 @@ export function completeTabOrder(order?: CollectionTab[]): CollectionTab[] {
   if (order && !order.includes('hidden')) {
     next.splice(next.indexOf('hidden'), 1);
     next.splice(next.indexOf('all') + 1, 0, 'hidden');
+  }
+  if(order && !order.includes('guide')){
+    next.splice(next.indexOf('guide'),1);
+    next.splice(next.indexOf('all')+1+(order.includes('hidden')?0:1),0,'guide');
   }
   return next;
 }
