@@ -5,3 +5,6 @@
 research/geology/** -text -whitespace
 references/chat-attachments-20261008/** -text -whitespace
 地质资料/** -text -whitespace
+
+# Reproducible GeoNames shards. Review scripts/build-geonames-cn.py instead of generated rows.
+public/place-cn/[0-9]*.txt -diff -text

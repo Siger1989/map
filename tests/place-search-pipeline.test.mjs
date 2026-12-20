@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPlaceSearcher, PlaceSearchError } from '../modules/navigation/placeSearch.ts';
-import { normalizeTiandituGeocode } from '../modules/navigation/tiandituGeocoder.ts';
+import { isAddressLike, normalizeTiandituGeocode } from '../modules/navigation/tiandituGeocoder.ts';
 import { normalizeTiandituSuggestions } from '../modules/navigation/tiandituSearch.ts';
 
 const point = (name, coordinates, properties = {}) => ({
@@ -27,6 +27,41 @@ test('address encoding does not duplicate a city already present in the full add
   await service.searchPlacesDetailed('四川省成都市公开路12号', null, signal(), 'tianditu', {city:'成都市'});
   await service.searchPlacesDetailed('公开路12号', null, signal(), 'tianditu', {city:'成都市'});
   assert.deepEqual(requests, ['四川省成都市公开路12号', '成都市 公开路12号']);
+});
+
+test('recognizes pasted Chinese building addresses and collapses line breaks before TianDiTu lookup', async () => {
+  const requests = [];
+  const service = createPlaceSearcher({
+    getConfig: () => ({ domestic: true, token: 'test-key' }),
+    minIntervalMs: 0,
+    fetch: async (url) => {
+      const address = JSON.parse(new URL(url).searchParams.get('ds')).keyWord;
+      requests.push(address);
+      return tdt({status:'0',location:{lon:104,lat:30,level:'门址'}});
+    },
+  });
+  const pasted = '四川省成都市\n武侯区 人民南路四段\n12号 3栋 2单元 501室';
+  assert.equal(isAddressLike(pasted), true);
+  const result = await service.searchPlacesDetailed(pasted, [120, 40], signal(), 'tianditu');
+  assert.equal(requests[0], '四川省成都市 武侯区 人民南路四段 12号 3栋 2单元 501室');
+  assert.equal(result.places[0].name, requests[0]);
+  assert.equal(result.places[0].precision, 'address');
+});
+
+test('falls back to domestic keyword search if TianDiTu address geocoder has a transient error', async () => {
+  const requests = [];
+  const service = createPlaceSearcher({
+    getConfig: () => ({ domestic: true, token: 'test-key' }),
+    minIntervalMs: 0,
+    fetch: async (url) => {
+      if (url.includes('/geocoder')) throw new Error('temporary outage');
+      requests.push(new URL(url).searchParams.get('postStr'));
+      return tdt({ status: { infocode: 1000 }, pois: [{ name: '12号楼', lonlat: '104,30', address: '四川省成都市武侯区人民南路' }], count: 1 });
+    },
+  });
+  const result = await service.searchPlacesDetailed('四川省成都市武侯区人民南路12号楼', [120, 40], signal(), 'tianditu');
+  assert.ok(requests.length >= 1);
+  assert.equal(result.places.length, 1);
 });
 
 function searcher(fetch, { domestic = false, offlineSearch = async () => [] } = {}) {

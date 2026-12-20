@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
 final class IncomingPlaces {
     private static final int LIMIT = 8192;
     private static final Pattern GEO_TEXT = Pattern.compile("(?i)\\bgeo:");
-    private static final Pattern TENCENT_MARKER_TEXT = Pattern.compile("(?i)https://apis\\.map\\.qq\\.com/uri/v1/marker(?:[?#\\s]|$)");
+    private static final Pattern TENCENT_PLACE_TEXT = Pattern.compile("(?i)(?:https://apis\\.map\\.qq\\.com/uri/v1/(?:marker|geocoder)|qqmap://map/(?:marker|geocoder))(?:[?#\\s]|$)");
     private static final Pattern URL_TOKEN = Pattern.compile("(?i)https?://[^\\s<>\\\"']+");
     interface Notifier { void notifyIncomingPlace(); }
 
@@ -60,7 +60,7 @@ final class IncomingPlaces {
         if (Intent.ACTION_VIEW.equals(action)) {
             Uri uri = intent.getData();
             if (uri == null) return false;
-            if ("geo".equalsIgnoreCase(uri.getScheme()) || isTencentMarker(uri)) candidate = intent.getDataString();
+            if ("geo".equalsIgnoreCase(uri.getScheme()) || isTencentPlace(uri)) candidate = intent.getDataString();
             else if (GooglePlaceLinkResolver.isGoogleMapsUrl(intent.getDataString())) {
                 candidate = intent.getDataString(); google = true;
             } else if (isAmapPoiUrl(intent.getDataString())) {
@@ -99,6 +99,12 @@ final class IncomingPlaces {
                     return false;
                 } else if (text != null && text.length() > 0 && (mime == null || "text/plain".equalsIgnoreCase(mime))) {
                     candidate = "";
+                    String phrase = textValue.trim().replaceAll("\\s+", " ");
+                    // Only expose a short name/address for explicit user-confirmed search.
+                    if (phrase.length() >= 2 && phrase.length() <= 120 &&
+                        phrase.matches("[\\p{L}\\p{N} (),，、（）·#号-]+") && phrase.matches(".*\\p{L}.*")) {
+                        candidate = phrase;
+                    }
                     unsupportedReason = textValue.toLowerCase(java.util.Locale.ROOT).contains("https://surl.amap.com/")
                         ? "高德短链接尚未接入解析。本版支持带坐标的高德地点长链接；路线分享暂不支持自动导入。"
                         : "无法从此分享确认地点，请分享带坐标的单个地点链接。";
@@ -119,6 +125,8 @@ final class IncomingPlaces {
             if (candidate.length() > LIMIT) {
                 reason = "分享内容超过安全读取长度，无法处理。";
                 state = "unsupported";
+            } else if (unsupportedReason != null && !candidate.isEmpty()) {
+                state = "searchText";
             } else if (unsupportedReason != null) {
                 reason = unsupportedReason;
                 state = "unsupported";
@@ -215,11 +223,13 @@ final class IncomingPlaces {
         return !java.util.Arrays.asList("googlemaps", "googlemap", "maps", "谷歌地图", "google地点", "谷歌地点", "分享google地点", "分享谷歌地点", "分享google地图", "分享谷歌地图").contains(normalized);
     }
 
-    private static boolean isTencentMarker(Uri uri) {
-        return "https".equalsIgnoreCase(uri.getScheme())
+    private static boolean isTencentPlace(Uri uri) {
+        boolean web = "https".equalsIgnoreCase(uri.getScheme())
             && "apis.map.qq.com".equalsIgnoreCase(uri.getHost())
-            && "/uri/v1/marker".equals(uri.getPath())
-            && uri.getUserInfo() == null;
+            && ("/uri/v1/marker".equals(uri.getPath()) || "/uri/v1/geocoder".equals(uri.getPath()));
+        boolean app = "qqmap".equalsIgnoreCase(uri.getScheme()) && "map".equalsIgnoreCase(uri.getHost())
+            && ("/marker".equals(uri.getPath()) || "/geocoder".equals(uri.getPath()));
+        return (web || app) && uri.getUserInfo() == null && uri.getPort() == -1 && uri.getFragment() == null;
     }
 
     private static boolean isAmapPoiUrl(String value) {
@@ -256,7 +266,7 @@ final class IncomingPlaces {
     private static boolean looksLikeSupportedPlace(String text) {
         if (text == null) return false;
         String bounded = text.length() > LIMIT ? text.substring(0, LIMIT) : text;
-        return GEO_TEXT.matcher(bounded).find() || TENCENT_MARKER_TEXT.matcher(bounded).find();
+        return GEO_TEXT.matcher(bounded).find() || TENCENT_PLACE_TEXT.matcher(bounded).find();
     }
 
     private static boolean hasDocumentUri(Intent intent) {

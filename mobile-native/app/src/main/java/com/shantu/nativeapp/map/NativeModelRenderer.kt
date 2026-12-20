@@ -641,68 +641,73 @@ internal object NativeModelRenderer {
     ): earth.worldwind.render.image.ImageSource = markerGlyph("icon:$icon:$color:$density:${if (selected) 1 else 0}") {
         val key = "icon:$icon:$color:$density:${if (selected) 1 else 0}"
         markerImageSource(key) {
-            val size = 64 * density
-            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap).apply { scale(density.toFloat(), density.toFloat()) }
-            val cx = 32f
-            val cy = if (selected) 21.0f else 24f
-            val radius = if (selected) 17.0f else 18.5f
-            val solidColor = withAlpha(color, 255)
-            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-
-            if (selected) {
-                strokePaint.strokeWidth = 6.5f
-                strokePaint.color = withAlpha(color, 52)
-                canvas.drawCircle(cx, cy, radius, strokePaint)
-                strokePaint.strokeWidth = 3.8f
-                strokePaint.color = withAlpha(color, 102)
-                canvas.drawCircle(cx, cy, radius, strokePaint)
-            } else {
-                fillPaint.color = AndroidColor.argb(105, 0, 0, 0)
-                canvas.drawCircle(cx, cy + 1.5f, radius, fillPaint)
-
-                val stemPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.STROKE
-                    strokeWidth = 3.2f
-                    strokeCap = Paint.Cap.BUTT
-                    this.color = solidColor
-                }
-                canvas.drawLine(cx, 41.5f, cx, 58.0f, stemPaint)
-            }
-
-            fillPaint.color = if (selected) solidColor else AndroidColor.argb(232, 13, 17, 23)
-            canvas.drawCircle(cx, cy, radius, fillPaint)
-
-            strokePaint.strokeWidth = if (selected) 3.4f else 3.2f
-            strokePaint.color = solidColor
-            canvas.drawCircle(cx, cy, radius, strokePaint)
-            if (selected) {
-                strokePaint.strokeWidth = 1.0f
-                strokePaint.color = AndroidColor.argb(72, 255, 255, 255)
-                canvas.drawCircle(cx, cy, radius - 1.2f, strokePaint)
-            }
-
-            canvas.save()
-            if (selected) canvas.translate(0f, -3.0f)
-            drawMarkerGlyph(canvas, icon, if (selected) contrastInkForFill(color) else legibleGlyphColorOnDark(color))
-            canvas.restore()
-
-            if (!selected) {
-                fillPaint.color = AndroidColor.WHITE
-                canvas.drawCircle(cx, 59.5f, 3.6f, fillPaint)
-                fillPaint.color = solidColor
-                canvas.drawCircle(cx, 59.5f, 2.2f, fillPaint)
-            }
-
+            val bitmap = markerIconBitmap(icon, color, density, selected)
             val pixels = IntArray(bitmap.width * bitmap.height)
             bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            val image = ArgbImage(bitmap.width, bitmap.height, pixels)
             bitmap.recycle()
-            ArgbImage(size, size, pixels)
+            image
         }
     }
 
     /** One placemark image contains icon, frame and text, so all three share one screen anchor. */
+    internal fun markerIconBitmap(icon: String, color: Int, density: Int, selected: Boolean): Bitmap {
+        val size = 64 * density
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap).apply { scale(density.toFloat(), density.toFloat()) }
+        val cx = 32f
+        val cy = if (selected) 21.0f else 24f
+        val radius = if (selected) 17.0f else 18.5f
+        val solidColor = withAlpha(color, 255)
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+        if (selected) {
+            strokePaint.strokeWidth = 6.5f
+            strokePaint.color = withAlpha(color, 52)
+            canvas.drawCircle(cx, cy, radius, strokePaint)
+            strokePaint.strokeWidth = 3.8f
+            strokePaint.color = withAlpha(color, 102)
+            canvas.drawCircle(cx, cy, radius, strokePaint)
+        } else {
+            fillPaint.color = AndroidColor.argb(105, 0, 0, 0)
+            canvas.drawCircle(cx, cy + 1.5f, radius, fillPaint)
+
+            val stemPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 3.2f
+                strokeCap = Paint.Cap.BUTT
+                this.color = solidColor
+            }
+            canvas.drawLine(cx, 41.5f, cx, 58.0f, stemPaint)
+        }
+
+        fillPaint.color = if (selected) solidColor else AndroidColor.argb(232, 13, 17, 23)
+        canvas.drawCircle(cx, cy, radius, fillPaint)
+
+        strokePaint.strokeWidth = if (selected) 3.4f else 3.2f
+        strokePaint.color = solidColor
+        canvas.drawCircle(cx, cy, radius, strokePaint)
+        if (selected) {
+            strokePaint.strokeWidth = 1.0f
+            strokePaint.color = AndroidColor.argb(72, 255, 255, 255)
+            canvas.drawCircle(cx, cy, radius - 1.2f, strokePaint)
+        }
+
+        canvas.save()
+        if (selected) canvas.translate(0f, -3.0f)
+        drawMarkerGlyph(canvas, icon, if (selected) contrastInkForFill(color) else legibleGlyphColorOnDark(color))
+        canvas.restore()
+
+        if (!selected) {
+            fillPaint.color = AndroidColor.WHITE
+            canvas.drawCircle(cx, 59.5f, 3.6f, fillPaint)
+            fillPaint.color = solidColor
+            canvas.drawCircle(cx, 59.5f, 2.2f, fillPaint)
+        }
+        return bitmap
+    }
+
     private fun markerBadgeImage(
         icon: String,
         color: Int,
@@ -713,107 +718,124 @@ internal object NativeModelRenderer {
         markerGlyph("badge:$icon:$color:$density:${if (selected) 1 else 0}:$title") {
             val key = "badge:$icon:$color:$density:${if (selected) 1 else 0}:$title"
             markerImageSource(key) {
-                val logicalHeight = 64
-                val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                    textSize = 19.2f
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                    this.color = if (selected) AndroidColor.WHITE else AndroidColor.rgb(246, 243, 236)
-                }
-                val bodyLeft = 2.4f
-                val pillHeight = 38.4f
-                val pillRadius = 19.2f
-                val pillBottom = 42.8f
-                val pillTop = pillBottom - pillHeight
-                val pillCenterY = (pillTop + pillBottom) / 2f
-                val discCx = bodyLeft + pillRadius
-                val discRadius = 14.4f
-                val textStartX = discCx + discRadius + 6.4f
-                val shownTitle = TextUtils.ellipsize(title, textPaint, 200f, TextUtils.TruncateAt.END).toString()
-                val textWidth = textPaint.measureText(shownTitle)
-                val logicalWidth = kotlin.math.ceil(textStartX + textWidth + 14.4f).toInt().coerceIn(76, 268)
-                val widthPx = logicalWidth * density
-                val heightPx = logicalHeight * density
-
-                val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
-                val canvas = Canvas(bitmap).apply { scale(density.toFloat(), density.toFloat()) }
-
-                val tipX = logicalWidth / 2f
-                val body = RectF(bodyLeft, pillTop, logicalWidth - bodyLeft, pillBottom)
-                val solidColor = withAlpha(color, 255)
-                val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-                val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-
-                if (selected) {
-                    strokePaint.strokeWidth = 7.2f
-                    strokePaint.color = withAlpha(color, 46)
-                    canvas.drawRoundRect(body, pillRadius, pillRadius, strokePaint)
-                    strokePaint.strokeWidth = 4.2f
-                    strokePaint.color = withAlpha(color, 96)
-                    canvas.drawRoundRect(body, pillRadius, pillRadius, strokePaint)
-                } else {
-                    fillPaint.color = AndroidColor.argb(105, 0, 0, 0)
-                    canvas.drawRoundRect(
-                        RectF(bodyLeft, pillTop + 1.5f, logicalWidth - bodyLeft, pillBottom + 1.5f),
-                        pillRadius, pillRadius, fillPaint,
-                    )
-
-                    val stemPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        style = Paint.Style.STROKE
-                        strokeWidth = 2.4f
-                        strokeCap = Paint.Cap.BUTT
-                        this.color = solidColor
-                    }
-                    canvas.drawLine(tipX, pillBottom - 0.5f, tipX, 61.5f, stemPaint)
-                }
-
-                fillPaint.color = if (selected) {
-                    withAlpha(blendRgb(color, 0.16f, AndroidColor.rgb(13, 17, 23)), 244)
-                } else {
-                    AndroidColor.argb(228, 13, 17, 23)
-                }
-                canvas.drawRoundRect(body, pillRadius, pillRadius, fillPaint)
-
-                strokePaint.strokeWidth = if (selected) 2.6f else 2.4f
-                strokePaint.color = solidColor
-                canvas.drawRoundRect(body, pillRadius, pillRadius, strokePaint)
-
-                if (selected) {
-                    fillPaint.color = solidColor
-                    canvas.drawCircle(discCx, pillCenterY, discRadius, fillPaint)
-                    strokePaint.strokeWidth = 1.2f
-                    strokePaint.color = AndroidColor.argb(72, 255, 255, 255)
-                    canvas.drawCircle(discCx, pillCenterY, discRadius - 1.0f, strokePaint)
-                } else {
-                    fillPaint.color = withAlpha(blendRgb(color, 0.22f, AndroidColor.rgb(18, 23, 31)), 235)
-                    canvas.drawCircle(discCx, pillCenterY, discRadius, fillPaint)
-                    strokePaint.strokeWidth = 1.6f
-                    strokePaint.color = withAlpha(color, 148)
-                    canvas.drawCircle(discCx, pillCenterY, discRadius, strokePaint)
-                }
-
-                canvas.save()
-                canvas.translate(discCx - 32f * 0.58f, pillCenterY - 24f * 0.58f)
-                canvas.scale(0.58f, 0.58f)
-                drawMarkerGlyph(canvas, icon, if (selected) contrastInkForFill(color) else legibleGlyphColorOnDark(color))
-                canvas.restore()
-
-                val metrics = textPaint.fontMetrics
-                val baseline = pillCenterY - (metrics.ascent + metrics.descent) / 2f
-                canvas.drawText(shownTitle, textStartX, baseline, textPaint)
-
-                if (!selected) {
-                    fillPaint.color = AndroidColor.WHITE
-                    canvas.drawCircle(tipX, 61.5f, 4.2f, fillPaint)
-                    fillPaint.color = solidColor
-                    canvas.drawCircle(tipX, 61.5f, 2.8f, fillPaint)
-                }
-
+                val bitmap = markerBadgeBitmap(icon, color, title, density, selected)
                 val pixels = IntArray(bitmap.width * bitmap.height)
                 bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                val image = ArgbImage(bitmap.width, bitmap.height, pixels)
                 bitmap.recycle()
-                ArgbImage(widthPx, heightPx, pixels)
+                image
             }
         }
+
+    internal fun markerBadgeBitmap(icon: String, color: Int, title: String, density: Int, selected: Boolean, wrap: Boolean = false): Bitmap {
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 19.2f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            this.color = if (selected) AndroidColor.WHITE else AndroidColor.rgb(246, 243, 236)
+        }
+        val bodyLeft = 2.4f
+        val lines = if (!wrap) {
+            listOf(TextUtils.ellipsize(title, textPaint, 200f, TextUtils.TruncateAt.END).toString())
+        } else buildList {
+            var offset = 0
+            while (offset < title.length) {
+                val count = textPaint.breakText(title, offset, title.length, true, 282f, null).coerceAtLeast(1)
+                add(title.substring(offset, offset + count))
+                offset += count
+            }
+        }
+        val extra = 24 * (lines.size - 1).coerceAtLeast(0)
+        val logicalHeight = 64 + extra
+        val pillHeight = 38.4f + extra
+        val pillRadius = 19.2f
+        val pillBottom = 42.8f + extra
+        val pillTop = pillBottom - pillHeight
+        val pillCenterY = (pillTop + pillBottom) / 2f
+        val discCx = bodyLeft + pillRadius
+        val discRadius = 14.4f
+        val textStartX = discCx + discRadius + 6.4f
+        val textWidth = lines.maxOfOrNull { textPaint.measureText(it) } ?: 0f
+        val logicalWidth = kotlin.math.ceil(textStartX + textWidth + 14.4f).toInt().coerceIn(76, if (wrap) 346 else 268)
+        val widthPx = logicalWidth * density
+        val heightPx = logicalHeight * density
+
+        val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap).apply { scale(density.toFloat(), density.toFloat()) }
+
+        val tipX = logicalWidth / 2f
+        val body = RectF(bodyLeft, pillTop, logicalWidth - bodyLeft, pillBottom)
+        val solidColor = withAlpha(color, 255)
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+        if (selected) {
+            strokePaint.strokeWidth = 7.2f
+            strokePaint.color = withAlpha(color, 46)
+            canvas.drawRoundRect(body, pillRadius, pillRadius, strokePaint)
+            strokePaint.strokeWidth = 4.2f
+            strokePaint.color = withAlpha(color, 96)
+            canvas.drawRoundRect(body, pillRadius, pillRadius, strokePaint)
+        } else {
+            fillPaint.color = AndroidColor.argb(105, 0, 0, 0)
+            canvas.drawRoundRect(
+                RectF(bodyLeft, pillTop + 1.5f, logicalWidth - bodyLeft, pillBottom + 1.5f),
+                pillRadius, pillRadius, fillPaint,
+            )
+
+            val stemPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.4f
+                strokeCap = Paint.Cap.BUTT
+                this.color = solidColor
+            }
+            canvas.drawLine(tipX, pillBottom - 0.5f, tipX, 61.5f + extra, stemPaint)
+        }
+
+        fillPaint.color = if (selected) {
+            withAlpha(blendRgb(color, 0.16f, AndroidColor.rgb(13, 17, 23)), 244)
+        } else {
+            AndroidColor.argb(228, 13, 17, 23)
+        }
+        canvas.drawRoundRect(body, pillRadius, pillRadius, fillPaint)
+
+        strokePaint.strokeWidth = if (selected) 2.6f else 2.4f
+        strokePaint.color = solidColor
+        canvas.drawRoundRect(body, pillRadius, pillRadius, strokePaint)
+
+        if (selected) {
+            fillPaint.color = solidColor
+            canvas.drawCircle(discCx, pillCenterY, discRadius, fillPaint)
+            strokePaint.strokeWidth = 1.2f
+            strokePaint.color = AndroidColor.argb(72, 255, 255, 255)
+            canvas.drawCircle(discCx, pillCenterY, discRadius - 1.0f, strokePaint)
+        } else {
+            fillPaint.color = withAlpha(blendRgb(color, 0.22f, AndroidColor.rgb(18, 23, 31)), 235)
+            canvas.drawCircle(discCx, pillCenterY, discRadius, fillPaint)
+            strokePaint.strokeWidth = 1.6f
+            strokePaint.color = withAlpha(color, 148)
+            canvas.drawCircle(discCx, pillCenterY, discRadius, strokePaint)
+        }
+
+        canvas.save()
+        canvas.translate(discCx - 32f * 0.58f, pillCenterY - 24f * 0.58f)
+        canvas.scale(0.58f, 0.58f)
+        drawMarkerGlyph(canvas, icon, if (selected) contrastInkForFill(color) else legibleGlyphColorOnDark(color))
+        canvas.restore()
+
+        val metrics = textPaint.fontMetrics
+        val baseline = pillCenterY - (metrics.ascent + metrics.descent) / 2f
+        lines.forEachIndexed { row, line ->
+            canvas.drawText(line, textStartX, baseline - extra / 2f + row * 24f, textPaint)
+        }
+
+        if (!selected) {
+            fillPaint.color = AndroidColor.WHITE
+            canvas.drawCircle(tipX, 61.5f + extra, 4.2f, fillPaint)
+            fillPaint.color = solidColor
+            canvas.drawCircle(tipX, 61.5f + extra, 2.8f, fillPaint)
+        }
+        return bitmap
+    }
 
     private fun safeCssScale(value: Double) = value.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
     private val MARKER_IDS=setOf("pin","flag","star","camp","mountain","water","house","cave","danger","parking","bridge","tree","camera","sample","drill","hospital","food","gate")

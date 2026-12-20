@@ -3,7 +3,7 @@ import { importCoordinate } from '../dataTransfer/coordinateSystem.ts';
 
 export type IncomingPlaceDatum = 'WGS84' | 'GCJ-02';
 export type ParsedIncomingPlace =
-  | { kind: 'place'; place: RoutePlace; inputDatum: IncomingPlaceDatum; format: 'geo-uri' | 'tencent-marker' | 'google-maps' | 'amap-poi' }
+  | { kind: 'place'; place: RoutePlace; inputDatum: IncomingPlaceDatum; format: 'geo-uri' | 'tencent-marker' | 'tencent-geocoder' | 'qqmap-marker' | 'qqmap-geocoder' | 'google-maps' | 'amap-poi' }
   | { kind: 'unsupported'; reason: string };
 
 const MAX_TEXT = 8192;
@@ -33,7 +33,7 @@ function placeResult(
   inputDatum: IncomingPlaceDatum,
   name: string,
   detail?: string,
-  format: 'geo-uri' | 'tencent-marker' | 'google-maps' | 'amap-poi' = 'geo-uri',
+  format: Extract<ParsedIncomingPlace, { kind: 'place' }>['format'] = 'geo-uri',
 ): ParsedIncomingPlace {
   const wgs84 = inputDatum === 'GCJ-02' ? importCoordinate(coordinate, 'gcj02') : [...coordinate] as Coordinate;
   return {
@@ -97,35 +97,47 @@ function parseGeoUri(uri: string): ParsedIncomingPlace {
   return placeResult(destination, 'WGS84', label, undefined, 'geo-uri');
 }
 
-function parseTencentMarker(urlText: string): ParsedIncomingPlace {
+function parseTencentCoordinateUrl(urlText: string): ParsedIncomingPlace {
   let url: URL;
   try { url = new URL(urlText); } catch { return { kind: 'unsupported', reason: UNSUPPORTED }; }
-  if (url.protocol !== 'https:' || url.hostname.toLowerCase() !== 'apis.map.qq.com' || url.pathname !== '/uri/v1/marker' || url.username || url.password)
-    return { kind: 'unsupported', reason: UNSUPPORTED };
+  const qqmap = url.protocol === 'qqmap:' && url.hostname.toLowerCase() === 'map' && !url.username && !url.password && !url.port && !url.hash;
+  const web = url.protocol === 'https:' && url.hostname.toLowerCase() === 'apis.map.qq.com' && !url.username && !url.password && !url.port && !url.hash;
+  const marker = (qqmap && url.pathname === '/marker') || (web && url.pathname === '/uri/v1/marker');
+  const geocoder = (qqmap && url.pathname === '/geocoder') || (web && url.pathname === '/uri/v1/geocoder');
+  if (!marker && !geocoder) return { kind: 'unsupported', reason: UNSUPPORTED };
   const typeValues = url.searchParams.getAll('coord_type');
   if (typeValues.length > 1) return { kind: 'unsupported', reason: UNSUPPORTED };
   const coordType = typeValues[0] ?? '2';
   if (coordType !== '1' && coordType !== '2') return { kind: 'unsupported', reason: '腾讯地图链接声明了不支持的坐标类型。' };
-  const markers = url.searchParams.getAll('marker');
-  if (markers.length !== 1 || !markers[0]) return { kind: 'unsupported', reason: UNSUPPORTED };
-  const sets = markers[0].split('I');
-  if (sets.length !== 1) return { kind: 'unsupported', reason: '暂不支持包含多个地点的腾讯地图分享，请单独分享一个地点。' };
-  const attributes = new Map<string, string>();
-  for (const field of sets[0].split(';')) {
-    if (!field) continue;
-    const separator = field.indexOf(':');
-    if (separator <= 0) continue;
-    const key = field.slice(0, separator).trim().toLowerCase();
-    if (!['coord', 'title', 'addr'].includes(key)) continue;
-    if (attributes.has(key)) return { kind: 'unsupported', reason: '腾讯地图分享重复声明了地点字段。' };
-    attributes.set(key, field.slice(separator + 1).trim());
+  const key = marker ? 'marker' : 'coord';
+  if (url.searchParams.has(marker ? 'coord' : 'marker')) return { kind: 'unsupported', reason: UNSUPPORTED };
+  const values = url.searchParams.getAll(key);
+  if (values.length !== 1 || !values[0]) return { kind: 'unsupported', reason: UNSUPPORTED };
+  let coordinateText = values[0]!;
+  let name = '';
+  let detail: string | undefined;
+  if (marker) {
+    if (/I\s*(?:marker\s*=\s*)?(?:coord|title|addr)\s*:/i.test(coordinateText)) return { kind: 'unsupported', reason: '暂不支持包含多个地点的腾讯地图分享，请单独分享一个地点。' };
+    const fields = coordinateText.split(';');
+    const attrs = new Map<string, string>();
+    for (const field of fields) {
+      const split = field.indexOf(':');
+      if (split <= 0) continue;
+      const fieldKey = field.slice(0, split).trim().toLowerCase();
+      if (!['coord', 'title', 'addr'].includes(fieldKey)) continue;
+      if (/marker\s*=\s*coord\s*:/i.test(field.slice(split + 1))) return { kind: 'unsupported', reason: UNSUPPORTED };
+      if (attrs.has(fieldKey)) return { kind: 'unsupported', reason: '腾讯地图分享重复声明了地点字段。' };
+      attrs.set(fieldKey, field.slice(split + 1).trim());
+    }
+    coordinateText = attrs.get('coord') ?? '';
+    name = attrs.get('title') ?? '';
+    detail = attrs.get('addr');
   }
-  const coordinateText = attributes.get('coord');
-  if (!coordinateText) return { kind: 'unsupported', reason: UNSUPPORTED };
   const coordinate = parsePair(coordinateText, 'lat-lon');
   if (!coordinate) return { kind: 'unsupported', reason: '腾讯地图分享中的坐标无效或超出山兔地图支持范围。' };
   const datum: IncomingPlaceDatum = coordType === '1' ? 'WGS84' : 'GCJ-02';
-  return placeResult(coordinate, datum, attributes.get('title') ?? '', attributes.get('addr'), 'tencent-marker');
+  const format = qqmap ? (marker ? 'qqmap-marker' : 'qqmap-geocoder') : marker ? 'tencent-marker' : 'tencent-geocoder';
+  return placeResult(coordinate, datum, name, detail, format);
 }
 
 function isAmapPoiUrl(url: URL): boolean {
@@ -281,7 +293,7 @@ export function parseIncomingPlace(input: unknown, sharedName?: string): ParsedI
   };
   const geoMatchResults = [...text.matchAll(/geo:[^\s<>"']+/ig)];
   const geoMatches = geoMatchResults.map(match => trimSharePunctuation(match[0]));
-  const tencentMatches = [...text.matchAll(/https:\/\/apis\.map\.qq\.com\/uri\/v1\/marker(?:\?[^\s<>"']*)?/ig)].map(match => match[0].replace(/[),，。；]+$/g, ''));
+  const tencentMatches = [...text.matchAll(/(?:https:\/\/apis\.map\.qq\.com\/uri\/v1\/(?:marker|geocoder)|qqmap:\/\/map\/(?:marker|geocoder))(?:\?[^\s<>"']*)?/ig)].map(match => match[0].replace(/[),，。；]+$/g, ''));
   const googleMatches = [...text.matchAll(/https:\/\/[^\s<>"']+/ig)].map(match => ({
     url: trimSharePunctuation(match[0]), index: match.index!,
   })).filter(match => {
@@ -299,6 +311,8 @@ export function parseIncomingPlace(input: unknown, sharedName?: string): ParsedI
   if (shortGoogleLinks && !googleMatches.length)
     return { kind: 'unsupported', reason: '这是 Google 地图短链接，需先联网展开为完整地点链接后才能导入。' };
   const httpsLinks = [...text.matchAll(/https?:\/\/[^\s<>"']+/ig)];
+  if (tencentMatches.length && [...text.matchAll(/(?:https?|qqmap):\/\/[^\s<>"']+/ig)].length !== 1)
+    return { kind: 'unsupported', reason: UNSUPPORTED };
   if ((googleMatches.length || amapMatches.length) && httpsLinks.length !== 1) return { kind: 'unsupported', reason: UNSUPPORTED };
   if (geoMatches.length + tencentMatches.length + googleMatches.length + amapMatches.length !== 1) return { kind: 'unsupported', reason: UNSUPPORTED };
   if (amapMatches.length === 1) return parseAmapPoi(amapMatches[0]!);
@@ -309,7 +323,7 @@ export function parseIncomingPlace(input: unknown, sharedName?: string): ParsedI
     const decoded = decodeUriText(geoMatches[0]);
     return decoded ? parseGeoUri(decoded) : { kind: 'unsupported', reason: UNSUPPORTED };
   }
-  if (tencentMatches.length === 1) return parseTencentMarker(tencentMatches[0]);
+  if (tencentMatches.length === 1) return parseTencentCoordinateUrl(tencentMatches[0]!);
   const google = googleMatches[0]!;
   const prefix = text.slice(0, google.index).split(/\r?\n/).map(line => line.trim()).filter(Boolean).at(-1) ?? '';
   return parseGoogleMaps(google.url, sharedName, prefix);

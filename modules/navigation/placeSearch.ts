@@ -1,7 +1,7 @@
 import { basemapConfiguration } from '../cartography/basemaps.ts';
 import { offlinePlaces } from '../offlineRouting/provider.ts';
 import { normalizeTiandituPlaces, normalizeTiandituSuggestions, buildTiandituSearchURL } from './tiandituSearch.ts';
-import { buildTiandituGeocoderURL, isAddressLike, normalizeTiandituGeocode } from './tiandituGeocoder.ts';
+import { buildTiandituGeocoderURL, isAddressLike, normalizeAddressQuery, normalizeTiandituGeocode } from './tiandituGeocoder.ts';
 import { buildPhotonSearchURL, normalizePhoton } from './photonSearch.ts';
 import { createPlaceSearchTransport, PlaceSearchError, searchErrorMessage, type SearchProvider } from './placeSearchTransport.ts';
 import { coordinate, type Coordinate, type RoutePlace } from './types.ts';
@@ -115,7 +115,9 @@ export function createPlaceSearcher(config: Config = {}) {
           return { places: geocoded, suggestions: [] };
         }
       } catch (error) {
-        if (!(error instanceof PlaceSearchError) || error.category !== 'noresult') throw error;
+        // Address lookup is an accuracy enhancement. If that endpoint is temporarily
+        // unavailable, let the regular domestic place search try the same query.
+        if (!(error instanceof PlaceSearchError) || !['noresult', 'network', 'service', 'rate'].includes(error.category)) throw error;
       }
     }
     const start = Math.max(0, Math.min(300, Math.floor(page?.start ?? 0)));
@@ -155,7 +157,7 @@ export function createPlaceSearcher(config: Config = {}) {
 
   async function searchPlacesDetailed(rawQuery: string, near: Coordinate | null, signal: AbortSignal,
     source: PlaceSearchSource = 'auto', options: PlaceSearchOptions = {}): Promise<PlaceSearchDetailedResult> {
-    const query = rawQuery.trim().slice(0, 120);
+    const query = normalizeAddressQuery(rawQuery).slice(0, 120);
     if (query.length < 2) throw new PlaceSearchError('parameter', '请输入至少两个字符的地点名称。');
     if (near && !coordinate(near)) throw new PlaceSearchError('parameter', '搜索中心坐标无效。');
     signal.throwIfAborted();

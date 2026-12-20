@@ -586,8 +586,12 @@ html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .selection-to
   gap: 6px;
 }
 .selection-tools.is-annotation .selection-tools-heading > [role='status'] { min-width: 0; flex: 1; }
-.selection-tools.is-annotation .selection-tools-name { display:flex; align-items:center; gap:4px; min-width:0; min-height:32px; padding:0 6px; border:1px solid transparent; border-radius:var(--ui-radius-control); }
-.selection-tools.is-annotation .selection-tools-name input { box-sizing:border-box; flex:1; width:100%; min-width:0; min-height:28px; padding:0 3px; border:0; border-radius:0; background:transparent; color:var(--ui-glass-ink); font-size:13px; font-weight:600; }
+.selection-tools.is-annotation .selection-tools-name { position:relative; display:flex; align-items:center; gap:4px; min-width:0; min-height:32px; padding:0 6px; border:1px solid transparent; border-radius:var(--ui-radius-control); }
+.selection-tools.is-annotation .selection-tools-name-display { flex:1; min-width:0; padding:5px 3px; color:var(--ui-glass-ink); font-size:13px; font-weight:600; line-height:1.35; overflow-wrap:anywhere; }
+.selection-tools.is-annotation .selection-tools-name input { position:absolute; inset:0 22px 0 6px; box-sizing:border-box; width:calc(100% - 28px); min-width:0; min-height:28px; padding:0 3px; border:0; border-radius:0; background:transparent; color:transparent; caret-color:var(--ui-glass-ink); font-size:13px; font-weight:600; }
+.selection-tools.is-annotation .selection-tools-name:not(:focus-within) input { opacity:0; }
+.selection-tools.is-annotation .selection-tools-name:focus-within .selection-tools-name-display { visibility:hidden; }
+.selection-tools.is-annotation .selection-tools-name input:focus { color:var(--ui-glass-ink); background:var(--ui-field,transparent); }
 .selection-tools.is-annotation .selection-tools-name svg { flex:0 0 auto; color:var(--ui-muted); }
 .selection-tools.is-annotation .selection-tools-heading > [role='status'] span { margin: 3px 0 6px; }
 .selection-tools.is-annotation .selection-tools-delete {

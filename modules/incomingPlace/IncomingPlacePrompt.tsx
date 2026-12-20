@@ -9,7 +9,7 @@ type PlaceBridge = {
   incomingPlaceDismiss(token: string): void;
   incomingPlaceRetry?(token: string): void;
 };
-type IncomingState = { token: string; raw: string; parsed: ParsedIncomingPlace | null; resolving?: boolean; retryable?: boolean };
+type IncomingState = { token: string; raw: string; parsed: ParsedIncomingPlace | null; searchText?: boolean; resolving?: boolean; retryable?: boolean };
 
 function nativeBridge(): PlaceBridge | undefined {
   if (typeof window === 'undefined') return undefined;
@@ -65,6 +65,10 @@ export function IncomingPlacePrompt({ onNavigate, onSave, onAutoSave, saveError,
           if (alive) setIncoming({ token: info.token, raw: '', parsed: { kind: 'unsupported', reason: '分享内容过长，无法安全读取。' } });
           return;
         }
+        if (info.state === 'searchText' && info.raw && info.raw.length <= 120) {
+          if (alive) setIncoming({ token: info.token, raw: info.raw, parsed: null, searchText: true });
+          return;
+        }
         const parsed = info.raw ? parseIncomingPlace(info.raw, typeof info.title === 'string' ? info.title : undefined) : {
           kind: 'unsupported' as const,
           reason: typeof info.reason === 'string' && info.reason ? info.reason : '分享内容无法安全读取。',
@@ -117,7 +121,7 @@ export function IncomingPlacePrompt({ onNavigate, onSave, onAutoSave, saveError,
     boxShadow: '0 8px 28px rgba(0,0,0,.36)', font: '14px/1.45 system-ui, sans-serif',
   }}>
     <h2 id="incoming-place-title" style={{ margin: '0 0 4px', flexShrink: 0, fontSize: 14, fontWeight: 650 }}>
-      {incoming.resolving ? '正在读取 Google 地点…' : saved ? `已添加${sourceName === 'Google' ? ' Google ' : '高德'}地点` : place ? '收到一个地点' : '无法读取这个地点分享'}
+      {incoming.searchText ? '收到地点文字' : incoming.resolving ? '正在读取 Google 地点…' : saved ? `已添加${sourceName === 'Google' ? ' Google ' : '高德'}地点` : place ? '收到一个地点' : '无法读取这个地点分享'}
     </h2>
     <div style={{ overflowY: 'auto', minHeight: 0 }}>
     {place ? <>
@@ -131,11 +135,17 @@ export function IncomingPlacePrompt({ onNavigate, onSave, onAutoSave, saveError,
       <div style={{ marginTop: 5, color: 'var(--ui-muted, #c2d6d0)', fontSize: 12 }}>{automatic
         ? saved ? '同名标记已保存到收藏，可在山兔规划路线。' : failedSave ? '标记尚未保存，请重试。' : '正在保存同名标记…'
         : '导航会保存同名标记并设为路线终点，确认路线后再开始。'}</div>
-    </> : <div role={incoming.resolving ? 'status' : undefined} style={{ color: 'var(--ui-muted, #c2d6d0)' }}>{incoming.resolving ? '收到的是不含坐标的 Google 短链接，正在联网展开地点链接（最多约 12 秒）。带坐标的链接会直接识别。' : unsupportedReason}</div>}
+    </> : incoming.searchText ? <div style={{ overflowWrap: 'anywhere' }}>{incoming.raw}
+      <div>没有坐标。点击搜索后将联网查找，请核对结果。</div>
+    </div> : <div role={incoming.resolving ? 'status' : undefined} style={{ color: 'var(--ui-muted, #c2d6d0)' }}>{incoming.resolving ? '收到的是不含坐标的 Google 短链接，正在联网展开地点链接（最多约 12 秒）。带坐标的链接会直接识别。' : unsupportedReason}</div>}
     </div>
     {saveAttempted && !saved && saveError && <p role="alert" style={{ color: 'var(--ui-danger)', margin: '4px 0', fontSize: 12 }}>{saveError}</p>}
     <div style={{ display: 'flex', flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end', gap: 4, marginTop: 4 }}>
       <button type="button" onClick={() => dismiss(incoming.token)} style={buttonStyle(false)}>关闭</button>
+      {incoming.searchText && <button type="button" onClick={() => {
+        dismiss(incoming.token, false);
+        window.dispatchEvent(new CustomEvent('shantu-search-shared-place', { detail: incoming.raw }));
+      }} style={buttonStyle(true)}>在山兔搜索</button>}
       {incoming.retryable && <button type="button" onClick={() => {
         nativeBridge()?.incomingPlaceRetry?.(incoming.token);
         window.dispatchEvent(new window.Event('shantu-incoming-place'));

@@ -14,6 +14,7 @@ final class NativeBridge {
     private final MainActivity activity;
     private final AppFiles files;
     private String pending;
+    private final DevicePlaceSearch devicePlaces;
     @JavascriptInterface public String incomingRouteInfo() { return activity.incomingRoutes == null ? "{}" : activity.incomingRoutes.info(); }
     @JavascriptInterface public String incomingRouteChunk(String token, int offset) { return activity.incomingRoutes == null ? "" : activity.incomingRoutes.chunk(token, offset); }
     @JavascriptInterface public void incomingRouteDismiss(String token) { if(activity.incomingRoutes != null) activity.incomingRoutes.dismiss(token); }
@@ -25,7 +26,9 @@ final class NativeBridge {
     final CompassSensor compass;
     final MotionSensor motion;
     final ArchiveOutput archive;
-    NativeBridge(MainActivity activity,AppFiles files) { this.activity=activity;this.files=files;this.position=new ForegroundLocation(activity);this.compass=new CompassSensor(activity);this.motion=new MotionSensor(activity);this.archive=new ArchiveOutput(activity,files); }
+    NativeBridge(MainActivity activity,AppFiles files) { this.activity=activity;this.files=files;this.devicePlaces=new DevicePlaceSearch(activity);this.position=new ForegroundLocation(activity);this.compass=new CompassSensor(activity);this.motion=new MotionSensor(activity);this.archive=new ArchiveOutput(activity,files); }
+    @JavascriptInterface public String devicePlaceSearch(String query) { return activity.trustedForeground() ? devicePlaces.search(query) : ""; }
+    @JavascriptInterface public String devicePlaceResult(String token) { return activity.trustedForeground() ? devicePlaces.result(token) : "{\"state\":\"error\",\"places\":[]}"; }
     @JavascriptInterface public String archiveBegin(String name, int size) { return archive.transfer.begin(name, size); }
     @JavascriptInterface public String archiveAppend(String token, int offset, String encoded) { return archive.transfer.append(token, offset, encoded); }
     @JavascriptInterface public String archiveFinish(String token, boolean share) { return archive.finish(token, share); }
@@ -120,6 +123,19 @@ final class NativeBridge {
     @JavascriptInterface public String routeOutput(String name, String encoded, boolean share) { return RouteOutput.file(activity, files, name, encoded, share); }
     @JavascriptInterface public String routeLinkShare(String url) { return RouteOutput.link(activity, url); }
     @JavascriptInterface public String placeTextShare(String text) { return PlaceOutput.share(activity, text); }
+    @JavascriptInterface public boolean openAmapKeyword(String input) {
+        if (!activity.trustedForeground() || !DevicePlaceSearch.validQuery(input)) return false;
+        android.net.Uri link = android.net.Uri.parse("https://uri.amap.com/search").buildUpon()
+            .appendQueryParameter("keyword", input.trim()).appendQueryParameter("callnative", "1").build();
+        activity.runOnUiThread(() -> {
+            if (!activity.trustedForeground()) return;
+            try { activity.startActivity(new Intent(Intent.ACTION_VIEW, link)); }
+            catch (RuntimeException absent) {
+                android.widget.Toast.makeText(activity, "未找到可打开高德搜索的应用", android.widget.Toast.LENGTH_SHORT).show();
+            }
+        });
+        return true;
+    }
     /** Opens only a validated WGS84 AMap marker destination in the AMap app. */
     @JavascriptInterface public String openAmapMarker(String rawUrl) {
         if (!activity.trustedForeground()) return "请保持山兔在前台后打开高德";

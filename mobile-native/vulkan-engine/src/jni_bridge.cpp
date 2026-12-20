@@ -340,12 +340,21 @@ Java_com_shantu_nativeapp_vulkan_ShantuVulkanNative_nativeSetMarkers(
     std::vector<MarkerItem> items;
     if (ids && latLonAlt && geometry && tints && texKeys) {
         jsize n = env->GetArrayLength(ids);
+        const jsize geoCount = env->GetArrayLength(geometry);
+        const jsize llaCount = env->GetArrayLength(latLonAlt);
+        const jsize tintCount = env->GetArrayLength(tints);
+        const jsize keyCount = env->GetArrayLength(texKeys);
+        const jsize stride = n > 0 && geoCount >= n * 6 ? 6 : 5;
+        if (llaCount < n * 3 || geoCount < n * stride || tintCount < n || keyCount < n) {
+            engine->setMarkers({});
+            return;
+        }
         std::vector<double> lla(n * 3);
-        std::vector<float> geo(n * 5);
+        std::vector<float> geo(n * stride);
         std::vector<jint> tnt(n);
         std::vector<jlong> keys(n);
         env->GetDoubleArrayRegion(latLonAlt, 0, n * 3, lla.data());
-        env->GetFloatArrayRegion(geometry, 0, n * 5, geo.data());
+        env->GetFloatArrayRegion(geometry, 0, n * stride, geo.data());
         env->GetIntArrayRegion(tints, 0, n, tnt.data());
         env->GetLongArrayRegion(texKeys, 0, n, keys.data());
 
@@ -361,11 +370,12 @@ Java_com_shantu_nativeapp_vulkan_ShantuVulkanNative_nativeSetMarkers(
             mk.lat = lla[i * 3];
             mk.lon = lla[i * 3 + 1];
             mk.altOffsetMeters = lla[i * 3 + 2];
-            mk.widthPx = geo[i * 5];
-            mk.heightPx = geo[i * 5 + 1];
-            mk.anchorX = geo[i * 5 + 2];
-            mk.anchorY = geo[i * 5 + 3];
-            mk.rotationRad = geo[i * 5 + 4];
+            mk.widthPx = geo[i * stride];
+            mk.heightPx = geo[i * stride + 1];
+            mk.anchorX = geo[i * stride + 2];
+            mk.anchorY = geo[i * stride + 3];
+            mk.rotationRad = geo[i * stride + 4];
+            if (stride == 6) mk.selectedCssScale = geo[i * stride + 5];
             mk.tintRgba = static_cast<uint32_t>(tnt[i]);
             mk.textureKey = static_cast<uint64_t>(keys[i]);
             items.push_back(std::move(mk));

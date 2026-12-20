@@ -63,6 +63,48 @@ test('Tencent coord_type=1 is GPS/WGS84 and can arrive in a text share', () => {
   assert.deepEqual(result.place.coordinates, [116.404, 39.915]);
 });
 
+test('Tencent geocoder and qqmap coordinate links accept only explicit lat-lon coordinates', () => {
+  const web = parseIncomingPlace('https://apis.map.qq.com/uri/v1/geocoder?coord=39.915,116.404');
+  const app = parseIncomingPlace('qqmap://map/geocoder?coord=39.915%2C116.404&coord_type=1');
+  assert.equal(web.kind, 'place');
+  assert.equal(app.kind, 'place');
+  if (web.kind === 'place') {
+    assert.equal(web.format, 'tencent-geocoder');
+    assert.equal(web.inputDatum, 'GCJ-02');
+    assert.ok(Math.abs(web.place.coordinates[0] - 116.39775550083061) < 1e-9);
+  }
+  if (app.kind === 'place') {
+    assert.equal(app.format, 'qqmap-geocoder');
+    assert.equal(app.inputDatum, 'WGS84');
+    assert.deepEqual(app.place.coordinates, [116.404, 39.915]);
+  }
+});
+
+test('Tencent marker links support encoded marker payloads and qqmap scheme', () => {
+  const encoded = parseIncomingPlace('https://apis.map.qq.com/uri/v1/marker?marker=coord%3A39.915%2C116.404%3Btitle%3A%E5%85%A5%E5%8F%A3');
+  const qqmap = parseIncomingPlace('qqmap://map/marker?marker=coord:39.915,116.404;title:入口&coord_type=1');
+  assert.equal(encoded.kind, 'place');
+  assert.equal(qqmap.kind, 'place');
+  if (encoded.kind === 'place') assert.equal(encoded.place.name, '入口');
+  if (qqmap.kind === 'place') {
+    assert.equal(qqmap.format, 'qqmap-marker');
+    assert.deepEqual(qqmap.place.coordinates, [116.404, 39.915]);
+  }
+});
+
+test('Tencent coordinate URLs reject ambiguous, invalid, out-of-range, and untrusted forms', () => {
+  for (const value of [
+    'https://apis.map.qq.com/uri/v1/geocoder?coord=39,116&coord=40,117',
+    'https://apis.map.qq.com/uri/v1/geocoder?coord=91,116',
+    'https://apis.map.qq.com/uri/v1/geocoder?coord=39,181',
+    'https://apis.map.qq.com.evil/uri/v1/geocoder?coord=39,116',
+    'https://apis.map.qq.com/uri/v1/geocoder?coord=39,116&coord_type=3',
+    'qqmap://evil/geocoder?coord=39,116',
+    'qqmap://map/geocoder?coord=place-name',
+    'qqmap://map/marker?marker=coord:39,116;coord:40,117',
+  ]) assert.equal(parseIncomingPlace(value).kind, 'unsupported', value);
+});
+
 test('rejects unsupported geo CRS and invalid/out-of-range coordinates', () => {
   assert.equal(parseIncomingPlace('geo:39,116;crs=bd09').kind, 'unsupported');
   assert.equal(parseIncomingPlace('geo:91,116').kind, 'unsupported');

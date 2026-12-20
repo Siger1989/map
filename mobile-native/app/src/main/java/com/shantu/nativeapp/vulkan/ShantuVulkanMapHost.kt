@@ -126,7 +126,6 @@ class ShantuVulkanMapHost(
         var gestureSequence: Long = 0L,
         var capturedGestureId: Long? = null,
         var drawingTwoFingerNav: Boolean = false,
-        val annotationIds: MutableSet<String> = linkedSetOf(),
         val geometryPicks: MutableMap<String, String> = hashMapOf(),
         val routeIds: MutableSet<String> = linkedSetOf(),
         val trackIds: MutableSet<String> = linkedSetOf(),
@@ -230,6 +229,7 @@ class ShantuVulkanMapHost(
                 put("areas", ready("Vulkan GPU terrain-draped areas"))
                 put("pinsAndModels", ready("Vulkan billboard markers"))
                 put("photos", ready("Vulkan photo pins"))
+                put("nativePhotoProjection", ready("Terrain-aware photo grouping"))
                 put("satelliteImagery", ready("Vulkan tiled imagery + ancestor cross-fade"))
                 put("offlineRegionBounds", ready("Vulkan projection frame bounds"))
                 put("magnify", ready("PixelCopy Vulkan capture"))
@@ -757,8 +757,9 @@ class ShantuVulkanMapHost(
             restoreCamera(entry, camera)
         }
 
-        state.optJSONArray("annotations")?.let { arr ->
-            if (arr.toString() != previous.optJSONArray("annotations")?.toString()) applyAnnotations(entry, arr)
+        val annotations = state.optJSONArray("annotations")
+        if (annotations?.toString() != previous.optJSONArray("annotations")?.toString()) {
+            entry.controller.replaceMarkers(annotations ?: JSONArray())
         }
         state.optJSONObject("renderGeometry")?.let { rg ->
             if (rg.toString() != previous.optJSONObject("renderGeometry")?.toString()) applyRenderGeometry(entry, rg)
@@ -779,8 +780,9 @@ class ShantuVulkanMapHost(
         if (ao?.toString() != previous.optJSONObject("areaOverlay")?.toString()) {
             applyAreaOverlay(entry, ao ?: JSONObject())
         }
-        state.optJSONArray("photos")?.let { photos ->
-            if (photos.toString() != previous.optJSONArray("photos")?.toString()) entry.controller.replacePhotos(photos)
+        val photos = state.optJSONArray("photos")
+        if (photos?.toString() != previous.optJSONArray("photos")?.toString()) {
+            entry.controller.replacePhotos(photos ?: JSONArray())
         }
         if (state.optJSONObject("position")?.toString() != previous.optJSONObject("position")?.toString() ||
             state.opt("positionHeading") != previous.opt("positionHeading")) {
@@ -878,20 +880,6 @@ class ShantuVulkanMapHost(
             offlineBasemap = settings.optBoolean("offlineBasemap") || sourceId == "offline",
             sourceId = sourceId,
         ))
-    }
-
-    private fun applyAnnotations(entry: MapEntry, annotations: JSONArray) {
-        val next = linkedSetOf<String>()
-        for (i in 0 until annotations.length()) {
-            val item = annotations.optJSONObject(i) ?: continue
-            val id = item.optString("id").takeIf(String::isNotBlank) ?: continue
-            next += id
-            if (item.optBoolean("visible", true)) entry.controller.upsertMarker(item)
-            else entry.controller.removeMarker(id)
-        }
-        (entry.annotationIds - next).forEach(entry.controller::removeMarker)
-        entry.annotationIds.clear()
-        entry.annotationIds.addAll(next)
     }
 
     private fun applyRenderGeometry(entry: MapEntry, geometry: JSONObject) {
@@ -1387,6 +1375,7 @@ class ShantuVulkanMapHost(
             .put("clipDepth", "minusOneToOne")
             .put("verticalExaggeration", 1.0)
             .put("terrainEnabled", entry.controller.isTerrainEnabled())
+            .put("nativePhotoProjection", true)
             .put("demRevision", 1L)
             .put("snapRevision", 0L)
             .put("capturedAt", SystemClock.elapsedRealtime()))
@@ -1450,6 +1439,7 @@ class ShantuVulkanMapHost(
     private fun cameraJson(entry: MapEntry): JSONObject {
         val cam = entry.controller.cameraSnapshot()
         val zoom = rangeToZoom(cam.rangeMeters, cam.latitude, cssHeight(entry))
+        entry.controller.setMarkerZoom(zoom)
         return NativeBridgeCameraOrigin.annotate(JSONObject()
             .put("center", JSONArray().put(cam.longitude).put(cam.latitude))
             .put("zoom", zoom)

@@ -1,0 +1,6 @@
+Data source: GeoNames geographical database, China extract (CN.zip)
+Source: https://download.geonames.org/export/dump/CN.zip
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+License text: https://creativecommons.org/licenses/by/4.0/
+
+This offline dataset was derived from GeoNames. The generator selects Chinese-script names, normalizes coordinates to six decimal places, adds a Chinese province name where available, removes exact duplicate records, and partitions rows into 256 buckets by the first two UTF-16 code units of the selected name.

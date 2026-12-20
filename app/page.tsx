@@ -1277,7 +1277,8 @@ export default function Home() {
   );
   const displayedAnnotations = useMemo(() => {
     const photoMarkerIds = new Set(photoOverlay.filter(p => p.kind === 'annotation').map(p => p.annotationId));
-    return annotationOverlay.map(a => a.kind === 'pin' && photoMarkerIds.has(a.id) ? { ...a, visible: false } : a);
+    return annotationOverlay.map(a => a.kind === 'pin' && a.visible !== false && photoMarkerIds.has(a.id)
+      ? { ...a, visible: false, _hiddenByPhoto: true } : a);
   }, [annotationOverlay, photoOverlay]);
   const mapAnnotations = useMemo(
     () => [...displayedAnnotations, ...(editor.session?.pendingMarkers ?? []), ...teamPins, ...sharedPin],
@@ -2189,6 +2190,7 @@ export default function Home() {
   };
   const placeSearch = (
     <PlaceSearch
+      savedPins={annotations.items}
       onShare={(place) => openPlaceShareDialog({ place: { name: place.name, coordinates: [...place.coordinates] } })}
       center={mapCenter}
       zoom={view.zoom}

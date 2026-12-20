@@ -17,6 +17,9 @@ test('PlaceSearch renders real filter, result detail, share, count, and load-mor
     '<html><body><div id="root"></div></body></html>',
   );
   Object.assign(globalThis, { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  // linkedom lacks the CSSOM used by the material-driven dimensions.
+  const material = { '--ui-search-padding': '4px', '--ui-search-gap': '4px', '--ui-search-row-height': '34px' };
+  window.getComputedStyle = () => ({ getPropertyValue: token => material[token] ?? '' });
   const longName = 'Exact community name '.repeat(10).trim();
   const longAddress = 'District · Long avenue · Building 12 · Unit 3 '.repeat(8).trim();
   globalThis.__searchUiSnapshot = {
@@ -371,6 +374,31 @@ test('PlaceSearch renders real filter, result detail, share, count, and load-mor
   assert.equal(historyDialog.querySelector('[aria-label^="重新搜索："]'), null, 'clear removes the remaining history entries');
   assert.equal(globalThis.__selectCalls.length, selectsBeforeRestore, 'history maintenance does not select a place');
   assert.equal(globalThis.__navigateEvents.length, navigationsBeforeRestore, 'history maintenance does not navigate');
+  const shareLink = 'https://apis.map.qq.com/uri/v1/marker?coord_type=1&marker=' +
+    encodeURIComponent('coord:30.657,104.126;title:成都东站东广场网约车乘车点地下停车场东侧专用入口;addr:四川省成都市成华区');
+  await React.act(async () => reactProps(input).onPaste({ preventDefault() {}, clipboardData: { getData: () => shareLink } }));
+  assert.equal(globalThis.__searchUiHookArgs.at(-1).enabled, false);
+  assert.equal(globalThis.__searchUiHookArgs.at(-1).query, '');
+  assert.equal(document.querySelector('[data-place-result] strong').textContent, '成都东站东广场网约车乘车点地下停车场东侧专用入口');
+  await submitCurrentQuery();
+  assert.deepEqual(globalThis.__selectCalls.at(-1).coordinates, [104.126, 30.657]);
+  assert.equal(JSON.stringify(globalThis.__historyEvents).includes('apis.map.qq.com'), false);
+  await setQueryThroughInput('https://unknown.invalid/wechat/abc');
+  assert.equal(globalThis.__searchUiHookArgs.at(-1).enabled, false);
+  assert.equal(document.querySelector('[data-place-result]'), null);
+  assert.match(document.querySelector('dialog').textContent, /粘贴带坐标/);
+  props.savedPins = [
+    {kind: 'pin', visible: true, name: '示例豆仓东门', coordinates: [102, 24]},
+    {kind: 'pin', visible: true, name: '示例豆仓', coordinates: [102, 25]},
+    {kind: 'pin', visible: false, name: '示例豆仓', coordinates: [102, 26]},
+  ];
+  globalThis.__searchUiSnapshot = { ...globalThis.__searchUiSnapshot, places: [], isCoordinateQuery: false };
+  await React.act(async () => root.render(render()));
+  await React.act(async () => window.dispatchEvent(new window.CustomEvent('shantu-search-shared-place', {detail: '示例 豆仓'})));
+  assert.equal(input.value, '示例 豆仓');
+  assert.equal(document.querySelectorAll('[data-place-result]').length, 2);
+  assert.equal(document.querySelector('[data-place-result] strong').textContent, '示例豆仓');
+  assert.match(document.querySelector('[data-place-result]').textContent, /我的收藏/);
 });
 
 test('RoutePanel keeps route search options stable while filters collapse and footer paging stays available', async (t) => {

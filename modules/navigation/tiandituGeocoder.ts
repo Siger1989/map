@@ -3,12 +3,18 @@ import { PlaceSearchError } from './placeSearchTransport.ts';
 
 const ENDPOINT = 'https://api.tianditu.gov.cn/geocoder';
 export function isAddressLike(query: string) {
-  return /\d+\s*(?:\u53f7|\u53f7\u697c|\u5ba4)|(?:\u8def|\u8857|\u5df7|\u5df7\u5f04|\u53f7)\s*\d+|\b\d+[A-Za-z]?\s+(?:[A-Za-z0-9.'-]+\s+){0,5}(?:st\.?|street|rd\.?|road|ave\.?|avenue|blvd\.?|boulevard|drive|dr\.?|lane|ln\.?|court|ct\.?|way)\b/i.test(query);
+  const text = normalizeAddressQuery(query);
+  return /\d+\s*(?:\u53f7(?:\u697c)?|\u5ba4|\u5c42|\u680b)|(?:\u8def|\u8857|\u5df7|\u5df7\u5f04|\u53f7)\s*\d+|\b\d+[A-Za-z]?\s+(?:[A-Za-z0-9.'-]+\s+){0,5}(?:st\.?|street|rd\.?|road|ave\.?|avenue|blvd\.?|boulevard|drive|dr\.?|lane|ln\.?|court|ct\.?|way)\b/i.test(text);
+}
+
+/** Collapse pasted line breaks and spacing without changing address characters. */
+export function normalizeAddressQuery(query: string) {
+  return query.normalize('NFKC').replace(/[\s\u3000]+/gu, ' ').trim();
 }
 
 export function buildTiandituGeocoderURL(address: string, key: string) {
   const url = new URL(ENDPOINT);
-  url.searchParams.set('ds', JSON.stringify({ keyWord: address.trim().slice(0, 160) }));
+  url.searchParams.set('ds', JSON.stringify({ keyWord: normalizeAddressQuery(address).slice(0, 160) }));
   url.searchParams.set('tk', key.trim());
   return url.toString();
 }

@@ -8,17 +8,17 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
-import android.text.TextPaint
-import android.text.TextUtils
 import android.util.Log
 import android.view.View
 import com.shantu.nativeapp.map.BoundedTileNetwork
 import com.shantu.nativeapp.map.ClearDaySkyPalette
 import com.shantu.nativeapp.map.NativeCameraSnapshot
 import com.shantu.nativeapp.map.NativeCartographySettings
+import com.shantu.nativeapp.map.NativeMarkerPresentation
+import com.shantu.nativeapp.map.NativeModelRenderer
+import com.shantu.nativeapp.map.PhotoImageFactory
 import com.shantu.nativeapp.map.NativeMapQuality
 import com.shantu.nativeapp.map.NativeMapSource
 import com.shantu.nativeapp.map.NativePositionState
@@ -132,6 +132,9 @@ internal class ShantuVulkanController private constructor(
         val anchorY: Float,
         val rotationRad: Float,
         val texKey: Long,
+        val selectionId: String? = null,
+        val pendingKey: Long? = null,
+        val tint: Int = Color.WHITE,
     )
 
     val surfaceView: ShantuVulkanSurfaceView = ShantuVulkanSurfaceView(
@@ -241,6 +244,11 @@ internal class ShantuVulkanController private constructor(
     fun currentSourceId(): String = customSource?.id ?: builtinSourceId
 
     fun onResume() {
+        val enabled = android.animation.ValueAnimator.areAnimatorsEnabled()
+        if (animationsEnabled != enabled) {
+            animationsEnabled = enabled
+            pushMarkersToNative()
+        }
         if (!disposed && nativeHandle != 0L) ShantuVulkanNative.nativeResume(nativeHandle)
     }
 
@@ -253,7 +261,10 @@ internal class ShantuVulkanController private constructor(
     }
 
     fun setCssScale(scale: Double) {
-        if (scale.isFinite() && scale in 0.5..8.0) cssScale = scale
+        if (scale.isFinite() && scale in 0.5..8.0 && scale != cssScale) {
+            cssScale = scale
+            rebuildBadges()
+        }
     }
 
     fun setFlightTarget(target: NativeCameraSnapshot?) {
@@ -516,48 +527,104 @@ internal class ShantuVulkanController private constructor(
         ShantuVulkanNative.nativeSetRoutes(nativeHandle, colors, widths, counts, coords, ids)
     }
 
-    fun setSelectedMarker(id: String?) {
-        if (selectedMarkerId != id) {
-            selectedMarkerId = id
-            pushMarkersToNative()
-        }
+    private var markerMode = "label"
+    private var animationsEnabled = android.animation.ValueAnimator.areAnimatorsEnabled()
+    private val photoJobs = mutableMapOf<Long, kotlinx.coroutines.Job>()
+    private val badgeSizes = mutableMapOf<Long, Pair<Int, Int>>()
+
+    fun setMarkerZoom(zoom: Double) {
+        val mode = NativeMarkerPresentation.stableMode(zoom, markerMode)
+        if (mode == markerMode) return
+        markerMode = mode
+        rebuildBadges()
     }
 
-    fun upsertMarker(item: JSONObject) {
-        val id = item.optString("id").takeIf(String::isNotBlank) ?: return
-        val coords = item.optJSONArray("coordinates") ?: return
-        val lon = coords.optDouble(0, Double.NaN)
-        val lat = coords.optDouble(1, Double.NaN)
-        if (!lat.isFinite() || !lon.isFinite()) return
-        val title = item.optString("name", item.optString("title", "")).take(24)
-        val icon = item.optString("icon", "pin")
-        val color = runCatching { Color.parseColor(item.optString("color", "#d0f76b")) }.getOrDefault(0xFFD0F76B.toInt())
-        val selected = id == selectedMarkerId
-        val texKey = ("mk:$title:$icon:$color:$selected").hashCode().toLong() and 0xFFFFFFFFL
-        val bmp = buildMarkerBadgeBitmap(title, color, selected)
-        ensureSpriteUploaded(texKey, bmp)
-        markerMap[id] = MarkerRecord(
-            id = id, lat = lat, lon = lon, title = title, icon = icon, color = color,
-            widthPx = bmp.width.toFloat(), heightPx = bmp.height.toFloat(),
-            anchorX = 0.5f, anchorY = 1.0f, rotationRad = 0f, texKey = texKey,
-        )
-        bmp.recycle()
+    private fun rebuildBadges() {
+        markerMap.replaceAll { _, marker -> badge(marker) }
+        if (markerMap.isNotEmpty() || photoMarkers.isNotEmpty()) pushMarkersToNative()
+    }
+
+    fun setSelectedMarker(id: String?) {
+        val oldId = selectedMarkerId
+        if (oldId == id) return
+        selectedMarkerId = id
+        animationsEnabled = android.animation.ValueAnimator.areAnimatorsEnabled()
+        for (changed in listOfNotNull(oldId, id)) {
+            markerMap[changed]?.let { markerMap[changed] = badge(it) }
+        }
         pushMarkersToNative()
     }
 
-    fun removeMarker(id: String) {
-        if (markerMap.remove(id) != null) pushMarkersToNative()
+    // One snapshot for the whole list. Re-sending a partial list for every pin
+    // previously made importing a folder quadratic and reset selection mid-frame.
+    fun replaceMarkers(items: JSONArray) {
+        markerMap.clear()
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            if (!item.optBoolean("visible", true)) continue
+            val id = item.optString("id").takeIf(String::isNotBlank) ?: continue
+            val coords = item.optJSONArray("coordinates") ?: continue
+            val lon = coords.optDouble(0, Double.NaN)
+            val lat = coords.optDouble(1, Double.NaN)
+            if (lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
+            val title = item.optString("name").ifBlank { item.optString("title").ifBlank { item.optString("note").ifBlank { "未命名" } } }.take(120)
+            val color = markerColor(item.optString("color"))
+            markerMap[id] = badge(MarkerRecord(
+                id, lat, lon, title, item.optString("icon", "pin"), color,
+                0f, 0f, .5f, 1f, 0f, 0L,
+                selectionId = id.takeUnless { item.has("teamAvatar") && !item.isNull("teamAvatar") },
+            ))
+        }
+        pushMarkersToNative()
+    }
+
+    private fun markerColor(value: String) =
+        runCatching { Color.parseColor(value) }.getOrDefault(0xFFD0F76B.toInt())
+
+    private fun badge(m: MarkerRecord): MarkerRecord {
+        val density = NativeMarkerPresentation.densityBucket(cssScale)
+        val selected = markerMode != "dot" && m.selectionId != null && m.selectionId == selectedMarkerId
+        val key = spriteKey("pin:$density:$markerMode:$selected:${m.color}:${m.icon}:${m.title}")
+        val size = badgeSizes.getOrPut(key) {
+            val bitmap = when (markerMode) {
+                "label" -> NativeModelRenderer.markerBadgeBitmap(m.icon, m.color, m.title, density, selected, wrap = true)
+                "icon" -> NativeModelRenderer.markerIconBitmap(m.icon, m.color, density, selected)
+                else -> Bitmap.createBitmap(9 * density, 9 * density, Bitmap.Config.ARGB_8888).also { b ->
+                    Canvas(b).apply {
+                        scale(density.toFloat(), density.toFloat())
+                        drawCircle(4.5f, 4.5f, 4.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+                        drawCircle(4.5f, 4.5f, 2.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = m.color })
+                    }
+                }
+            }
+            try {
+                ensureSpriteUploaded(key, bitmap)
+                bitmap.width to bitmap.height
+            } finally { bitmap.recycle() }
+        }
+        val factor = NativeMarkerPresentation.imageScale(0.0, cssScale, density, markerMode).toFloat()
+        return m.copy(widthPx = size.first * factor, heightPx = size.second * factor,
+            anchorY = if (markerMode == "dot") .5f else 1f - 2f * density / size.second, texKey = key)
+    }
+
+    // Include image content, grouping and style. Equal-length replacements must
+    // never keep another photo's thumbnail or an obsolete group count.
+    private fun spriteKey(value: String): Long {
+        var h = 1125899906842597L
+        for (ch in value) h = h * 31 + ch.code
+        return h or Long.MIN_VALUE
     }
 
     fun replacePhotos(photos: JSONArray) {
-        photoMarkers.clear()
-        val fallbackKey = 0x50484F54L // "PHOT"
-        if (!uploadedSprites.contains(fallbackKey)) {
+        val fallbackKey = 0x50484F54L
+        if (photos.length() > 0 && !uploadedSprites.contains(fallbackKey)) {
             val bmp = buildPhotoPinBitmap()
             ensureSpriteUploaded(fallbackKey, bmp)
             bmp.recycle()
         }
-        val sizePx = (40.0 * cssScale).toFloat()
+        photoMarkers.clear()
+        val wanted = mutableSetOf<Long>()
+        val density = NativeMarkerPresentation.densityBucket(cssScale)
         for (i in 0 until photos.length()) {
             val p = photos.optJSONObject(i) ?: continue
             if (!p.optBoolean("visible", true) || p.optBoolean("hidden", false)) continue
@@ -565,52 +632,51 @@ internal class ShantuVulkanController private constructor(
             val c = p.optJSONArray("coordinates") ?: continue
             val lon = c.optDouble(0, Double.NaN)
             val lat = c.optDouble(1, Double.NaN)
-            if (!lat.isFinite() || !lon.isFinite()) continue
-            var spriteKey = fallbackKey
-            val b64 = p.optString("previewBase64")
-            if (b64.isNotBlank() && b64.length <= 1_400_000) {
-                val thumbKey = ("ph:$id:${b64.length}").hashCode().toLong() and 0xFFFFFFFFL
-                if (!uploadedSprites.contains(thumbKey)) {
-                    runCatching {
-                        val raw = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
-                        val decoded = BitmapFactory.decodeByteArray(raw, 0, raw.size)
-                        if (decoded != null) {
-                            val badge = buildPhotoThumbnailBadge(decoded)
-                            decoded.recycle()
-                            ensureSpriteUploaded(thumbKey, badge)
-                            badge.recycle()
-                        }
+            if (lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
+            val linked = p.optString("kind") == "annotation"
+            val selection = if (linked) p.optString("annotationId").takeIf { it.isNotBlank() && it != "null" } else null
+            val icon = if (linked) p.optString("mapIcon", "pin") else null
+            val color = p.optString("mapColor", "#176b68")
+            val count = p.optJSONArray("groupIds")?.length()?.coerceAtLeast(1) ?: 1
+            val encoded = p.optString("previewBase64")
+            val key = if (encoded.length in 1..1_400_000)
+                spriteKey("photo:$density:$id:$icon:$color:$count:$encoded") else fallbackKey
+            wanted.add(key)
+            photoMarkers += MarkerRecord(
+                "shantu-photo:$id", lat, lon, "", "photo", markerColor(color),
+                0f, 0f, .5f, 1f, 0f, if (key in uploadedSprites) key else fallbackKey,
+                selectionId = selection, pendingKey = key,
+            )
+            if (key !in uploadedSprites && key !in photoJobs) {
+                val factory = PhotoImageFactory(encoded, count, icon, color, density)
+                photoJobs[key] = scope.launch(Dispatchers.Default) {
+                    val image = factory.createBitmap()
+                    val job = coroutineContext[kotlinx.coroutines.Job]
+                    mainHandler.post {
+                        try {
+                            if (photoJobs[key] !== job) return@post
+                            photoJobs.remove(key)
+                            if (disposed || image == null || photoMarkers.none { it.pendingKey == key }) return@post
+                            ensureSpriteUploaded(key, image)
+                            photoMarkers.replaceAll { if (it.pendingKey == key) it.copy(texKey = key) else it }
+                            schedulePhotoRefresh()
+                        } finally { image?.recycle() }
                     }
                 }
-                if (uploadedSprites.contains(thumbKey)) spriteKey = thumbKey
             }
-            photoMarkers += MarkerRecord(
-                id = "shantu-photo:$id", lat = lat, lon = lon, title = "", icon = "photo",
-                color = Color.WHITE, widthPx = sizePx, heightPx = sizePx,
-                anchorX = 0.5f, anchorY = 1.0f, rotationRad = 0f, texKey = spriteKey,
-            )
         }
+        for (key in photoJobs.keys - wanted) photoJobs.remove(key)?.cancel()
         pushMarkersToNative()
     }
 
-    private fun buildPhotoThumbnailBadge(thumb: Bitmap): Bitmap {
-        val sz = (44.0 * cssScale).toInt().coerceIn(64, 160)
-        val out = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        val pad = sz * 0.08f
-        val r = sz * 0.18f
-        val rect = RectF(pad, pad, sz - pad, sz - pad)
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
-        canvas.drawRoundRect(RectF(pad * 0.5f, pad * 0.5f, sz - pad * 0.5f, sz - pad * 0.5f), r * 1.15f, r * 1.15f, bgPaint)
-        val clipPath = Path().apply { addRoundRect(rect, r, r, Path.Direction.CW) }
-        canvas.save()
-        canvas.clipPath(clipPath)
-        val srcSize = minOf(thumb.width, thumb.height)
-        val sx = (thumb.width - srcSize) / 2
-        val sy = (thumb.height - srcSize) / 2
-        canvas.drawBitmap(thumb, android.graphics.Rect(sx, sy, sx + srcSize, sy + srcSize), rect, Paint(Paint.FILTER_BITMAP_FLAG))
-        canvas.restore()
-        return out
+    private var photoRefreshScheduled = false
+    private fun schedulePhotoRefresh() {
+        if (photoRefreshScheduled) return
+        photoRefreshScheduled = true
+        surfaceView.postOnAnimation {
+            photoRefreshScheduled = false
+            pushMarkersToNative()
+        }
     }
 
     fun setPosition(state: NativePositionState) {
@@ -620,9 +686,30 @@ internal class ShantuVulkanController private constructor(
 
     private fun pushMarkersToNative() {
         if (disposed || nativeHandle == 0L) return
-        val combined = ArrayList<MarkerRecord>(markerMap.size + photoMarkers.size + 1)
+        val combined = ArrayList<MarkerRecord>(markerMap.size + photoMarkers.size + 3)
+        val photoSize = (when (markerMode) { "label" -> 40f; "icon" -> 28f; else -> 22f } * cssScale).toFloat()
         combined.addAll(markerMap.values)
-        combined.addAll(photoMarkers)
+        photoMarkers.forEach { combined.add(it.copy(widthPx = photoSize, heightPx = photoSize)) }
+        val selected = selectedMarkerId?.takeIf { markerMode != "dot" }?.let { id ->
+            combined.lastOrNull { it.selectionId == id }
+        }
+        if (selected != null) {
+            combined.remove(selected)
+            // Separate ground sprites keep the true location fixed as the badge floats.
+            val d = cssScale.toFloat()
+            fun ground(key: Long, width: Float, height: Float, y: Float, ring: Boolean) {
+                if (key !in uploadedSprites) {
+                    val image = selectionGroundBitmap(ring)
+                    ensureSpriteUploaded(key, image)
+                    image.recycle()
+                }
+                combined += selected.copy(id = "", widthPx = width * d, heightPx = height * d,
+                    anchorY = y, texKey = key, tint = selected.color)
+            }
+            ground(0x534F4E52L, 30f, 15f, .5f, true)
+            ground(0x414E4348L, 20f, 40f, 62f / 64f, false)
+            combined += selected
+        }
 
         val pos = positionState?.fix
         if (pos != null && pos.latitude.isFinite() && pos.longitude.isFinite()) {
@@ -645,15 +732,19 @@ internal class ShantuVulkanController private constructor(
         val n = combined.size
         val ids = Array(n) { combined[it].id }
         val lla = DoubleArray(n * 3)
-        val geo = FloatArray(n * 5)
+        val geo = FloatArray(n * 6)
         val tints = IntArray(n)
         val keys = LongArray(n)
         for (i in 0 until n) {
             val m = combined[i]
             lla[i * 3] = m.lat; lla[i * 3 + 1] = m.lon; lla[i * 3 + 2] = 4.0
-            geo[i * 5] = m.widthPx; geo[i * 5 + 1] = m.heightPx
-            geo[i * 5 + 2] = m.anchorX; geo[i * 5 + 3] = m.anchorY; geo[i * 5 + 4] = m.rotationRad
-            tints[i] = Color.WHITE
+            geo[i * 6] = m.widthPx; geo[i * 6 + 1] = m.heightPx
+            geo[i * 6 + 2] = m.anchorX; geo[i * 6 + 3] = m.anchorY; geo[i * 6 + 4] = m.rotationRad
+            // Sixth component is zero for ordinary sprites, negative for reduced motion.
+            if (selected != null && m.selectionId == selected.selectionId) {
+                geo[i * 6 + 5] = if (animationsEnabled) cssScale.toFloat() else -cssScale.toFloat()
+            }
+            tints[i] = m.tint
             keys[i] = m.texKey
         }
         ShantuVulkanNative.nativeSetMarkers(nativeHandle, ids, lla, geo, tints, keys)
@@ -1174,57 +1265,26 @@ internal class ShantuVulkanController private constructor(
         }
     }
 
-    private fun buildMarkerBadgeBitmap(title: String, accentColor: Int, selected: Boolean): Bitmap {
-        val d = cssScale.toFloat()
-        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 11.5f * d
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    private fun selectionGroundBitmap(ring: Boolean): Bitmap {
+        val image = Bitmap.createBitmap(if (ring) 192 else 96, if (ring) 96 else 192, Bitmap.Config.ARGB_8888)
+        Canvas(image).apply {
+            scale(3f, 3f)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+            if (ring) {
+                val oval = RectF(6f, 5f, 58f, 27f)
+                paint.alpha = 68
+                drawOval(oval, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 2.6f
+                paint.alpha = 235
+                drawOval(oval, paint)
+            } else {
+                paint.strokeWidth = 2.8f
+                drawLine(16f, 29f, 16f, 61f, paint)
+                drawCircle(16f, 59f, 4.5f, paint)
+            }
         }
-        val label = TextUtils.ellipsize(title.ifBlank { "标记" }, textPaint, 120f * d, TextUtils.TruncateAt.END).toString()
-        val textW = textPaint.measureText(label)
-        val pillH = 22f * d
-        val pillW = (textW + 22f * d).coerceAtLeast(36f * d)
-        val stemH = 11f * d
-        val pad = 4f * d
-        val w = (pillW + pad * 2).toInt().coerceAtLeast(16)
-        val h = (pillH + stemH + 8f * d + pad).toInt().coerceAtLeast(24)
-
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        val pillRect = RectF(pad, pad, pad + pillW, pad + pillH)
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (selected) accentColor else Color.argb(228, 18, 22, 27)
-        }
-        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 1.5f * d
-            color = if (selected) Color.WHITE else accentColor
-        }
-        c.drawRoundRect(pillRect, pillH * 0.5f, pillH * 0.5f, bgPaint)
-        c.drawRoundRect(pillRect, pillH * 0.5f, pillH * 0.5f, strokePaint)
-
-        // Accent dot inside pill
-        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (selected) Color.argb(235, 18, 22, 27) else accentColor }
-        c.drawCircle(pad + 9f * d, pad + pillH * 0.5f, 3.2f * d, dotPaint)
-
-        textPaint.color = if (selected) Color.rgb(18, 22, 27) else Color.rgb(245, 247, 250)
-        val fm = textPaint.fontMetrics
-        val baseline = pad + pillH * 0.5f - (fm.ascent + fm.descent) * 0.5f
-        c.drawText(label, pad + 15.5f * d, baseline, textPaint)
-
-        // Stem + ground anchor dot
-        val cx = w * 0.5f
-        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accentColor
-            strokeWidth = 1.6f * d
-        }
-        c.drawLine(cx, pad + pillH, cx, h - 4f * d, linePaint)
-        val anchorOuter = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-        val anchorInner = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColor }
-        c.drawCircle(cx, h - 3.5f * d, 3.2f * d, anchorOuter)
-        c.drawCircle(cx, h - 3.5f * d, 2.0f * d, anchorInner)
-        return bmp
+        return image
     }
 
     private fun buildPhotoPinBitmap(): Bitmap {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "geo_camera.h"
+#include "marker_motion.h"
 #include "pan_prefetch.h"
 #include "tile_system.h"
 #include <android/native_window.h>
@@ -62,6 +63,8 @@ struct MarkerItem {
     float rotationRad = 0.f;
     uint32_t tintRgba = 0xFFFFFFFF;
     uint64_t textureKey = 0;
+    // 0: ordinary, positive: selected with motion, negative: selected static; magnitude is cssScale.
+    float selectedCssScale = 0.f;
 };
 
 struct PendingTileUpload {
@@ -336,6 +339,7 @@ private:
     CelestialState celestial_{};
     std::vector<RoutePolyline> routes_;
     std::vector<MarkerItem> markers_;
+    std::chrono::steady_clock::time_point markerMotionStart_{};
     std::deque<PendingTileUpload> pendingTileUploads_;
     std::deque<PendingSpriteUpload> pendingSpriteUploads_;
     std::vector<TileRequest> pendingRequests_;

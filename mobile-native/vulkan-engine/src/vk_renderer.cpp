@@ -1787,6 +1787,8 @@ bool VulkanRenderer::drawFrame() {
     CelestialState cel;
     std::vector<RoutePolyline> routesSnap;
     std::vector<MarkerItem> markersSnap;
+    std::chrono::steady_clock::time_point markerMotionStartSnap;
+    bool markerAnimatingVisible = false;
     CameraMatrices cam;
     CameraState panCameraState;
     CameraState landing;
@@ -1803,6 +1805,7 @@ bool VulkanRenderer::drawFrame() {
         cel = celestial_;
         routesSnap = routes_;
         markersSnap = markers_;
+        markerMotionStartSnap = markerMotionStart_;
         tileSystem_.setLimits(cfg.maxImageryZoom, cfg.maxDemZoom, cfg.imageryEnabled, cfg.labelsEnabled, cfg.terrainEnabled);
         auto elevFn = [this](double lat, double lon) { return tileSystem_.sampleElevationMeters(lat, lon); };
         cam = camera_.computeMatrices(elevFn);
@@ -1811,6 +1814,22 @@ bool VulkanRenderer::drawFrame() {
         logicalW = camera_.width();
         logicalH = camera_.height();
         logicalDensity = camera_.density();
+        const auto now = std::chrono::steady_clock::now();
+        const double elapsed = std::chrono::duration<double, std::milli>(now - markerMotionStart_).count();
+        for (const auto& marker : markers_) {
+            if (marker.selectedCssScale <= 0.f || marker.id.empty() || marker.textureKey == 0x534F4E52ULL || marker.textureKey == 0x414E4348ULL) continue;
+            double sx = 0.0, sy = 0.0;
+            if (!camera_.project(marker.lat, marker.lon, elevFn(marker.lat, marker.lon) + marker.altOffsetMeters, elevFn, sx, sy)) continue;
+            const auto motion = markerMotionFrame(marker.selectedCssScale, elapsed, false);
+            const double w = marker.widthPx * motion.scale;
+            const double h = marker.heightPx * motion.scale;
+            const double ay = marker.anchorY + motion.liftCssPx / std::max(1.0, h);
+            if (sx + (1.0 - marker.anchorX) * w >= 0 && sx - marker.anchorX * w <= logicalW &&
+                sy + (1.0 - ay) * h >= 0 && sy - ay * h <= logicalH) {
+                markerAnimatingVisible = true;
+                break;
+            }
+        }
     }
 
     auto visibleTiles = tileSystem_.selectVisibleTiles(cam, logicalW, logicalH, logicalDensity, cfg.qualityScale);
@@ -2400,9 +2419,28 @@ bool VulkanRenderer::drawFrame() {
             vkCmdBindDescriptorSets(f.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, billboardPipeLayout_, 1, 1, &spSet, 0, nullptr);
 
             BillboardPC bpc{};
+            const double motionElapsed = std::chrono::duration<double, std::milli>(frameStart - markerMotionStartSnap).count();
+            const bool sonar = mk.textureKey == 0x534F4E52ULL;
+            const bool anchor = mk.textureKey == 0x414E4348ULL;
+            const auto motion = markerMotionFrame(mk.selectedCssScale, motionElapsed, sonar);
             bpc.rtePosAndRot = {static_cast<float>(rte.x), static_cast<float>(rte.y), static_cast<float>(rte.z), mk.rotationRad};
-            bpc.sizeAndAnchor = {mk.widthPx, mk.heightPx, mk.anchorX, mk.anchorY};
-            bpc.tintColor = unpackArgbToRgba(mk.tintRgba);
+            float width = mk.widthPx;
+            float height = mk.heightPx;
+            float anchorY = mk.anchorY;
+            if (sonar) {
+                width *= motion.sonarWidthScale;
+                height *= motion.sonarWidthScale;
+                const uint32_t alpha = static_cast<uint32_t>(std::clamp(motion.sonarAlpha, 0.f, 1.f) * 255.f);
+                bpc.tintColor = unpackArgbToRgba((mk.tintRgba & 0x00FFFFFFu) | (alpha << 24));
+            } else {
+                if (!anchor && mk.selectedCssScale != 0.f) {
+                    width *= motion.scale;
+                    height *= motion.scale;
+                    anchorY += motion.liftCssPx / std::max(1.f, height);
+                }
+                bpc.tintColor = unpackArgbToRgba(mk.tintRgba);
+            }
+            bpc.sizeAndAnchor = {width, height, mk.anchorX, anchorY};
             vkCmdPushConstants(f.cmd, billboardPipeLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(BillboardPC), &bpc);
             vkCmdDraw(f.cmd, 6, 1, 0, 0);
         }
@@ -2481,7 +2519,7 @@ bool VulkanRenderer::drawFrame() {
         }
         std::lock_guard<std::mutex> lock(stateMutex_);
         if (revision == flightRevision_) pendingRequests_ = std::move(merged);
-        needsRedraw_ |= visibleFade;
+        needsRedraw_ |= visibleFade || markerAnimatingVisible;
     }
 
     // Update performance telemetry
@@ -2870,6 +2908,11 @@ void VulkanRenderer::uploadNightLightsTexture(int width, int height, std::vector
 void VulkanRenderer::setMarkers(std::vector<MarkerItem>&& markers) {
     {
         std::lock_guard<std::mutex> lock(stateMutex_);
+        auto selectedKey = [](const std::vector<MarkerItem>& list) {
+            for (const auto& item : list) if (item.selectedCssScale != 0.f && item.textureKey != 0x534F4E52ULL && item.textureKey != 0x414E4348ULL) return item.id;
+            return std::string{};
+        };
+        if (selectedKey(markers_) != selectedKey(markers)) markerMotionStart_ = std::chrono::steady_clock::now();
         markers_ = std::move(markers);
         needsRedraw_ = true;
     }
@@ -2885,10 +2928,15 @@ std::vector<std::string> VulkanRenderer::pickMarkers(float x, float y, float rad
         double sx = 0, sy = 0;
         double h = elevFn(mk.lat, mk.lon) + mk.altOffsetMeters;
         if (!camera_.project(mk.lat, mk.lon, h, elevFn, sx, sy)) continue;
-        double left = sx - mk.anchorX * mk.widthPx - radiusPx;
-        double right = sx + (1.0 - mk.anchorX) * mk.widthPx + radiusPx;
-        double top = sy - mk.anchorY * mk.heightPx - radiusPx;
-        double bottom = sy + (1.0 - mk.anchorY) * mk.heightPx + radiusPx;
+        const double elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - markerMotionStart_).count();
+        const auto motion = markerMotionFrame(mk.selectedCssScale, elapsed, false);
+        const double height = mk.heightPx * (mk.selectedCssScale != 0.f ? motion.scale : 1.f);
+        const double anchorY = mk.anchorY + (mk.selectedCssScale != 0.f ? motion.liftCssPx / std::max(1.0, height) : 0.0);
+        const double width = mk.widthPx * (mk.selectedCssScale != 0.f ? motion.scale : 1.f);
+        double left = sx - mk.anchorX * width - radiusPx;
+        double right = sx + (1.0 - mk.anchorX) * width + radiusPx;
+        double top = sy - anchorY * height - radiusPx;
+        double bottom = sy + (1.0 - anchorY) * height + radiusPx;
         if (x >= left && x <= right && y >= top && y <= bottom) {
             hits.push_back(mk.id);
         }
@@ -2909,8 +2957,13 @@ std::vector<std::string> VulkanRenderer::pickRect(float left, float top, float r
         if (mk.id.empty()) continue;
         double sx=0, sy=0, h=elevFn(mk.lat, mk.lon)+mk.altOffsetMeters;
         if (!camera_.project(mk.lat, mk.lon, h, elevFn, sx, sy)) continue;
-        double ml=sx-mk.anchorX*mk.widthPx, mr=sx+(1.0-mk.anchorX)*mk.widthPx;
-        double mt=sy-mk.anchorY*mk.heightPx, mb=sy+(1.0-mk.anchorY)*mk.heightPx;
+        const double elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - markerMotionStart_).count();
+        const auto motion = markerMotionFrame(mk.selectedCssScale, elapsed, false);
+        const double height = mk.heightPx * (mk.selectedCssScale != 0.f ? motion.scale : 1.f);
+        const double anchorY = mk.anchorY + (mk.selectedCssScale != 0.f ? motion.liftCssPx / std::max(1.0, height) : 0.0);
+        const double width = mk.widthPx * (mk.selectedCssScale != 0.f ? motion.scale : 1.f);
+        double ml=sx-mk.anchorX*width, mr=sx+(1.0-mk.anchorX)*width;
+        double mt=sy-anchorY*height, mb=sy+(1.0-anchorY)*height;
         if (mr >= left && ml <= right && mb >= top && mt <= bottom) addUnique(mk.id);
     }
     for (const auto& route : routes_) {

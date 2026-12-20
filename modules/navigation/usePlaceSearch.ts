@@ -5,6 +5,7 @@ import {
   type SearchPageToken,
 } from './provider';
 import type { Coordinate, RoutePlace } from './types';
+import { gazetteerPlaces, supplementPlaces } from './localGazetteer';
 import { formatCoordinateQuery, parseCoordinateQuery } from '../coordinates/coordinateQuery.ts';
 
 export type DetailedPlaceSearch = Awaited<ReturnType<typeof searchPlacesDetailed>>;
@@ -71,7 +72,19 @@ export function usePlaceSearch({
         coordinateSystem: 'WGS84',
       }
     : null;
-  const places = coordinatePlace ? [coordinatePlace] : currentResponse?.places ?? [];
+  const [gazetteer, setGazetteer] = useState<{ key: string; places: RoutePlace[] } | null>(null);
+  useEffect(() => {
+    if (!enabled || composing || source !== 'auto' || (city.trim() && !nationwide) || coordinateInput.status !== 'not-coordinate') return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void gazetteerPlaces(query, nearRef.current, controller.signal).then(results => {
+        if (!controller.signal.aborted) setGazetteer({ key: searchKey, places: results });
+      }).catch(() => { /* Older installations may not bundle the optional offline index. */ });
+    }, 240);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [enabled, composing, source, city, nationwide, coordinateInput.status, query, searchKey]);
+  const places = coordinatePlace ? [coordinatePlace] : supplementPlaces(currentResponse?.places ?? [],
+    gazetteer?.key === searchKey ? gazetteer.places : [], query);
   const suggestions = currentResponse?.suggestions ?? [];
   const warnings = currentResponse?.warnings ?? [];
   const error = enabled && coordinateInput.status === 'invalid'

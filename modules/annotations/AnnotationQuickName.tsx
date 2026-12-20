@@ -13,6 +13,7 @@ export function AnnotationQuickName({ id, name, disabled, onSave }: {
     if (!composing.current && latest.current !== name) onSave(latest.current);
   };
   return <label className="selection-tools-name">
+    <b className="selection-tools-name-display" aria-hidden="true">{draft || '未命名标记'}</b>
     <input aria-label="直接修改标记名称" title="点击修改名称，离开输入框自动保存" value={draft} maxLength={60}
       placeholder="未命名标记" disabled={disabled} autoComplete="off"
       onChange={event => { latest.current = event.target.value; setDraft(event.target.value); }} onBlur={save}

@@ -114,6 +114,8 @@ export type NativeProjectionFrame = {
   cssScale: number;
   clipDepth: 'minusOneToOne' | 'zeroToOne';
   demRevision: number;
+  /** Host can project photo candidates against its own terrain even without sending DEM tiles. */
+  nativePhotoProjection?: boolean;
   /** False when the native map renders the reference ellipsoid without terrain. Defaults to true for older hosts. */
   terrainEnabled?: boolean;
   /** Display-only terrain scaling. Cached heights remain factual, unscaled meters. */

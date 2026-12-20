@@ -5,7 +5,7 @@ export type RoutePlace = {
   name: string;
   coordinates: Coordinate;
   detail?: string;
-  source?: 'tianditu' | 'photon' | 'offline';
+  source?: 'tianditu' | 'photon' | 'offline' | 'device';
   precision?: 'address' | 'poi' | 'street' | 'locality' | 'region' | 'unknown';
   coordinateSystem?: 'WGS84' | 'CGCS2000';
 };

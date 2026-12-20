@@ -466,12 +466,17 @@ html[data-ui-theme] .floating-search[data-search-owner='place']:has(.place-searc
   flex: 1 1 auto;
   overflow: hidden;
 }
-.floating-search .place-search-result-row strong {
-  overflow: hidden;
-  font-size: 12px !important;
-  line-height: 14px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.floating-search .place-search-result-row strong,
+.floating-search .place-selected-place-content > strong {
+  display: block;
+  max-width: 100%;
+  overflow: visible;
+  font-size: 14px !important;
+  font-weight: 600;
+  line-height: 1.35;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .floating-search .place-search-result-row small {
   overflow: hidden;
@@ -486,13 +491,15 @@ html[data-ui-theme] .floating-search[data-search-owner='place']:has(.place-searc
 }
 .floating-search[data-search-owner='place'] .place-search-result-row .place-result-name-distance {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 5px;
+  gap: 2px 8px;
   min-width: 0;
-  overflow: hidden;
+  margin-bottom: 3px;
+  white-space: normal;
 }
 .floating-search[data-search-owner='place'] .place-search-result-row .place-result-name-distance > strong {
-  flex: 1 1 auto;
+  flex: 1 1 max-content;
   min-width: 0;
 }
 .floating-search[data-search-owner='place'] .place-search-result-row .place-result-distance {
@@ -506,8 +513,17 @@ html[data-ui-theme] .floating-search[data-search-owner='place']:has(.place-searc
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.floating-search[data-search-owner='place'] .place-search-result-row .place-search-address,
-.floating-search[data-search-owner='place'] .place-search-result-row .place-result-meta {
+.floating-search .place-search-result-row .place-search-address {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+  margin-bottom: 2px;
+}
+.floating-search .place-search-result-row > button[data-place-result] {
+  height: auto;
+  max-height: none;
+}
+.floating-search .place-search-result-row .place-result-meta {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -692,3 +708,7 @@ html[data-shantu-keyboard='open'] .floating-search[data-search-owner='route'] {
     padding: 6px 8px;
   }
 }
+
+.place-search-more { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.place-search-more > button { color: var(--ui-input-ink,var(--ui-ink)); background: var(--ui-input-bg,rgba(128,128,128,.15)); border: 1px solid var(--ui-line); border-radius: var(--ui-radius-control); padding: 5px 9px; min-height: 32px; font-size: 12px; }
+.place-search-more > small { flex-basis: 100%; color: var(--ui-muted); }

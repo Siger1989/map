@@ -10,6 +10,7 @@ const precisionLabels: Record<string, string> = {
 };
 
 function placeSource(place: RoutePlace) {
+  if (place.source === 'device') return '手机系统';
   return place.source === 'tianditu' ? '天地图' : place.source === 'photon' ? 'Photon / OSM' : place.source === 'offline' ? '离线' : '来源未标注';
 }
 

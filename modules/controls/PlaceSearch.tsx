@@ -8,9 +8,35 @@ import { useMapPlaceLabel } from './PlaceName';
 import { usePlaceSearch } from '../navigation/usePlaceSearch';
 import { SearchOptions } from '../navigation/SearchOptions';
 import { PlaceResultList, SearchFeedback, SearchFooter, SearchHistoryList, SelectedPlaceCard } from '../navigation/SearchFeedback';
+import { parseIncomingPlace } from '../incomingPlace/parser';
 import { useSearchHistory } from '../navigation/useSearchHistory';
 
+import { deviceBridge, queryDevice } from '../navigation/deviceSearch';
+import type { Annotation } from '../annotations/data';
+
+const PLACE_LINK = /(?:https?:\/\/|qqmap:\/\/|\bgeo:)/i;
+
+type SavedPin = Pick<Annotation, 'kind' | 'name' | 'visible' | 'coordinates'>;
+const normalizeName = (text: string) => text.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+
+function withSavedPins(pins: readonly SavedPin[], query: string, remote: RoutePlace[]) {
+  const term = normalizeName(query);
+  if (term.length < 2) return remote;
+  const saved = pins.filter(pin => pin.visible && pin.kind === 'pin' && normalizeName(pin.name).includes(term))
+    .sort((a, b) => Number(normalizeName(b.name) === term) - Number(normalizeName(a.name) === term))
+    .map<RoutePlace>(pin => ({ name: pin.name, coordinates: pin.coordinates, source: 'offline', detail: '我的收藏 · 已保存标记' }));
+  if (!saved.length) return remote;
+  const seen = new Set<string>();
+  return [...saved, ...remote].filter(place => {
+    const key = normalizeName(place.name) + ':' + place.coordinates.join(',');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function PlaceSearch({
+  savedPins = [],
   center,
   zoom,
   onOpen,
@@ -18,6 +44,7 @@ export function PlaceSearch({
   onNavigate,
   onShare,
 }: {
+  savedPins?: readonly SavedPin[];
   center: Coordinate | null;
   zoom: number;
   onOpen: () => void;
@@ -35,7 +62,53 @@ export function PlaceSearch({
   const [input, setInput] = useState<HTMLInputElement | null>(null);
   const [searchDimensions, setSearchDimensions] = useState({ padding: 10, gap: 3, rowHeight: 32 });
   const desktopShell = isDesktopShell();
-  const search = usePlaceSearch({ query, enabled: open && !selectedPlace, composing, near: center });
+  // A shared link can contain coordinates and private query data. Resolve it
+  // locally and never send an unrecognized URL to the address providers.
+  const shared = PLACE_LINK.test(query) ? parseIncomingPlace(query) : null;
+  const lookup = usePlaceSearch({ query: shared ? '' : query, enabled: open && !selectedPlace && !shared, composing, near: center });
+  const native = deviceBridge();
+  const keyword = !shared && !lookup.isCoordinateQuery && open && !selectedPlace && !composing ? query.trim() : '';
+  const [extra, setExtra] = useState<{ term: string; places: RoutePlace[]; message: string; busy?: boolean }>();
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setExtra(undefined);
+    return () => { request.current?.abort(); };
+  }, [keyword]);
+  const device = extra?.term === keyword ? extra : undefined;
+  const findMore = async () => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setExtra({ term: keyword, places: [], message: '正在查询手机系统…', busy: true });
+    try {
+      const places = await queryDevice(keyword, controller.signal, native);
+      if (!controller.signal.aborted) setExtra({ term: keyword, places, message: places.length ? '' : '手机系统没有找到匹配地点。' });
+    } catch {
+      if (!controller.signal.aborted) setExtra({ term: keyword, places: [], message: '手机系统地点服务暂不可用。' });
+    }
+  };
+  const search = shared ? {
+    ...lookup, isCoordinateQuery: true, busy: false, suggestions: [], warnings: [],
+    places: shared.kind === 'place' ? [shared.place] : [],
+    error: shared.kind === 'unsupported' ? '这个链接里没有可确认的地点。请从微信复制地点名称和地址后搜索，或粘贴带坐标的地图链接。' : '',
+  } : open && !composing && !lookup.isCoordinateQuery
+    ? { ...lookup, places: withSavedPins(savedPins, query, device?.places.length ? [...device.places, ...lookup.places] : lookup.places) }
+    : lookup;
+  useEffect(() => {
+    const searchShared = (event: Event) => {
+      const text = (event as CustomEvent<unknown>).detail;
+      if (typeof text !== 'string' || !text.trim() || text.length > 120 || PLACE_LINK.test(text)) return;
+      onOpen();
+      setQuery(text);
+      setOpen(true);
+      setComposing(false);
+      setSelectedPlace(null);
+      setListExpanded(false);
+      setFiltersOpen(false);
+    };
+    window.addEventListener('shantu-search-shared-place', searchShared);
+    return () => window.removeEventListener('shantu-search-shared-place', searchShared);
+  }, [onOpen]);
   const history = useSearchHistory();
   const { title } = useMapPlaceLabel(center, zoom);
   const historyView = !selectedPlace && !query.trim();
@@ -44,12 +117,12 @@ export function PlaceSearch({
     ? 28 + visibleHistoryCount * (searchDimensions.rowHeight + 1) + Math.max(0, visibleHistoryCount - 1) * searchDimensions.gap
     : 30);
   const historyHeight = Math.min(320, historyContentHeight);
-  const recordSearch = (value: string) => { const normalized = value.trim(); if (normalized.length > 1) history.record(normalized); };
+  const recordSearch = (value: string) => { const normalized = shared ? '' : value.trim(); if (normalized.length > 1) history.record(normalized); };
   const closeSearch = () => { setOpen(false); setListExpanded(false); setFiltersOpen(false); setSelectedPlace(null); };
 
   useEffect(() => {
     const readDimensions = () => {
-      const styles = getComputedStyle(document.documentElement);
+      const styles = window.getComputedStyle(document.documentElement);
       const read = (token: string, fallback: number) => {
         const value = Number.parseFloat(styles.getPropertyValue(token));
         return Number.isFinite(value) ? value : fallback;
@@ -115,15 +188,26 @@ export function PlaceSearch({
           onSelect(place);
           return;
         }
-        search.searchNow();
+        if (!shared) search.searchNow();
       }}>
         <input
           ref={setInput}
           className="place-search-input"
           type="search"
           aria-label="搜索地点"
-          maxLength={120}
-          placeholder="搜索地点"
+          maxLength={shared ? 8192 : 120}
+          onPaste={(event) => {
+            const text = event.clipboardData.getData('text/plain').trim();
+            if (!PLACE_LINK.test(text) && !/[\r\n]/.test(text)) return;
+            event.preventDefault();
+            const clean = text.replace(/[\r\n]+/g, ' ');
+            setQuery(PLACE_LINK.test(text) ? clean.slice(0, 8193) : clean.slice(0, 120));
+            setSelectedPlace(null);
+            setListExpanded(false);
+            setFiltersOpen(false);
+            setOpen(true);
+          }}
+          placeholder="搜索地点或粘贴位置链接"
           title={title}
           value={query}
           autoComplete="off"
@@ -165,7 +249,7 @@ export function PlaceSearch({
           <div className="place-search-heading">
             <span className="place-search-heading-title">{selectedPlace ? '已选地点' : historyView ? '搜索记录' : <>{'\u5730\u70b9\u641c\u7d22'} · {'\u5df2\u8f7d'} {search.places.length} {'\u6761'}</>}</span>
             <div className="place-search-heading-actions">
-              {!historyView && !selectedPlace && <>
+              {!historyView && !selectedPlace && !shared && <>
                 <button type="button" className="place-search-filter-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((value) => !value)}>
                   <SlidersHorizontal size={14} /><span>{'\u7b5b\u9009'}</span>
                 </button>
@@ -192,13 +276,20 @@ export function PlaceSearch({
             nationwide={search.nationwide} onNationwideChange={search.setNationwide}
           />}
           <div className="place-search-options">
+            {keyword.length >= 2 && (native?.devicePlaceSearch || native?.openAmapKeyword) &&
+              (device || !search.places.some(place => normalizeName(place.name) === normalizeName(keyword))) &&
+              <div className="place-search-more">
+                {native.devicePlaceSearch && <button type="button" disabled={device?.busy} onClick={findMore}>用手机系统查</button>}
+                {native.openAmapKeyword && <button type="button" onClick={() => native.openAmapKeyword?.(keyword)}>去高德搜索 ↗</button>}
+                {device?.message && <small role="status">{device.message}</small>}
+              </div>}
             <PlaceResultList places={search.places} query={query} near={center} onExpandDetail={() => setListExpanded(true)} onNavigate={onNavigate ? (place) => {
-              history.record(query.trim()); closeSearch(); input?.blur(); onNavigate(place);
+              recordSearch(query); closeSearch(); input?.blur(); onNavigate(place);
             } : undefined} onSelect={(place) => {
               recordSearch(query); setSelectedPlace(place); setListExpanded(false); setFiltersOpen(false); onSelect(place);
             }} onShare={(place) => { recordSearch(query); closeSearch(); input?.blur(); onShare(place); }} />
             <SearchFeedback
-              error={search.error} busy={search.busy} warnings={search.warnings}
+              error={search.error && search.places.length && !lookup.places.length ? '在线搜索提示 · ' + search.error : search.error} busy={search.busy} warnings={search.warnings}
               suggestions={search.suggestions}
               onSuggestion={(suggestion) => {
                 setQuery(suggestion.query);

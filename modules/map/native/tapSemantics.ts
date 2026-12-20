@@ -48,7 +48,7 @@ export type NativeTapState = {
   sectionItems: SectionObject[];
   annotations: Annotation[];
   photos: VisiblePhoto[];
-  photoGroups?: Array<{ photo: VisiblePhoto; groupIds: string[] }>;
+  photoGroups?: Array<{ photo: Pick<VisiblePhoto, 'id'>; groupIds: string[] }>;
   areaOverlay: AreaOverlay;
   trackOverlay: TrackOverlay;
   routeOverlay?: RouteOverlay;

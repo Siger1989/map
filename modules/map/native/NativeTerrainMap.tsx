@@ -69,7 +69,7 @@ import { directSharedVertexRoadSection } from '../../tracks/directRoadContinuati
 import { snapNativeEditCoordinate } from './editSnapping.ts';
 import type { SnapViewport } from '../../tracks/snapping.ts';
 import type { ProjectionFrame, WatchProjection } from '../../objectTransform/projection.ts';
-import type { VisiblePhoto } from '../../photos/storage.ts';
+import { groupNativePhotos, annotationsWithPhotoPinFallback, type PhotoGroup } from './photoProjection.ts';
 import type { MapSource } from '../../mapSources/types.ts';
 import type { ShareMapStyle } from '../../routeShare/currentMapStyle.ts';
 import type { TripPackage } from '../../outdoor/offline.ts';
@@ -263,40 +263,6 @@ function cssViewport(element: HTMLElement): NativeMapViewport {
   };
 }
 
-function groupNativePhotos(photos: VisiblePhoto[], client: NativeMapBridgeClient, mapId: string, viewport: NativeMapViewport): Array<{ photo: VisiblePhoto; groupIds: string[] }> {
-  const frame = client.cameraFrame(mapId);
-  if (!frame || viewport.cssRect.width <= 0 || viewport.cssRect.height <= 0) return [];
-  const center = frame.camera.center;
-  const metersPerPixel = 40075016.68557849 * Math.cos(center[1] * Math.PI / 180) / (512 * 2 ** frame.camera.zoom);
-  const radius = Math.max(150, metersPerPixel * Math.hypot(viewport.cssRect.width, viewport.cssRect.height) * 0.6) * 0.9;
-  const groups = new Map<string, Array<{ photo: VisiblePhoto; point: ScreenPoint }>>();
-  for (const photo of photos) {
-    const distance = greatCircleMeters(center, photo.coordinates);
-    if (Number.isFinite(radius) && distance > radius) continue;
-    const projected = projectNativeLocal(client, mapId, photo.coordinates);
-    if (!projected) continue;
-    const { x, y } = projected;
-    if (!Number.isFinite(x) || !Number.isFinite(y) || x < -50 || y < -50 || x > viewport.cssRect.width + 50 || y > viewport.cssRect.height + 50) continue;
-    const key = photo.kind === 'annotation'
-      ? `marker:${photo.annotationId ?? photo.id}`
-      : `grid:${Math.floor(x / 60)}/${Math.floor(y / 60)}`;
-    const group = groups.get(key) ?? [];
-    group.push({ photo, point: { x, y } });
-    groups.set(key, group);
-  }
-  return [...groups.values()].map((members) => ({ photo: members[0]!.photo, groupIds: members.map(({ photo }) => photo.id) }));
-}
-
-function greatCircleMeters(a: Coordinate, b: Coordinate): number {
-  const radians = Math.PI / 180;
-  const lat1 = a[1] * radians, lat2 = b[1] * radians;
-  const deltaLat = lat2 - lat1;
-  const deltaLng = (((b[0] - a[0] + 540) % 360) - 180) * radians;
-  const sinLat = Math.sin(deltaLat / 2), sinLng = Math.sin(deltaLng / 2);
-  const h = Math.min(1, Math.max(0, sinLat * sinLat + Math.cos(lat1) * Math.cos(lat2) * sinLng * sinLng));
-  return 6371008.8 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
-}
-
 function sceneGeometry(runtime: Runtime, props: TerrainMapProps): ReturnType<typeof createNativeSceneGeometry> {
   const cache = runtime.sceneCache;
   const preview = runtime.previewTrackOverride ? runtime.previewTrack : props.trackOverlay.preview ?? null;
@@ -463,6 +429,8 @@ type Runtime = {
   syncAbort: AbortController | null;
   lastStateFingerprint: string;
   lastAckedPhotoGroupKey: string | null;
+  latestPhotoGroups: Array<{ photo: Pick<NativeMapPhoto, 'id' | 'annotationId'>; groupIds: string[] }>;
+  photoProjectionPending: boolean;
   sceneCache?: { tracks: TrackOverlay; preview: TrackOverlay['preview']; guidance: TerrainMapProps['guidanceOverlay']; cues: TerrainMapProps['navigationCues']; route: TerrainMapProps['routeOverlay']; positionCoordinates: Coordinate | null; positionNavigating: TerrainMapProps['positionNavigating']; geometry: ReturnType<typeof createNativeSceneGeometry> };
   mapSourceRef?: MapSource | null;
   preparedMapSource?: (MapSource & { nativeAssetId?: string }) | null;
@@ -502,7 +470,7 @@ export const NativeTerrainMap = forwardRef<MapHandle, TerrainMapProps>(function 
     offlineDisplayPolicy: readNativeOfflineDisplayPolicy(),
     profileNotesPreview: null,
     userInteracting: false, touchGesture: null, tapGestureGate: new NativeTapGestureGate(), drawingGroundHit: null, previewTrack: null, previewTrackOverride: false, lastCameraFingerprint: '', lastReportedStatus: '', readyNotified: false,
-    projectionSyncScheduler: new NativeProjectionSyncScheduler(() => runtimeRef.current?.created === true), syncAbort: null, lastStateFingerprint: '', lastAckedPhotoGroupKey: null,
+    projectionSyncScheduler: new NativeProjectionSyncScheduler(() => runtimeRef.current?.created === true), syncAbort: null, lastStateFingerprint: '', lastAckedPhotoGroupKey: null, latestPhotoGroups: [], photoProjectionPending: false,
   };
   const runtime = runtimeRef.current;
   runtime.props = props;
@@ -621,7 +589,7 @@ export const NativeTerrainMap = forwardRef<MapHandle, TerrainMapProps>(function 
     safeCallback(() => runtime.props.onReady?.());
   };
 
-  const readRenderState = async (signal: AbortSignal): Promise<NativeMapRenderState & { renderGeometry?: unknown }> => {
+  const readRenderState = async (signal: AbortSignal, projected?: PhotoGroup[]): Promise<NativeMapRenderState & { renderGeometry?: unknown }> => {
     const client = runtime.client!;
     const id = runtime.mapId!;
     const current = runtime.props;
@@ -631,7 +599,7 @@ export const NativeTerrainMap = forwardRef<MapHandle, TerrainMapProps>(function 
       cssRect: { x: 0, y: 0, width: 0, height: 0 }, devicePixelRatio: window.devicePixelRatio || 1,
       clientViewportWidth: document.documentElement.clientWidth || window.innerWidth,
     };
-    const photoGroups = groupNativePhotos(current.photos, client, id, viewport);
+    const photoGroups = projected ?? await groupNativePhotos(current.photos, client, id, viewport, signal);
     const photos: NativeMapPhoto[] = await Promise.all(photoGroups.map(async ({ photo, groupIds }) => {
       if (!(photo.preview instanceof Blob)) throw new Error(`照片 ${photo.name || photo.id} 缺少有效预览数据`);
       const previewBase64 = await blobToBase64(photo.preview);
@@ -646,7 +614,7 @@ export const NativeTerrainMap = forwardRef<MapHandle, TerrainMapProps>(function 
       navigationCues: current.navigationCues ?? null,
       trackOverlay: { ...current.trackOverlay, preview: runtime.previewTrackOverride ? runtime.previewTrack : current.trackOverlay.preview ?? null },
       areaOverlay: current.areaOverlay,
-      annotations: current.annotations,
+      annotations: annotationsWithPhotoPinFallback(current.annotations, photoGroups),
       annotationSelected: current.annotationSelected,
       ...(current.annotationEditingId ? { annotationEditingId: current.annotationEditingId } : {}),
       photos,
@@ -676,7 +644,7 @@ export const NativeTerrainMap = forwardRef<MapHandle, TerrainMapProps>(function 
     return state;
   };
 
-  const syncRenderState = async (signal: AbortSignal): Promise<boolean> => {
+  const syncRenderState = async (signal: AbortSignal, projected?: PhotoGroup[]): Promise<boolean> => {
     if ((!runtime.created && !runtime.hostCreated) || !runtime.mapId || !runtime.client) return false;
     const generation = runtime.generation, mapId = runtime.mapId, client = runtime.client;
     runtime.syncAbort?.abort();
@@ -686,7 +654,7 @@ export const NativeTerrainMap = forwardRef<MapHandle, TerrainMapProps>(function 
     if (signal.aborted) controller.abort();
     else signal.addEventListener('abort', cancel, { once: true });
     try {
-      const state = await readRenderState(controller.signal);
+      const state = await readRenderState(controller.signal, projected);
       if (controller.signal.aborted || generation !== runtime.generation || (!runtime.created && !runtime.hostCreated)) return false;
       const fingerprint = JSON.stringify({ ...state, revision: 0 });
       const photoGroupKey = nativePhotoGroupKey(state.photos);
@@ -694,6 +662,7 @@ export const NativeTerrainMap = forwardRef<MapHandle, TerrainMapProps>(function 
       const ack = await client.setRenderState(mapId, state, { signal: controller.signal });
       if (controller.signal.aborted || generation !== runtime.generation || mapId !== runtime.mapId || client !== runtime.client) return false;
       if (!ack.applied) throw new Error(ack.reason || '宿主没有应用地图状态');
+      runtime.latestPhotoGroups = state.photos.map(photo => ({ photo: { id: photo.id, annotationId: photo.annotationId }, groupIds: photo.groupIds ?? [photo.id] }));
       runtime.lastStateFingerprint = fingerprint;
       runtime.lastAckedPhotoGroupKey = photoGroupKey;
       return true;
@@ -705,12 +674,24 @@ export const NativeTerrainMap = forwardRef<MapHandle, TerrainMapProps>(function 
     } finally { signal.removeEventListener('abort', cancel); if (runtime.syncAbort === controller) runtime.syncAbort = null; }
   };
   runtime.syncAfterProjection = () => {
-    runtime.projectionSyncScheduler.scheduleWhenChanged(() => {
-      if (!runtime.client || !runtime.mapId || !runtime.viewport) return '';
-      return nativePhotoGroupKey(groupNativePhotos(runtime.props.photos, runtime.client, runtime.mapId, runtime.viewport)
-        .map(({ photo, groupIds }) => ({ id: photo.id, groupIds })));
-    }, () => runtime.lastAckedPhotoGroupKey, () => {
-      if (runtime.created) void syncRenderState(new AbortController().signal);
+    if (!runtime.props.photos.length && !runtime.lastAckedPhotoGroupKey) return;
+    runtime.projectionSyncScheduler.schedule(async () => {
+      const { client, mapId, viewport, generation, props: { photos } } = runtime;
+      if (!client || !mapId || !viewport || !runtime.created) return;
+      if (runtime.photoProjectionPending || runtime.syncAbort) {
+        runtime.syncAfterProjection?.();
+        return;
+      }
+      runtime.photoProjectionPending = true;
+      try {
+        const groups = await groupNativePhotos(photos, client, mapId, viewport);
+        if (!runtime.created || runtime.generation !== generation || runtime.client !== client ||
+            photos !== runtime.props.photos || runtime.syncAbort || viewport !== runtime.viewport) return;
+        const key = nativePhotoGroupKey(groups.map(({ photo, groupIds }) => ({ id: photo.id, groupIds })));
+        // Render acknowledgements publish another frame. Avoid an update loop and
+        // never re-encode thumbnails just because a selected marker is animating.
+        if (key !== runtime.lastAckedPhotoGroupKey) await syncRenderState(new AbortController().signal, groups);
+      } finally { runtime.photoProjectionPending = false; }
     });
   };
   runtime.syncTransientGeometry = () => {
@@ -767,15 +748,14 @@ export const NativeTerrainMap = forwardRef<MapHandle, TerrainMapProps>(function 
           ...(typeof value.gestureId === 'string' || typeof value.gestureId === 'number' ? { gestureId: value.gestureId } : {}),
           ...(typeof value.eventTime === 'number' && Number.isFinite(value.eventTime) ? { eventTime: value.eventTime } : {}),
         };
-        const photoGroups = runtime.client && runtime.mapId && runtime.viewport
-          ? groupNativePhotos(latest.photos, runtime.client, runtime.mapId, runtime.viewport) : [];
+        const photoGroups = runtime.latestPhotoGroups;
         const action = interpretNativeTap(pick, {
           readOnly: latest.readOnly, drawingActive: latest.drawingActive,
           clickBlocked: runtime.interaction?.blocksClick() ?? false,
           queryOnPick: latest.queryOnPick, pickingActive: latest.pickingActive,
           annotationPicking: latest.annotationPicking, measurementPicking: latest.measurementPicking,
           sectionEditing: latest.sectionEditing, sectionEnabled: latest.section.enabled,
-          sectionItems: latest.sectionItems, annotations: latest.annotations, photos: latest.photos,
+          sectionItems: latest.sectionItems, annotations: annotationsWithPhotoPinFallback(latest.annotations, photoGroups), photos: latest.photos,
           photoGroups, areaOverlay: latest.areaOverlay, trackOverlay: latest.trackOverlay, routeOverlay: latest.routeOverlay,
         }, (coordinateValue) => runtime.client && runtime.mapId ? pointFromProjection(runtime.client, runtime.mapId, coordinateValue) : null);
         dispatchNativeTapAction(runtime, action);
@@ -944,7 +924,7 @@ export const NativeTerrainMap = forwardRef<MapHandle, TerrainMapProps>(function 
     runtime.roadLines = null; runtime.riverLines = null;
     runtime.roadGeometryStatus = 'loading'; runtime.riverGeometryStatus = 'loading';
     runtime.snapGeometryRevision = null; runtime.frameSnapRevision = null; runtime.pendingSnapGeometry = null;
-    runtime.lastAckedPhotoGroupKey = null;
+    runtime.lastAckedPhotoGroupKey = null; runtime.latestPhotoGroups = [];
     let disposed = false;
     const abort = new AbortController();
     runtime.mapId = mapId;
@@ -1189,7 +1169,7 @@ export const NativeTerrainMap = forwardRef<MapHandle, TerrainMapProps>(function 
       runtime.hostCreated = false;
       runtime.readyNotified = false;
       runtime.lastStateFingerprint = '';
-      runtime.lastAckedPhotoGroupKey = null;
+      runtime.lastAckedPhotoGroupKey = null; runtime.latestPhotoGroups = [];
       setIsCreated(false);
       window.removeEventListener('shantu:native-map-resume', retryOnForeground);
       window.removeEventListener('focus', retryOnForeground);
@@ -1827,7 +1807,7 @@ async function buildCurrentState(runtime: Runtime, signal: AbortSignal): Promise
   const current = runtime.props;
   const mapSource = await prepareMapSource(runtime, client, mapId, current.mapSource, signal);
   const viewport = runtime.viewport ?? { cssRect: { x: 0, y: 0, width: 0, height: 0 }, devicePixelRatio: window.devicePixelRatio || 1, clientViewportWidth: document.documentElement.clientWidth || window.innerWidth };
-  const photoGroups = groupNativePhotos(current.photos, client, mapId, viewport);
+  const photoGroups = await groupNativePhotos(current.photos, client, mapId, viewport, signal);
   const profileNotesRaw = readNativeProfileNotesRaw();
   const sectionWithNotes = (settings: TerrainMapProps['section']) => sectionSettingsWithNativeNotes(settings, profileNotesRaw, runtime.profileNotesPreview);
   const photos: NativeMapPhoto[] = await Promise.all(photoGroups.map(async ({ photo, groupIds }) => {
@@ -1839,7 +1819,7 @@ async function buildCurrentState(runtime: Runtime, signal: AbortSignal): Promise
     settings: serializeNativeLayerSettings(current.settings), mapSource, routeOverlay: current.routeOverlay,
     guidanceOverlay: current.guidanceOverlay ?? null, navigationCues: current.navigationCues ?? null,
     trackOverlay: { ...current.trackOverlay, preview: runtime.previewTrackOverride ? runtime.previewTrack : current.trackOverlay.preview ?? null },
-    areaOverlay: current.areaOverlay, annotations: current.annotations, annotationSelected: current.annotationSelected,
+    areaOverlay: current.areaOverlay, annotations: annotationsWithPhotoPinFallback(current.annotations, photoGroups), annotationSelected: current.annotationSelected,
     ...(current.annotationEditingId ? { annotationEditingId: current.annotationEditingId } : {}), photos,
     section: sectionWithNotes(current.section),
     sectionItems: current.sectionItems.map((item) => ({ ...item, settings: sectionWithNotes(item.settings) })),
