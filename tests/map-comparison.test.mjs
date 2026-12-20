@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { parseHTML } from 'linkedom';
+import { NativeMapViewportSync } from '../modules/map/native/viewportSync.ts';
 
 const counters = { mount: {}, unmount: {}, latest: {}, cameraCalls: {}, previews: {} };
 let PositionButton;
@@ -98,6 +99,23 @@ async function changeReactControl(f, element, value) {
   await f.act(async () => changeControl(f, element, value));
 }
 
+async function clickLayerSwitch(f, key) {
+  // Linkedom lacks the native checkbox activation behavior used by React's onChange.
+  const input = f.host.querySelector(`#${key}-toggle`);
+  assert.equal(input?.getAttribute('role'), 'switch');
+  assert.equal(input.type, 'checkbox');
+  const propsKey = Object.keys(input).find(name => name.startsWith('__reactProps$'));
+  const { checked, onChange } = input[propsKey];
+  await f.act(async () => onChange({ currentTarget: { checked: !checked } }));
+  assert.equal(f.host.querySelector(`#${key}-toggle`)[propsKey]?.checked, !checked);
+}
+
+function buttonWithText(container, text) {
+  const button = [...container.querySelectorAll('button')].find(item => item.textContent === text);
+  assert.ok(button, `missing button: ${text}`);
+  return button;
+}
+
 function makeChoice(id, source, settings, group = '我的图源') {
   return { id, name: id, group, source, settings };
 }
@@ -192,9 +210,11 @@ function makeFixture(React) {
     calls: [],
   };
   const operations = {
+    selectMarker: () => {},
     onMark(point, kind) {
       marked.push({ point, kind });
       markerState.current = { id: `new-${marked.length}`, name: '新标记', note: '', color: '#ff0000', coordinates: point };
+      operations.selectMarker(markerState.current.id);
       return true;
     },
     onOutline() { operationsCalls.outline += 1; },
@@ -234,6 +254,7 @@ function makeFixture(React) {
     get marker() { return markerState.current; },
     onSelectMarker(id) {
       markerState.selectCalls.push(id);
+      operations.selectMarker(id);
       if (markerState.current?.id === id) return true;
       markerState.current = { id, name: '已有标记', note: '旧备注', color: '#00aa00', coordinates: [104, 30] };
       return true;
@@ -260,10 +281,11 @@ function makeFixture(React) {
       props.plannedRoute = plannedRoute;
     },
   };
-  const plannedRouteCalls = { selected: 0, edit: 0, show: 0, details: 0, close: 0 };
+  const plannedRouteCalls = { selected: 0, recenter: 0, edit: 0, show: 0, details: 0, close: 0 };
   const plannedRoute = {
     distance: 12500,
     duration: 3600,
+    onRecenter() { plannedRouteCalls.recenter += 1; },
     onEdit() { plannedRouteCalls.edit += 1; },
     onShow() { plannedRouteCalls.show += 1; },
     onDetails() { plannedRouteCalls.details += 1; },
@@ -310,12 +332,49 @@ async function mount(t, sessionOverride) {
   document.body.append(host);
   const root = createRoot(host);
   t.after(async () => act(async () => root.unmount()));
-  const render = async session => act(async () => root.render(React.createElement(
-    MapComparisonHost, { ...fixture.props, session },
-  )));
+  function ComparisonFixture({ session }) {
+    const [annotationSelected, setAnnotationSelected] = React.useState();
+    fixture.props.operations.selectMarker = setAnnotationSelected;
+    const children = annotationSelected === undefined ? fixture.props.children
+      : React.cloneElement(fixture.props.children, { annotationSelected });
+    return React.createElement(MapComparisonHost, { ...fixture.props, session, children });
+  }
+  const render = async session => act(async () => root.render(React.createElement(ComparisonFixture, { session })));
   await render(fixture.props.session);
   return { ...fixture, React, act, host, render, window };
 }
+
+test('leaving a split view restores full height even while the split viewport acknowledgement is pending', async () => {
+  const sync = new NativeMapViewportSync();
+  const fullscreen = { cssRect: { x: 0, y: 0, width: 390, height: 844 }, devicePixelRatio: 3, clientViewportWidth: 390 };
+  const split = { ...fullscreen, cssRect: { ...fullscreen.cssRect, y: 68, height: 346 } };
+  const calls = [];
+  let hostViewport;
+  const send = (viewport, signal) => new Promise(resolve => {
+    // The host applies the layout before delivering its acknowledgement.
+    hostViewport = viewport;
+    calls.push({ signal, resolve });
+  });
+
+  const initial = sync.publish(fullscreen, send);
+  calls[0].resolve(true);
+  assert.equal(await initial, true);
+
+  const splitRequest = sync.publish(split, send);
+  assert.equal(sync.publish(split, send), splitRequest, 'a repeated observer event joins the in-flight request');
+  assert.deepEqual(hostViewport, split);
+  const restored = sync.publish(fullscreen, send);
+  assert.equal(calls.length, 3, 'the formerly acknowledged fullscreen viewport must be sent again');
+  assert.equal(calls[1].signal.aborted, true);
+  assert.deepEqual(hostViewport, fullscreen);
+
+  calls[2].resolve(true);
+  assert.equal(await restored, true);
+  calls[1].resolve(true);
+  assert.equal(await splitRequest, false, 'a stale acknowledgement cannot mark the split viewport as current');
+  assert.equal(await sync.publish(fullscreen, send), true);
+  assert.equal(calls.length, 3);
+});
 
 test('keeps the primary map mounted while comparison opens and closes, and removes the secondary map', async t => {
   const f = await mount(t, null);
@@ -440,10 +499,10 @@ test('planned route card delegates actions, closes without exiting comparison, a
   await f.render(f.session);
 
   const nav = f.host.querySelector('[aria-label="双图规划路线操作"]');
-  await f.act(async () => nav.querySelector('button.route-solid').click());
-  await f.act(async () => nav.querySelector('button:not(.route-solid)').click());
-  await f.act(async () => nav.querySelectorAll('button:not(.route-solid)')[1].click());
-  assert.deepEqual(f.plannedRouteCalls, { selected: 1, edit: 1, show: 1, details: 1, close: 0 });
+  for (const label of ['回中', '编辑线点', '看全程', '更多操作']) {
+    await f.act(async () => buttonWithText(nav, label).click());
+  }
+  assert.deepEqual(f.plannedRouteCalls, { selected: 1, recenter: 1, edit: 1, show: 1, details: 1, close: 0 });
 
   await f.act(async () => f.host.querySelector('[aria-label="关闭规划路线操作"]').click());
   await f.render(f.session);
@@ -464,8 +523,7 @@ test('selecting a saved route exposes the comparison edit entry', async t => {
   const f = await mount(t);
   f.operationState.selectedTrack = { id: 'saved-route', name: '林间路线' };
   await f.render(f.session);
-  const entry = f.host.querySelector('.map-comparison-track-selection button');
-  assert.equal(entry?.textContent, '编辑');
+  const entry = buttonWithText(f.host.querySelector('.map-comparison-track-selection'), '编辑');
   await f.act(async () => entry.click());
   assert.equal(f.operationState.editSelectedTrackCalls, 1, 'the visible entry invokes the shared route editor callback');
   f.operationState.editingTrack = true;
@@ -514,15 +572,15 @@ test('route and marker editor position toggles keep fields, sub-pages, maps and 
   const marker = f.host.querySelector('[aria-label="双图标记编辑窗口"]');
   const markerInput = marker.querySelector('input');
   markerInput.value = '标记未保存名称';
-  await f.act(async () => marker.querySelector('button').click());
+  await f.act(async () => marker.querySelector('[aria-label^="标记编辑窗口移到"]').click());
   assert.equal(marker.dataset.pane, '0');
   assert.equal(marker.querySelector('input'), markerInput);
   assert.equal(markerInput.value, '标记未保存名称');
   await f.act(async () => f.window.setLandscape(true));
-  assert.equal(marker.querySelector('button').getAttribute('aria-label'), '标记编辑窗口移到右图');
-  await f.act(async () => marker.querySelector('button').click());
+  assert.equal(marker.querySelector('[aria-label^="标记编辑窗口移到"]').getAttribute('aria-label'), '标记编辑窗口移到右图');
+  await f.act(async () => marker.querySelector('[aria-label^="标记编辑窗口移到"]').click());
   assert.equal(marker.dataset.pane, '1');
-  assert.equal(marker.querySelector('button').getAttribute('aria-label'), '标记编辑窗口移到左图');
+  assert.equal(marker.querySelector('[aria-label^="标记编辑窗口移到"]').getAttribute('aria-label'), '标记编辑窗口移到左图');
   assert.equal(JSON.stringify(counters.cameraCalls), cameraCalls);
   assert.equal(JSON.stringify(counters.mount), mounts);
   assert.equal(f.closed.length, 0);
@@ -672,7 +730,7 @@ test('picker failed favorite writes are inert; keyboard, outside click, Escape, 
 
   focusReturned = false;
   await f.act(async () => f.host.querySelector('[aria-label="上方图源"]').click());
-  const outside = f.host.querySelector('[aria-label="地图朝向模式"]');
+  const outside = f.host.querySelector('.map-comparison-direction .position-direction-button');
   await f.act(async () => outside.dispatchEvent(new f.window.Event('pointerdown', { bubbles: true })));
   assert.equal(f.host.querySelector('[aria-label="上方图源选择"]'), null, 'outside click closes the popup');
   assert.equal(focusReturned, true, 'outside click restores selector focus');
@@ -697,14 +755,14 @@ test('comparison layer menu exposes per-pane complete switches with custom-sourc
   const beforeCameraCalls = Object.fromEntries(Object.entries(counters.cameraCalls).map(([key, calls]) => [key, calls.length]));
   await f.act(async () => f.host.querySelector('[aria-label="对比图层"]').click());
   let switches = [...f.host.querySelectorAll('#comparison-layer-window [role="switch"]')];
-  assert.equal(switches.length, 6, 'the upper custom source hides only the inapplicable satellite toggle');
+  assert.equal(switches.length, 7, 'the upper custom source hides only the inapplicable satellite toggle');
   assert.equal(f.host.querySelector('#satellite-toggle'), null);
-  for (const key of ['terrain', 'elevationColors', 'contours', 'geology', 'roads', 'labels'])
+  for (const key of ['terrain', 'elevationColors', 'contours', 'outdoorContours', 'geology', 'roads', 'labels'])
     assert.ok(f.host.querySelector(`#${key}-toggle`), `upper pane has ${key} toggle`);
 
   await f.act(async () => f.host.querySelector('.comparison-layer-tabs button:nth-child(2)').click());
   switches = [...f.host.querySelectorAll('#comparison-layer-window [role="switch"]')];
-  assert.equal(switches.length, 7, 'the lower built-in choice exposes all standard layer switches');
+  assert.equal(switches.length, 8, 'the lower built-in choice exposes all standard layer switches');
   assert.ok(f.host.querySelector('#satellite-toggle'));
   assert.equal(counters.latest['map-comparison-primary'].settings, f.choices[0].settings);
   assert.equal(counters.latest['map-comparison-secondary'].settings, f.choices[1].settings);
@@ -716,19 +774,19 @@ test('comparison layer switches keep upper and lower settings independent and pr
   const f = await mount(t);
   await f.act(async () => f.host.querySelector('[aria-label="对比图层"]').click());
 
-  await f.act(async () => f.host.querySelector('#geology-toggle').click());
+  await clickLayerSwitch(f, 'geology');
   let upper = counters.latest['map-comparison-primary'].settings;
   assert.equal(upper.geology, true);
   assert.equal(upper.elevationColors, false);
   assert.equal(counters.latest['map-comparison-secondary'].settings.geology, false, 'upper edit does not change lower settings');
 
-  await f.act(async () => f.host.querySelector('#elevationColors-toggle').click());
+  await clickLayerSwitch(f, 'elevationColors');
   upper = counters.latest['map-comparison-primary'].settings;
   assert.equal(upper.elevationColors, true);
   assert.equal(upper.geology, false);
 
   await f.act(async () => f.host.querySelector('.comparison-layer-tabs button:nth-child(2)').click());
-  await f.act(async () => f.host.querySelector('#geology-toggle').click());
+  await clickLayerSwitch(f, 'geology');
   const lower = counters.latest['map-comparison-secondary'].settings;
   assert.equal(lower.geology, true);
   assert.equal(lower.elevationColors, false);
@@ -740,13 +798,17 @@ test('roads and display parameters update only the active comparison pane', asyn
   const f = await mount(t);
   const cameraCallsAtStart = ['map-comparison-primary', 'map-comparison-secondary'].map(key => counters.cameraCalls[key]?.length ?? 0);
   await f.act(async () => f.host.querySelector('[aria-label="对比图层"]').click());
-  await f.act(async () => f.host.querySelector('#roads-toggle').click());
+  await clickLayerSwitch(f, 'roads');
   let upper = counters.latest['map-comparison-primary'].settings;
   assert.equal(upper.roads, false);
 
-  const parameters = f.host.querySelector('details.layer-display-settings');
-  assert.ok(parameters);
-  assert.equal(parameters.hasAttribute('open'), false, 'display parameters start collapsed');
+  const parameterToggle = f.host.querySelector('button[aria-controls="roads-parameters"]');
+  const parameters = f.host.querySelector('#roads-parameters');
+  assert.ok(parameters?.hidden, 'display parameters start collapsed');
+  assert.equal(parameterToggle.getAttribute('aria-expanded'), 'false');
+  await f.act(async () => parameterToggle.click());
+  assert.equal(parameters.hidden, false);
+  assert.equal(parameterToggle.getAttribute('aria-expanded'), 'true');
   const roadsOpacity = f.host.querySelector('#roads-opacity');
   assert.ok(roadsOpacity);
   await changeReactControl(f, roadsOpacity, '0.4');
@@ -755,7 +817,7 @@ test('roads and display parameters update only the active comparison pane', asyn
   assert.equal(counters.latest['map-comparison-secondary'].settings.roadsOpacity, f.choices[1].settings.roadsOpacity);
 
   await f.act(async () => f.host.querySelector('.comparison-layer-tabs button:nth-child(2)').click());
-  await f.act(async () => f.host.querySelector('#roads-toggle').click());
+  await clickLayerSwitch(f, 'roads');
   assert.equal(counters.latest['map-comparison-primary'].settings.roads, false, 'changing lower roads keeps upper roads choice');
   assert.equal(counters.latest['map-comparison-secondary'].settings.roads, false);
   assert.deepEqual(['map-comparison-primary', 'map-comparison-secondary'].map(key => counters.cameraCalls[key]?.length ?? 0), cameraCallsAtStart, 'layer toggles do not apply a new camera');
@@ -765,7 +827,7 @@ test('layer settings persist across source changes, and Use returns only the sel
   const f = await mount(t);
   const cameraCallsAtStart = ['map-comparison-primary', 'map-comparison-secondary'].map(key => counters.cameraCalls[key]?.length ?? 0);
   await f.act(async () => f.host.querySelector('[aria-label="对比图层"]').click());
-  await f.act(async () => f.host.querySelector('#roads-toggle').click());
+  await clickLayerSwitch(f, 'roads');
   await changeReactControl(f, f.host.querySelector('#roads-opacity'), '0.45');
   await f.act(async () => f.host.querySelector('[aria-label="关闭对比图层"]').click());
   await f.act(async () => f.host.querySelector('[aria-label="对比图层"]').click());
@@ -774,7 +836,7 @@ test('layer settings persist across source changes, and Use returns only the sel
   assert.equal(counters.latest['map-comparison-primary'].settings.roadsOpacity, 0.45);
 
   await chooseSource(f, '上', 'beta');
-  await f.act(async () => f.host.querySelector('#roads-toggle').click());
+  await clickLayerSwitch(f, 'roads');
   await changeReactControl(f, f.host.querySelector('#roads-opacity'), '0.35');
   await chooseSource(f, '上', 'sentinel');
   await chooseSource(f, '上', 'beta');
@@ -782,7 +844,7 @@ test('layer settings persist across source changes, and Use returns only the sel
   assert.equal(counters.latest['map-comparison-primary'].settings.roadsOpacity, 0.35);
 
   await f.act(async () => f.host.querySelector('.comparison-layer-tabs button:nth-child(2)').click());
-  await f.act(async () => f.host.querySelector('#geology-toggle').click());
+  await clickLayerSwitch(f, 'geology');
   await f.act(async () => f.host.querySelector('.comparison-layer-tabs button:nth-child(1)').click());
   assert.equal(counters.latest['map-comparison-secondary'].settings.geology, true);
   assert.equal(counters.latest['map-comparison-primary'].settings.geology, false);
@@ -881,12 +943,15 @@ test('comparison marker entry directly creates a pin at the primary center and o
 test('comparison reuses direction modes and reports actual direction status', async t => {
   const f = await mount(t);
   assert.equal(f.host.querySelector('.map-comparison-direction-status').textContent, '设备朝向暂不可用');
-  await f.act(async () => f.host.querySelector('[aria-label="地图朝向模式"]').click());
-  assert.ok(f.host.querySelector('[aria-label="选择地图朝向"]'));
-  await f.act(async () => [...f.host.querySelectorAll('[aria-label="选择地图朝向"] button')].find(button => button.textContent === '运动方向朝上').click());
-  assert.deepEqual(f.directionState.calls, ['motion']);
-  await f.render(f.session);
-  assert.equal(f.host.querySelector('[aria-label="地图朝向模式"]').getAttribute('aria-pressed'), 'true');
+  const control = () => f.host.querySelector('.map-comparison-direction .position-direction-button');
+  for (const [label, nextMode] of [['正北朝上', 'north'], ['手机朝向朝上', 'device'], ['运动方向朝上', 'motion'], ['自由转向', 'free']]) {
+    assert.ok(control().getAttribute('aria-label').endsWith(`点击切换到${label}`));
+    await f.act(async () => control().click());
+    await f.render(f.session);
+    assert.equal(f.directionState.mode, nextMode);
+    assert.equal(control().getAttribute('aria-pressed'), String(nextMode !== 'free'));
+  }
+  assert.deepEqual(f.directionState.calls, ['north', 'device', 'motion', 'free']);
 });
 
 test('comparison follow action reflects and toggles the supplied follow state', async t => {
@@ -970,11 +1035,10 @@ test('deleting the selected marker removes the editor host and another marker ca
   const f = await mount(t);
   await f.act(async () => counters.latest['map-comparison-primary'].onAnnotationSelect('removed-marker'));
   assert.ok(f.host.querySelector('.map-comparison-editor-slot'));
-  const renderWorkspace = f.props.markerEditor;
-  f.props.markerEditor = () => null;
+  f.markerState.current = null;
+  await f.act(async () => f.props.operations.selectMarker(null));
   await f.render(f.session);
   assert.equal(f.host.querySelector('.map-comparison-editor-slot'), null);
-  f.props.markerEditor = renderWorkspace;
   await f.act(async () => counters.latest['map-comparison-secondary'].onAnnotationSelect('next-marker'));
   await f.render(f.session);
   assert.ok(f.host.querySelector('[aria-label="共享标记工作区"]'));

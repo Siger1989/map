@@ -200,7 +200,7 @@ import {
 import { changeGuidePin } from '@/modules/aiTrip/guidePinChange';
 import { GuidePinEditor } from '@/modules/aiTrip/GuidePinEditor';
 import { GuideDistanceOverlay } from '@/modules/aiTrip/GuideDistanceOverlay';
-import { guideDistances } from '@/modules/aiTrip/guideDistances';
+import { visibleGuideDistances } from '@/modules/aiTrip/guideDistances';
 import { useAnnotations } from '@/modules/annotations/useAnnotations';
 import { AnnotationPanel } from '@/modules/annotations/AnnotationPanel';
 import { OpenMarkerSky, type SkyOrigin } from '@/modules/sky/markerView';
@@ -474,7 +474,7 @@ export default function Home() {
     if (line) guides.unshift({id:'preview', mode:line.name.startsWith('攻略示意线')?'line':'auto',
       preview:tripPreview, visible:true, title:'', body:'', createdAt:0, pending:[]});
     return {
-      labels: guides.flatMap(guideDistances),
+      labels: visibleGuideDistances(guides),
       stops: guides.flatMap(g => g.visible ? g.preview.pins.filter(p => p.visible).map(p => p.coordinates) : []),
     };
   }, [library.guides, tripPreview]);
@@ -2121,7 +2121,7 @@ export default function Home() {
     if (toolbar?.height) padding.bottom = Math.max(padding.bottom, mapArea.bottom - toolbar.top + 12);
     return padding;
   }
-  function locateGuide(guide:Guide,pinId?:string){
+  function locateGuide(guide:Guide,pinId?:string,withShelf=panel === 'favorites'){
     const pin=pinId?guide.preview.pins.find(p=>p.id===pinId):undefined;
     const points=pin?[pin.coordinates]:[
       ...guide.preview.pins.filter(p=>p.visible).map(p=>p.coordinates),
@@ -2135,11 +2135,11 @@ export default function Home() {
       if(!updated)return;
     }
     preserveFavoritesFocus();
-    if (panel !== 'favorites') setPanel(null);
+    if (!withShelf) setPanel(null);
     userBrowse();position.free();follow.pause();
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
       if(points.length===1)map.current?.focusPoint(points[0]!, map.current?.cameraSnapshot()?.zoom ?? view.zoom);
-      else map.current?.fitCollection(points,panel === 'favorites'
+      else map.current?.fitCollection(points,withShelf
         ? guideMapPadding() : {top:115,bottom:120,left:50,right:85});
     }));
   }
@@ -4662,7 +4662,7 @@ export default function Home() {
           )}
           {panel === 'favorites' && (
             <CollectionsPanel
-              guideShelf={{guides:library.guides,onShare:setGuideShare,initial:library.initial,error:library.error,
+              guideShelf={{guides:library.guides,onShare:setGuideShare,onScan:()=>setRouteQr(''),initial:library.initial,error:library.error,
                 onLocate:locateGuide,onOpenPin:openGuidePin,onUpdate:library.onUpdate}}
               initialTerrainModelId={initialTerrainModelId}
               terrainModelSources={terrainModelSources}
@@ -5227,6 +5227,14 @@ export default function Home() {
         {routeQr !== null && (
           <RouteQrReader
             initial={routeQr}
+            guides={library.guides}
+            onGuideLoaded={(guide) => {
+              setRouteQr(null);
+              openGuide({id:guide.id});
+              const {pins, lines, areas} = guide.preview;
+              if(pins.some(p=>p.visible) || lines.some(l=>!l.hidden) || areas?.some(a=>a.visible))
+                locateGuide(guide, undefined, true);
+            }}
             onClose={() => setRouteQr(null)}
             onLoaded={(track) => {
               setRouteQr(null);

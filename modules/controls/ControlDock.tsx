@@ -265,9 +265,9 @@ export function ControlDock({
                   </button>
                 )}
                 {onScanRoute && (
-                  <button onClick={onScanRoute} aria-label="扫码载入路线">
+                  <button onClick={onScanRoute} aria-label="扫码导入攻略或路线">
                     <ScanLine size={18} />
-                    扫码路线
+                    扫码导入
                   </button>
                 )}
                 {onCompare && <button onClick={onCompare}><PanelsTopLeft size={18} />双图源对比</button>}

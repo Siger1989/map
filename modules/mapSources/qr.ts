@@ -32,6 +32,14 @@ export async function readQr(file: File): Promise<string> {
     // small QR codes below a useful module size, so retry a bounded set of
     // native-resolution square windows across the image.
     let result = decodeQr(bitmap, bitmap.width, bitmap.height);
+    // A guide poster may be several screens tall. Read the code in the
+    // lower left before scanning many overlapping full-width windows.
+    if (!result && bitmap.height > bitmap.width && bitmap.width >= 480) {
+      const side = Math.floor(bitmap.width * .62);
+      result = decodeQr(bitmap, bitmap.width, bitmap.height, {
+        x:0, y:bitmap.height - side - Math.round(bitmap.width * .07), width:side, height:side,
+      });
+    }
     if (!result) {
       for (const crop of imageQrCrops(bitmap.width, bitmap.height)) {
         result = decodeQr(bitmap, bitmap.width, bitmap.height, crop);

@@ -94,7 +94,23 @@ test('guide title locates, arrow only expands, and station and route controls st
   assert.ok(document.querySelector('.gshelf-pin-main'));
   assert.equal(calls.length, 3);
 
-  guide = { ...guide, id: 'trip-legacy', body: '', preview: { pins: [station], lines } };
+  const start = [102, 25];
+  const end = [102.02, 25];
+  const stored = { coordinates: [102.01, 25], metres: 2016, straight: true };
+  const withDistance = { ...lines[0], hidden: true, segments: [[start, end]], guideLegs: [stored] };
+  guide = { ...guide, visible: false, preview: {
+    lines: [withDistance],
+    pins: [{ ...station, coordinates: start }, { ...station, id: 'second', name: '终点', coordinates: end }],
+  } };
+  await render();
+  assert.equal(document.querySelector('.gshelf-leg-name').textContent, '翠湖公园 → 终点');
+  assert.equal(document.querySelector('.gshelf-leg-distance').textContent, '直线 2.016 公里');
+  assert.equal(document.querySelector('.gshelf-route-status').textContent, '已隐藏');
+  guide.preview.pins.pop();
+  await render();
+  assert.equal(document.querySelector('.gshelf-leg-name').textContent, '第 1 段');
+
+  guide = { ...guide, id: 'trip-legacy', body: '', visible: true, preview: { pins: [station], lines } };
   initial = { id: guide.id };
   await render();
   await click('查看标记 翠湖公园');

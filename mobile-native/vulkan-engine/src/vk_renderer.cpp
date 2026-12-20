@@ -1130,14 +1130,15 @@ bool VulkanRenderer::createSurfaceAndSwapchain(ANativeWindow* window, int w, int
     }
 
     VkBool32 supported = VK_FALSE;
-    vkGetPhysicalDeviceSurfaceSupportKHR(physDevice_, graphicsQueueFamily_, surface_, &supported);
-    if (!supported) {
+    if (vkGetPhysicalDeviceSurfaceSupportKHR(physDevice_, graphicsQueueFamily_, surface_, &supported) != VK_SUCCESS
+        || !supported) {
         LOGE("Surface not supported by graphics queue");
         return false;
     }
 
     VkSurfaceCapabilitiesKHR caps{};
-    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physDevice_, surface_, &caps);
+    if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physDevice_, surface_, &caps) != VK_SUCCESS
+        || caps.maxImageExtent.width == 0 || caps.maxImageExtent.height == 0) return false;
     // Use IDENTITY preTransform whenever supported so logical HDR extent matches swapchain 1:1
     // in both portrait and landscape (SurfaceFlinger rotates in hardware without aspect squash).
     surfaceTransform_ = (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
@@ -1145,10 +1146,13 @@ bool VulkanRenderer::createSurfaceAndSwapchain(ANativeWindow* window, int w, int
                             : caps.currentTransform;
 
     uint32_t fmtCount = 0;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(physDevice_, surface_, &fmtCount, nullptr);
+    if (vkGetPhysicalDeviceSurfaceFormatsKHR(physDevice_, surface_, &fmtCount, nullptr) != VK_SUCCESS
+        || fmtCount == 0) return false;
     std::vector<VkSurfaceFormatKHR> fmts(fmtCount);
-    vkGetPhysicalDeviceSurfaceFormatsKHR(physDevice_, surface_, &fmtCount, fmts.data());
-    VkSurfaceFormatKHR chosenFmt = fmts[0];
+    if (vkGetPhysicalDeviceSurfaceFormatsKHR(physDevice_, surface_, &fmtCount, fmts.data()) != VK_SUCCESS
+        || fmtCount == 0) return false;
+    fmts.resize(fmtCount);
+    VkSurfaceFormatKHR chosenFmt = fmts.front();
     for (const auto& f : fmts) {
         if (f.format == VK_FORMAT_R8G8B8A8_UNORM && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
             chosenFmt = f;
@@ -1160,12 +1164,13 @@ bool VulkanRenderer::createSurfaceAndSwapchain(ANativeWindow* window, int w, int
     // Strictly lock FIFO VSync on Android: prevents 500 FPS MAILBOX spin-loops & mobile SoC thermal throttling!
     VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
 
-    if (caps.currentExtent.width != 0xFFFFFFFF && caps.currentExtent.width > 0 && caps.currentExtent.height > 0) {
-        swapchainExtent_ = caps.currentExtent;
-    } else {
-        swapchainExtent_.width = std::clamp(static_cast<uint32_t>(std::max(1, w)), caps.minImageExtent.width, caps.maxImageExtent.width);
-        swapchainExtent_.height = std::clamp(static_cast<uint32_t>(std::max(1, h)), caps.minImageExtent.height, caps.maxImageExtent.height);
-    }
+    // Android can still report the previous buffer extent when a SurfaceView
+    // changes from full screen to a split pane. Use the actual surfaceChanged
+    // callback dimensions, constrained by the device's supported extent.
+    swapchainExtent_.width = std::clamp(static_cast<uint32_t>(std::max(1, w)),
+        caps.minImageExtent.width, caps.maxImageExtent.width);
+    swapchainExtent_.height = std::clamp(static_cast<uint32_t>(std::max(1, h)),
+        caps.minImageExtent.height, caps.maxImageExtent.height);
 
     uint32_t imgCount = std::max(caps.minImageCount + 1, 3u);
     if (caps.maxImageCount > 0 && imgCount > caps.maxImageCount) imgCount = caps.maxImageCount;
@@ -1210,9 +1215,10 @@ bool VulkanRenderer::createSurfaceAndSwapchain(ANativeWindow* window, int w, int
     if (!createHdrTargets()) return false;
 
     uint32_t actualCount = 0;
-    vkGetSwapchainImagesKHR(device_, swapchain_, &actualCount, nullptr);
+    if (vkGetSwapchainImagesKHR(device_, swapchain_, &actualCount, nullptr) != VK_SUCCESS || actualCount == 0) return false;
     swapchainImages_.resize(actualCount);
-    vkGetSwapchainImagesKHR(device_, swapchain_, &actualCount, swapchainImages_.data());
+    if (vkGetSwapchainImagesKHR(device_, swapchain_, &actualCount, swapchainImages_.data()) != VK_SUCCESS
+        || actualCount == 0) return false;
     swapchainViews_.resize(actualCount);
     swapchainFramebuffers_.resize(actualCount);
 
@@ -1682,18 +1688,28 @@ void VulkanRenderer::renderThreadMain() {
                 }
             }
             if (activeWindow_ && w > 0 && h > 0) {
-                if (createSurfaceAndSwapchain(activeWindow_, w, h)) {
-                    // Some Android WSI implementations report the previous
-                    // 1x1 buffer even after layout has delivered the full size.
-                    if (w > 1 && h > 1 && (swapchainExtent_.width <= 1 || swapchainExtent_.height <= 1)
-                        && extentRetries < 8) {
-                        ++extentRetries;
-                        std::unique_lock<std::mutex> lock(stateMutex_);
-                        wakeCv_.wait_for(lock, std::chrono::milliseconds(32),
-                                         [&] { return !running_ || surfaceChanged_; });
-                        surfaceChanged_ = true;
-                        continue;
+                const bool rebuilt = createSurfaceAndSwapchain(activeWindow_, w, h);
+                if (!rebuilt) {
+                    // The window can change again during reconstruction. Never
+                    // draw with the resources from an incomplete swapchain.
+                    destroySwapchain();
+                    if (surface_ != VK_NULL_HANDLE) {
+                        vkDestroySurfaceKHR(instance_, surface_, nullptr);
+                        surface_ = VK_NULL_HANDLE;
                     }
+                }
+                // Android WSI can briefly report stale surface data after layout.
+                const bool staleExtent = w > 1 && h > 1
+                    && (swapchainExtent_.width <= 1 || swapchainExtent_.height <= 1);
+                if ((!rebuilt || staleExtent) && extentRetries < 8) {
+                    ++extentRetries;
+                    std::unique_lock<std::mutex> lock(stateMutex_);
+                    wakeCv_.wait_for(lock, std::chrono::milliseconds(32),
+                                     [&] { return !running_ || surfaceChanged_; });
+                    surfaceChanged_ = true;
+                    continue;
+                }
+                if (rebuilt) {
                     extentRetries = 0;
                     std::lock_guard<std::mutex> lock(stateMutex_);
                     int logicalW = static_cast<int>(swapchainExtent_.width);
@@ -1773,7 +1789,9 @@ bool VulkanRenderer::drawFrame() {
     uint32_t imgIndex = 0;
     VkResult acq = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, f.imageAvailable, VK_NULL_HANDLE, &imgIndex);
     if (acq == VK_ERROR_OUT_OF_DATE_KHR) {
-        if (activeWindow_) createSurfaceAndSwapchain(activeWindow_, pendingWidth_, pendingHeight_);
+        // Rebuild through the surface-change path so projection tracks the swapchain.
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        surfaceChanged_ = true;
         return false;
     }
     if (acq != VK_SUCCESS && acq != VK_SUBOPTIMAL_KHR) return false;
@@ -2465,7 +2483,9 @@ bool VulkanRenderer::drawFrame() {
     present.pImageIndices = &imgIndex;
     VkResult pres = vkQueuePresentKHR(graphicsQueue_, &present);
     if (pres == VK_ERROR_OUT_OF_DATE_KHR) {
-        if (activeWindow_) createSurfaceAndSwapchain(activeWindow_, pendingWidth_, pendingHeight_);
+        // Rebuild through the surface-change path so projection tracks the swapchain.
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        surfaceChanged_ = true;
     }
 
     frameSlot_ = (frameSlot_ + 1) % kMaxFramesInFlight;

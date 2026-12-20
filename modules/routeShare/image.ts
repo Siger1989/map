@@ -172,7 +172,7 @@ export function composeRouteImage(
     c.fillText('山兔扫码载入路线', 685, 2070);
     c.font = '23px sans-serif';
     const text = qr.canvas
-      ? '工具 → 扫码载入路线，也可从分享图片识别。离线读取，无需登录。' +
+      ? '工具 → 扫码导入，也可从分享图片识别。离线读取，无需登录。' +
         qr.note
       : qr.note;
     let current = '',

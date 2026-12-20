@@ -36,6 +36,29 @@ class FakeElement {
   addEventListener() {}
 }
 
+function createMapFixture({ size = 400, zoom = 16, project = () => ({ x: 100, y: 100 }) } = {}) {
+  const listeners = new Map();
+  const viewport = { clientWidth: size, clientHeight: size };
+  const map = {
+    getCenter: () => ({ lng: 104, lat: 30 }),
+    getZoom: () => zoom,
+    getPitch: () => 0,
+    getCanvas: () => viewport,
+    getContainer: () => viewport,
+    project,
+    on(name, callback) {
+      if (!listeners.has(name)) listeners.set(name, new Set());
+      listeners.get(name).add(callback);
+    },
+    off(name, callback) {
+      const callbacks = listeners.get(name);
+      if (callbacks?.delete(callback) && callbacks.size === 0) listeners.delete(name);
+    },
+    triggerRepaint() {},
+  };
+  return { map, listeners };
+}
+
 async function compileWithMapLibreStub(entryPoint) {
   const output = await build({
     entryPoints: [fileURLToPath(new URL(entryPoint, import.meta.url))],
@@ -113,17 +136,8 @@ test('AnnotationLayer uses public Marker opacity options and only preserves X-ra
     await withDocument(async () => {
       const { AnnotationLayer } = await compileWithMapLibreStub('../modules/annotations/AnnotationLayer.ts');
       const layer = new AnnotationLayer(() => {});
-      const mapListeners = new Map();
-      layer.map = {
-        getZoom: () => 16,
-        getCenter: () => ({ lng: 104, lat: 30 }),
-        getCanvas: () => ({ clientWidth: 400, clientHeight: 400 }),
-        on: (name, callback) => mapListeners.set(name, callback),
-        off: (name, callback) => {
-          if (mapListeners.get(name) === callback) mapListeners.delete(name);
-        },
-        triggerRepaint() {},
-      };
+      const { map } = createMapFixture();
+      layer.map = map;
       const settings = { ...DEFAULT_LAYERS, terrain: true, exaggeration: 1 };
       const pin = newAnnotation('pin', [104, 30], 120, 'surface-pin');
       layer.update([pin], null, settings);
@@ -174,15 +188,7 @@ test('PhotoLayer uses covered opacity zero and releases marker and map listeners
   try {
     await withDocument(async () => {
       const { PhotoLayer } = await compileWithMapLibreStub('../modules/photos/PhotoLayer.ts');
-      const listeners = new Map();
-      const map = {
-        on: (name, callback) => listeners.set(name, callback),
-        off: (name, callback) => {
-          if (listeners.get(name) === callback) listeners.delete(name);
-        },
-        getContainer: () => ({ clientWidth: 300, clientHeight: 300 }),
-        project: () => ({ x: 100, y: 100 }),
-      };
+      const { map, listeners } = createMapFixture({ size: 300 });
       const layer = new PhotoLayer(map, () => {});
       layer.sync([{ id: 'photo-1', name: '照片', kind: 'track', coordinates: [104, 30], url: 'blob:photo' }]);
 
@@ -190,11 +196,12 @@ test('PhotoLayer uses covered opacity zero and releases marker and map listeners
       assert.equal(marker.options.opacity, 1);
       assert.equal(marker.options.opacityWhenCovered, 0);
       assert.deepEqual(marker.coordinates, [104, 30]);
-      assert.ok(listeners.has('moveend'));
+      assert.equal(listeners.get('moveend')?.size, 2, 'the photo layer and nearby marker manager both listen');
+      assert.equal(listeners.get('zoom')?.size, 1, 'the photo layer listens for presentation updates');
 
       layer.dispose();
       assert.equal(marker.removed, true);
-      assert.equal(listeners.has('moveend'), false);
+      assert.equal(listeners.size, 0, 'disposing the photo layer and its last marker removes all listeners');
     });
   } finally {
     if (previousHarness === undefined) delete globalThis.__markerTerrainHarness;

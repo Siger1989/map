@@ -10,7 +10,7 @@ import {
 export function QrCamera({
   onRead,
   onClose,
-  label = '对准地图图源或山兔路线二维码',
+  label = '对准图源、攻略或路线二维码',
 }: {
   onRead: (text: string) => void;
   onClose: () => void;

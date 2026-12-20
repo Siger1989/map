@@ -44,7 +44,7 @@ function segmentDistance(p: Coordinate, a: Coordinate, b: Coordinate) {
   return Math.hypot(px - dx * t, py - dy * t) * 111320;
 }
 /** RDP preserves endpoints. Original coordinates are never mutated or used to replace the full image/file. */
-function simplify(line: Coordinate[], tolerance: number) {
+export function simplify(line: Coordinate[], tolerance: number) {
   if (!tolerance || line.length < 3) return line;
   const keep = new Set([0, line.length - 1]),
     stack = [[0, line.length - 1]];

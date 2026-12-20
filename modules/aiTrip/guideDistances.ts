@@ -1,6 +1,7 @@
 import { pathOf, pointAt, project, type Path } from '../guidance/geometry.ts';
-import { coordinate, formatDistance, metresBetween, type Coordinate } from '../navigation/types.ts';
+import { coordinate, metresBetween, type Coordinate } from '../navigation/types.ts';
 import type { Guide } from './guides.ts';
+import type { GuideLeg, Preview } from './plan.ts';
 
 type DistanceLabel = { id: string; coordinates: Coordinate; text: string };
 type DistanceGuide = Pick<Guide, 'id' | 'mode' | 'preview' | 'visible'>;
@@ -73,36 +74,82 @@ function roadAnchors(path: Path, stops: Coordinate[], knownEndpoints: boolean, s
   return anchors;
 }
 
-export function guideDistances(guide: DistanceGuide): DistanceLabel[] {
-  if (!guide.visible) return [];
+type GuideLine = Preview['lines'][number];
+
+function lineLegs(guide: DistanceGuide, line: GuideLine): (GuideLeg & { key: string })[] {
+  const stored = line.guideLegs;
+  if (Array.isArray(stored) && stored.length && stored.every(leg =>
+    leg && coordinate(leg.coordinates) && Number.isFinite(leg.metres) &&
+    leg.metres >= SAME_POSITION_METRES && typeof leg.straight === 'boolean',
+  )) {
+    return stored.map((leg, index) => ({ ...leg, key: `stored:${index}` }));
+  }
+  if (!Array.isArray(line.segments)) return [];
   const legacy = guide.id.startsWith('trip-');
   const stops = guide.preview.pins.map(pin => pin.coordinates).filter(coordinate);
-  const labels: DistanceLabel[] = [];
+  const schematic = legacy ? line.name?.startsWith('攻略示意线') === true : guide.mode === 'line';
+  const legs: (GuideLeg & { key: string })[] = [];
 
-  for (const line of guide.preview.lines) {
-    if (line.hidden) continue;
-    // A renamed legacy line might have lost its original mode label. Its vertices
-    // alone cannot establish how the route was planned.
-    const schematic = legacy ? line.name.startsWith('攻略示意线') : guide.mode === 'line';
-    for (const [partIndex, points] of line.segments.entries()) {
-      if (points.length < 2 || !points.every(coordinate)) continue;
-      const path = pathOf(points);
-      // A schematic preview already has one edge per known adjacent pair and
-      // separate parts around missing stops. On roads, vertices just trace turns.
-      const anchors = schematic ? path.cumulative : roadAnchors(
-        path, stops, !legacy && line.segments.length === 1, legacy ? LEGACY_SNAP_METRES : SNAP_METRES,
-      );
-      for (let index = 1; index < anchors.length; index++) {
-        const start = anchors[index - 1];
-        const distance = anchors[index] - start;
-        if (distance < SAME_POSITION_METRES) continue;
-        labels.push({
-          id: `${guide.id}:${line.id}:${partIndex}:${index - 1}`,
-          coordinates: pointAt(path, start + distance / 2),
-          text: `${schematic ? '直线 ' : ''}${formatDistance(distance)}`,
-        });
-      }
+  for (const [partIndex, points] of line.segments.entries()) {
+    if (!Array.isArray(points) || points.length < 2 || !points.every(coordinate)) continue;
+    const path = pathOf(points);
+    // A schematic preview already has one edge per known adjacent pair and
+    // separate parts around missing stops. On roads, vertices trace turns.
+    const anchors = schematic ? path.cumulative : roadAnchors(
+      path, stops, !legacy && line.segments.length === 1, legacy ? LEGACY_SNAP_METRES : SNAP_METRES,
+    );
+    for (let index = 1; index < anchors.length; index++) {
+      const start = anchors[index - 1];
+      const metres = anchors[index] - start;
+      if (metres < SAME_POSITION_METRES) continue;
+      legs.push({
+        key: `${partIndex}:${index - 1}`,
+        coordinates: pointAt(path, start + metres / 2),
+        metres,
+        straight: schematic,
+      });
     }
   }
-  return labels;
+  return legs;
+}
+
+export function guideLineLegs(guide: DistanceGuide, line: GuideLine): GuideLeg[] {
+  return lineLegs(guide, line).map(({ coordinates, metres, straight }) => ({ coordinates, metres, straight }));
+}
+
+export function guideDistances(guide: DistanceGuide): DistanceLabel[] {
+  if (!guide.visible) return [];
+  return guide.preview.lines.flatMap(line => line.hidden ? [] : lineLegs(guide, line).map(leg => ({
+    id: `${guide.id}:${line.id}:${leg.key}`,
+    coordinates: leg.coordinates,
+    text: `${leg.straight ? '直线 ' : ''}${guideMileage(leg.metres)}`,
+  })));
+}
+
+// Multiple saved guides may share a leg. Do not obscure the map with duplicate badges.
+// Retain repeated visits inside one itinerary, including an out-and-back.
+export function visibleGuideDistances(guides: DistanceGuide[]) {
+  const owners = new Map<string,string>();
+  return guides.flatMap(guide=>guideDistances(guide).filter(label=>{
+    const key = label.coordinates.map(n=>Math.round(n*1e6)).join(',') + ':' + label.text;
+    const owner = owners.get(key);
+    if (owner && owner !== guide.id) return false;
+    owners.set(key,guide.id);
+    return true;
+  }));
+}
+
+export function guideMileage(metres: number) {
+  const rounded = Math.round(metres);
+  return rounded < 1000 ? rounded + ' 米' : rounded / 1000 + ' 公里';
+}
+
+export function legsMatchStations(preview: Preview, count: number) {
+  const { lines, pins } = preview;
+  if (lines.length !== 1 || pins.length !== count + 1 || !count) return false;
+  const path = lines[0].segments?.length === 1 ? lines[0].segments[0] : undefined;
+  const first = path?.[0], last = path?.at(-1);
+  const start = pins[0]?.coordinates, end = pins.at(-1)?.coordinates;
+  return coordinate(first) && coordinate(last) && coordinate(start) && coordinate(end) &&
+    metresBetween(first, start) <= 10 && metresBetween(last, end) <= 10;
 }

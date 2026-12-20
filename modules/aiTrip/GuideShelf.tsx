@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { BookOpen, ChevronDown, ChevronRight, CircleHelp, Crosshair, Eye, EyeOff, MapPin, Pencil, Route, Share2, Trash2 } from 'lucide-react';
 import type { Guide } from './guides';
+import { guideLineLegs, guideMileage, legsMatchStations } from './guideDistances';
 import './guideShelf.css';
 
 const modeLabels = { pins: '标记', line: '示意线', bicycle: '骑行', auto: '驾车', pedestrian: '步行', area: '区域' };
@@ -103,18 +104,32 @@ export function GuideShelf({ guides, query, initial, onLocate, onOpenPin, onUpda
               const name = line.name || `路线 ${index + 1}`;
               const status = line.hidden ? '已隐藏' : guide.visible ? '已显示' : '随攻略隐藏';
               const action = line.hidden ? '显示路线' : '隐藏路线';
-              return <div className="gshelf-route" key={line.id}>
-                <Route size={15} aria-hidden="true"/>
-                <b className="gshelf-route-name" title={name}>{name}</b>
-                <span className="gshelf-route-status">{status}</span>
-                <button className="gshelf-mini" title={action} aria-label={action + ' ' + name} onClick={() => patch(guide.id, current => ({
-                  ...current,
-                  preview: {
-                    ...current.preview,
-                    lines: current.preview.lines.map(item => item.id === line.id ? { ...item, hidden: !item.hidden } : item),
-                  },
-                }))}>{line.hidden ? <EyeOff size={15}/> : <Eye size={15}/>}</button>
-              </div>;
+              const legs = guideLineLegs(guide, line);
+              const namedLegs = legsMatchStations(guide.preview, legs.length);
+              return <Fragment key={line.id}>
+                <div className="gshelf-route">
+                  <Route size={15} aria-hidden="true"/>
+                  <b className="gshelf-route-name" title={name}>{name}</b>
+                  <span className="gshelf-route-status">{status}</span>
+                  <button className="gshelf-mini" title={action} aria-label={action + ' ' + name} onClick={() => patch(guide.id, current => ({
+                    ...current,
+                    preview: {
+                      ...current.preview,
+                      lines: current.preview.lines.map(item => item.id === line.id ? { ...item, hidden: !item.hidden } : item),
+                    },
+                  }))}>{line.hidden ? <EyeOff size={15}/> : <Eye size={15}/>}</button>
+                </div>
+                {legs.length > 0 && <ol className="gshelf-legs" aria-label={name + ' 分段距离'}>
+                  {legs.map((leg, legIndex) => {
+                    const from = namedLegs && pins[legIndex].name;
+                    const to = namedLegs && pins[legIndex + 1].name;
+                    return <li key={legIndex}>
+                      <span className="gshelf-leg-name">{from && to ? `${from} → ${to}` : `第 ${legIndex + 1} 段`}</span>
+                      <span className="gshelf-leg-distance">{leg.straight ? '直线 ' : ''}{guideMileage(leg.metres)}</span>
+                    </li>;
+                  })}
+                </ol>}
+              </Fragment>;
             })}
           </>}
           <div className="gshelf-section-label">攻略地点</div>

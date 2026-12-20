@@ -1,11 +1,10 @@
 import type { Guide } from './guides';
 import type { Coordinate } from '../navigation/types';
-import { formatDistance } from '../navigation/types';
-import { trackDistance } from '../tracks/drawing';
+import { guideLineLegs, guideMileage, legsMatchStations } from './guideDistances';
 import type { ShareMapStyle } from '../routeShare/currentMapStyle';
 import { renderGuideBaseMap } from '../routeShare/mapImage';
-import { routeQrImage } from '../routeShare/qrImage';
-import { guideRoute } from './guideExchange';
+import QRCode from 'qrcode';
+import { makeGuideQr } from './guideQr';
 import { layoutGuideCallouts } from './guideCallouts';
 
 const W = 1200, H = 1250;
@@ -83,15 +82,24 @@ async function baseMap(coords:Coordinate[], current:ShareMapStyle|null, signal:A
   }
   return {...schematic(coords),credit:'位置示意图  ·  按实际坐标绘制，未加载底图',fallback:true};
 }
-function drawPins(c:Pen, pins:Pixel[], names:string[]) {
+function drawPins(c:Pen, pins:Pixel[], names:string[], legs:(Pixel & {text:string})[]) {
   font(c,30,true);
   const labels=pins.map((p,i)=>{
     const label=shorten(c,names[i] || '未命名',pins.length>10?126:242);
     return {...p,label,width:Math.ceil(c.measureText(label).width)+90,height:58};
   });
-  const boxes=layoutGuideCallouts(labels,W,H);
+  font(c,28,true);
+  const badges=legs.map(p=>({...p,width:Math.ceil(c.measureText(p.text).width)+36,height:48}));
+  // Position the arrow callouts and distance badges in the same collision pass.
+  const boxes=layoutGuideCallouts([...labels,...badges],W,H);
+  const pinBoxes=boxes.slice(0,labels.length);
+  const legBoxes=boxes.slice(labels.length);
   c.lineJoin='round'; c.lineCap='round';
-  boxes.forEach(({fromX,fromY,tipX,tipY},i)=>{
+  legBoxes.forEach(({fromX,fromY},i)=>{
+    path(c,[{x:fromX,y:fromY},legs[i]]);
+    stroke(c,ink,8);stroke(c,'#8affdf',4);
+  });
+  pinBoxes.forEach(({fromX,fromY,tipX,tipY},i)=>{
     const angle=Math.atan2(tipY-fromY,tipX-fromX);
     const wing=(a:number)=>({x:tipX-22*Math.cos(a),y:tipY-22*Math.sin(a)});
     path(c,[{x:fromX,y:fromY},{x:tipX,y:tipY}]);
@@ -100,7 +108,12 @@ function drawPins(c:Pen, pins:Pixel[], names:string[]) {
     stroke(c,ink,12);stroke(c,gold,6);
     circle(c,pins[i].x,pins[i].y,6);stroke(c,ink,6);stroke(c,'#fff7d9',3);
   });
-  boxes.forEach(({left,top},i)=>{
+  legBoxes.forEach(({left,top},i)=>{
+    const {width,height,text}=badges[i];
+    c.fillStyle=ink;c.beginPath();c.roundRect(left,top,width,height,12);c.fill();stroke(c,'#8affdf',3);
+    c.fillStyle='#a1ffea';font(c,28,true);c.fillText(text,left+18,top+34);
+  });
+  pinBoxes.forEach(({left,top},i)=>{
     const {width,height,label}=labels[i];
     c.fillStyle=ink; c.beginPath();c.roundRect(left,top,width,height,16);c.fill();stroke(c,'#f9da83',2);
     c.fillStyle=gold;circle(c,left+30,top+29,21);c.fill();
@@ -109,13 +122,38 @@ function drawPins(c:Pen, pins:Pixel[], names:string[]) {
   });
 }
 
+async function guideCode(guide: Guide) {
+  try {
+    const {text, note} = makeGuideQr(guide);
+    // Use whole pixels per module, including the four-module quiet zone.
+    const options = {errorCorrectionLevel:'M', margin:4} as const;
+    const modules = QRCode.create(text, options).modules.size + 8;
+    const scale = Math.floor(660 / modules);
+    const canvas = document.createElement('canvas');
+    await QRCode.toCanvas(canvas, text, {...options, scale});
+    return {canvas, note};
+  } catch (e) {
+    return {canvas:null, note:e instanceof Error ? e.message : '未能生成攻略二维码'};
+  }
+}
+
+async function jpeg(canvas:HTMLCanvasElement, stamp:number) {
+  const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/jpeg',.95));
+  if(!blob) throw new Error('未能生成攻略图片');
+  return new File([blob],`Shantu-route-${stamp}.jpg`,{type:'image/jpeg'});
+}
+
 type Row={text:string;size:number;bold:boolean;height:number;color:string;index?:number};
 export async function renderGuideImage(guide:Guide, current:ShareMapStyle|null, signal:AbortSignal) {
   signal.throwIfAborted();
   const pins=guide.preview.pins.filter(p=>p.visible);
-  const parts=guide.preview.lines.filter(l=>!l.hidden).flatMap(l=>l.segments).filter(p=>p.length>1);
-  const areas=(guide.preview.areas ?? []).map(a=>a.boundary).filter(b=>b.length>2);
-  const coords=[...pins.map(p=>p.coordinates),...parts.flat(),...areas.flat()];
+  const lines=guide.preview.lines.filter(l=>!l.hidden);
+  const legs=lines.flatMap(line=>guideLineLegs(guide,line)).map(leg=>({
+    ...leg, text:(leg.straight?'直线 ':'')+guideMileage(leg.metres),
+  }));
+  const parts=lines.flatMap(l=>l.segments).filter(p=>p.length>1);
+  const areas=(guide.preview.areas ?? []).filter(a=>a.visible!==false).map(a=>a.boundary).filter(b=>b.length>2);
+  const coords=[...pins.map(p=>p.coordinates),...parts.flat(),...areas.flat(),...legs.map(l=>l.coordinates)];
   const map=coords.length ? await baseMap(coords,current,signal) : null;
   signal.throwIfAborted();
   if(map){
@@ -132,10 +170,11 @@ export async function renderGuideImage(guide:Guide, current:ShareMapStyle|null, 
       if(guide.mode==='line') c.setLineDash([22,12]);
       stroke(c,'#70ffe2',8);c.setLineDash([]);
     }
-    drawPins(c,map.points.slice(0,pins.length),pins.map(p=>p.name));
+    const centres=take(legs.length);
+    drawPins(c,map.points.slice(0,pins.length),pins.map(p=>p.name),
+      legs.map(({text},i)=>({...centres[i],text})));
   }
-  const route=guideRoute(guide);
-  const qr=route ? await routeQrImage(route) : null;
+  const qr=await guideCode(guide);
   signal.throwIfAborted();
   const measure=surface(1), rows:Row[]=[];
   const append=(text:string,size:number,bold:boolean,color:string,height:number,index?:number)=>{
@@ -143,6 +182,14 @@ export async function renderGuideImage(guide:Guide, current:ShareMapStyle|null, 
     wrap(measure,text,1050).forEach((value,i)=>rows.push({text:value,size,bold,color,height,index:i===0?index:undefined}));
   };
   const gap=()=>rows.push({text:'',size:1,bold:false,color:ink,height:18});
+  if(legs.length){
+    gap();append('分段距离',36,true,teal,60);
+    const ordered=pins.length===guide.preview.pins.length && legsMatchStations(guide.preview,legs.length);
+    legs.forEach((leg,i)=>{
+      const label=ordered?(i+1)+' '+pins[i].name+' → '+(i+2)+' '+pins[i+1].name:'第 '+(i+1)+' 段';
+      append(label+'   ·   '+leg.text,32,true,ink,48);
+    });
+  }
   pins.forEach((p,i)=>{
     gap();append(p.name||'未命名地点',38,true,ink,58,i+1);
     if(p.note) append(p.note,32,false,'#365552',47);
@@ -159,7 +206,7 @@ export async function renderGuideImage(guide:Guide, current:ShareMapStyle|null, 
   const title=wrap(measure,heading,1100);
   const top=134+Math.min(3,title.length)*62;
   if(title.length>3)title[2]=shorten(measure,title.slice(2).join(''),1100);
-  const distance=parts.length ? formatDistance(trackDistance(parts)) : '';
+  const distance=legs.length ? (legs.every(l=>l.straight)?'直线合计 ':'全程 ')+guideMileage(legs.reduce((sum,l)=>sum+l.metres,0)) : '';
   const meta=[modes[guide.mode],pins.length?`${pins.length} 站`:'',distance,guide.stats??''].filter(Boolean).join('   /   ');
   const files:File[]=[];
   const stamp=Date.now();
@@ -170,8 +217,8 @@ export async function renderGuideImage(guide:Guide, current:ShareMapStyle|null, 
     let height=top+mapHeight+105;
     const start=cursor;
     while(cursor<rows.length && height+rows[cursor].height<6700)height+=rows[cursor++].height;
-    const addQR=cursor===rows.length && qr?.canvas;
-    if(addQR)height+=455;
+    // Each page can be sent or scanned independently.
+    if(qr.canvas)height+=qr.canvas.height+76;
     const c=surface(height);
     c.fillStyle=paper;c.fillRect(0,0,W,height);
     c.fillStyle=ink;c.fillRect(0,0,W,top);
@@ -194,20 +241,25 @@ export async function renderGuideImage(guide:Guide, current:ShareMapStyle|null, 
       }
       c.fillStyle=r.color;font(c,r.size,r.bold);c.fillText(r.text,109,y);
     }
-    if(addQR){
-      y+=34;c.imageSmoothingEnabled=false;c.drawImage(addQR,44,y,410,410);
-      c.fillStyle=ink;font(c,40,true);c.fillText('扫码查看路线',495,y+160);
-      c.fillStyle=teal;font(c,28);c.fillText('使用山兔的路线扫码功能',495,y+215);
-      wrap(c,qr.note,630).slice(0,3).forEach((row,i)=>c.fillText(row,495,y+266+i*38));
+    if(qr.canvas){
+      y+=46;
+      c.fillStyle='#e4efe9';c.fillRect(32,y-14,W-64,qr.canvas.height+28);
+      c.drawImage(qr.canvas,46,y);
+      const x=80+qr.canvas.width;
+      const mid=y+qr.canvas.height/2;
+      c.fillStyle=ink;font(c,42,true);c.fillText('扫码收藏攻略',x,mid-85);
+      c.fillStyle=teal;font(c,30,true);c.fillText('山兔地图 · 收藏 → 攻略 → 扫码',x,mid-20,W-x-50);
+      font(c,28);c.fillText('也可以直接识别这张图片',x,mid+26);
+      c.fillStyle='#365552';font(c,26);
+      wrap(c,qr.note || '离线读取，确认后存入收藏。',W-x-60).slice(0,5).forEach((row,i)=>c.fillText(row,x,mid+92+i*38));
     }
     c.fillStyle='#c0cfc5';c.fillRect(50,height-66,1100,2);
     font(c,24,true);c.fillStyle=teal;c.fillText('山兔地图',50,height-23);
     c.textAlign='right';c.fillText(String(files.length+1).padStart(2,'0'),1150,height-23);
-    const blob=await new Promise<Blob|null>(resolve=>c.canvas.toBlob(resolve,'image/jpeg',.93));
+    files.push(await jpeg(c.canvas,stamp+files.length));
     signal.throwIfAborted();
-    if(!blob)throw new Error('未能生成攻略图片');
-    files.push(new File([blob],`Shantu-route-${stamp+files.length}.jpg`,{type:'image/jpeg'}));
     c.canvas.width=1;
   }while(cursor<rows.length);
-  return {files, fallback:!!map?.fallback};
+  const code=qr.canvas ? await jpeg(qr.canvas,stamp+files.length) : null;
+  return {files, code, note:qr.note, fallback:!!map?.fallback};
 }

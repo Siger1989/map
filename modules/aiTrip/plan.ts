@@ -2,7 +2,7 @@ import { newAnnotation, type Annotation } from '../annotations/data.ts';
 import { placeMarkerDefaults, existingPlaceMarker } from '../annotations/placeMarker.ts';
 import { collectData } from '../dataTransfer/storage.ts';
 import { saveWorkbench } from '../collections/workbenchStore.ts';
-import { coordinate, metresBetween, type RoutePlace } from '../navigation/types.ts';
+import { coordinate, metresBetween, type Coordinate, type RoutePlace } from '../navigation/types.ts';
 import type { ManualTrack } from '../tracks/drawing.ts';
 import type { TripAnswer } from './client.ts';
 import { closeBoundary, type MapArea } from '../areas/data.ts';
@@ -11,7 +11,8 @@ import { MARKER_ICONS } from '../annotations/icons.ts';
 
 export type Stop = TripAnswer['stops'][number];
 export type Match = Stop & { options: RoutePlace[]; selected: number };
-export type Preview = { pins: Annotation[]; lines: ManualTrack[]; areas?: MapArea[] };
+export type GuideLeg = { coordinates: Coordinate; metres: number; straight: boolean };
+export type Preview = { pins: Annotation[]; lines: (ManualTrack & { guideLegs?: GuideLeg[] })[]; areas?: MapArea[] };
 export const emptyPreview: Preview = { pins: [], lines: [] };
 const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]/gu, '');
 

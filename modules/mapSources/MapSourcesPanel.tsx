@@ -12,6 +12,7 @@ import { parseMapConfig, resolveMapInput } from './online';
 import { inspectOffline } from './offlineClient';
 import { readQr } from './qr';
 import { QrCamera } from './QrCamera';
+import { GUIDE_QR_PREFIX } from '../aiTrip/guideQr';
 import { ROUTE_QR_PREFIX } from '../routeShare/qrCodec';
 import { basemapConfiguration, TIANDITU_CREDIT, tiandituTiles } from '../cartography/basemaps';
 import { SENTINEL_CREDIT, SENTINEL_MAXZOOM, SENTINEL_NAME, SENTINEL_TILES } from '../cartography/sentinel';
@@ -365,7 +366,7 @@ export function MapSourcesPanel({
     onIncomingConsumed?.();
   }, [incomingFile, sources.ready, onIncomingConsumed]);
   const qr = (text: string) => {
-    if (text.startsWith(ROUTE_QR_PREFIX) && onRouteQr) {
+    if ((text.startsWith(ROUTE_QR_PREFIX) || text.startsWith(GUIDE_QR_PREFIX)) && onRouteQr) {
       onRouteQr(text);
       return;
     }

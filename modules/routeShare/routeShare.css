@@ -123,3 +123,21 @@ html[data-ui-theme] .observatory.home-map[data-ui-style='outdoor'] .route-dialog
   border-radius: var(--ui-radius-card, 8px);
   margin-bottom: 6px;
 }
+
+.observatory .route-dialog-backdrop.share-reader-backdrop { z-index: 1500; }
+.observatory .route-dialog.share-reader { box-sizing:border-box; min-width:0; overflow-wrap:anywhere; }
+.share-reader .route-share-actions { gap:8px; margin-block:12px; }
+.share-reader .route-share-actions > * {
+  display:flex; justify-content:center; align-items:center; flex:1 1 105px;
+  min-height:44px; padding:4px; font-size:13px; box-sizing:border-box;
+}
+.share-reader .route-qr-file {
+  position:relative; color:var(--ui-button-ink, #e9f5ef); background:var(--ui-raised, #294b52);
+  border:1px solid var(--ui-line, #60857877); border-radius:var(--ui-radius-control, 4px);
+}
+.share-reader .route-qr-file:focus-within { outline:2px solid var(--ui-accent,#ffcb53); }
+.share-reader .route-qr-file input {
+  position:absolute; inset:0; margin:0; opacity:0; height:100%; max-width:none; cursor:pointer;
+}
+.guide-import-preview p { margin:6px 0; max-height:20dvh; overflow:auto; }
+.guide-import-preview button { width:100%; margin-top:10px; }

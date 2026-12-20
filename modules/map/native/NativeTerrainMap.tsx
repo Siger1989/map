@@ -35,6 +35,7 @@ import { favoritesViewportCenterOffset, favoritesViewportPaddingForMap } from '.
 import type { MapSourceHealthResult } from '../../mapSources/health.ts';
 import type { LayerSettings } from '../types.ts';
 import { shouldNotifyNativeMapReady } from './readiness.ts';
+import { NativeMapViewportSync } from './viewportSync';
 import { interpretNativeTap, nativeAnnotationHit, nativeTrackNodeHit, NativeTapGestureGate } from './tapSemantics.ts';
 import type { NativeTapPick } from './tapSemantics.ts';
 import { invalidateNativeDrawingGroundHit, nativeDrawingCoordinateAt, updateNativeDrawingGroundHit } from './drawingGroundHit.ts';
@@ -394,8 +395,7 @@ type Runtime = {
   created: boolean;
   hostCreated: boolean;
   viewport: NativeMapViewport | null;
-  viewportFingerprint: string;
-  viewportAbort: AbortController | null;
+  viewportSync: NativeMapViewportSync;
   camera: CameraSnapshot | null;
   cameraSync: NativeCameraSync;
   cameraPersistence: NativeCameraPersistence;
@@ -448,7 +448,7 @@ export const NativeTerrainMap = forwardRef<MapHandle, TerrainMapProps>(function 
   const elementRef = useRef<HTMLDivElement>(null);
   const runtimeRef = useRef<Runtime | null>(null);
   if (!runtimeRef.current) runtimeRef.current = {
-    client: null, mapId: null, created: false, hostCreated: false, viewport: null, viewportFingerprint: '', viewportAbort: null,
+    client: null, mapId: null, created: false, hostCreated: false, viewport: null, viewportSync: new NativeMapViewportSync(),
     camera: null, cameraSync: new NativeCameraSync(), cameraSummaryPublisher: createCameraSummaryPublisher((summary) => {
       const current = runtimeRef.current;
       if (!current) return;
@@ -503,22 +503,17 @@ export const NativeTerrainMap = forwardRef<MapHandle, TerrainMapProps>(function 
     if (!element) return false;
     const next = cssViewport(element);
     runtime.viewport = next;
-    const fingerprint = JSON.stringify(next);
-    if (!runtime.hostCreated || !runtime.mapId) return false;
-    if (fingerprint === runtime.viewportFingerprint) return true;
-    runtime.viewportAbort?.abort();
-    const controller = new AbortController();
-    runtime.viewportAbort = controller;
-    if (signal?.aborted) controller.abort();
-    try {
-      await runtime.client!.setMapViewport(runtime.mapId, next, { signal: controller.signal });
-      if (controller.signal.aborted) return false;
-      runtime.viewportFingerprint = fingerprint;
-      return true;
-    } catch (error) {
-      if (!controller.signal.aborted) report(`地图视口同步失败：${error instanceof Error ? error.message : '未知错误'}`);
-      return false;
-    }
+    const { client, mapId } = runtime;
+    if (!runtime.hostCreated || !client || !mapId || signal?.aborted) return false;
+    return runtime.viewportSync.publish(next, async (viewport, requestSignal) => {
+      try {
+        await client.setMapViewport(mapId, viewport, { signal: requestSignal });
+        return true;
+      } catch (error) {
+        if (!requestSignal.aborted) report(`地图视口同步失败：${error instanceof Error ? error.message : '未知错误'}`);
+        return false;
+      }
+    });
   };
 
   const cameraFromRuntime = () => runtime.camera ?? parseCamera(runtime.frame?.camera) ?? null;
@@ -636,7 +631,7 @@ export const NativeTerrainMap = forwardRef<MapHandle, TerrainMapProps>(function 
         annotationPicking: current.annotationPicking ?? false,
         measurementPicking: current.measurementPicking ?? false,
       },
-      mapViewport: viewport,
+      mapViewport: runtime.viewport ?? viewport,
       offlineDisplayPolicy: runtime.offlineDisplayPolicy,
       renderGeometry: { ...sceneGeometry(runtime, current), cad: runtime.nativeCadGeometry, transient: runtime.transientGeometry.snapshot() },
     } as NativeMapRenderState & { renderGeometry?: unknown };
@@ -1145,7 +1140,7 @@ export const NativeTerrainMap = forwardRef<MapHandle, TerrainMapProps>(function 
       window.removeEventListener('storage', onProfileNotesStorage);
       runtime.profileNotesPreview = null;
       unsubscribeOfflinePolicy();
-      runtime.viewportAbort?.abort();
+      runtime.viewportSync.reset();
       runtime.syncAbort?.abort();
       runtime.projectionSyncScheduler.cancel();
       runtime.syncAfterProjection = undefined;
@@ -1832,7 +1827,7 @@ async function buildCurrentState(runtime: Runtime, signal: AbortSignal): Promise
       riverSnapping: current.riverSnapping, pickingActive: current.pickingActive,
       annotationPicking: current.annotationPicking ?? false, measurementPicking: current.measurementPicking ?? false,
     },
-    mapViewport: viewport,
+    mapViewport: runtime.viewport ?? viewport,
     offlineDisplayPolicy: runtime.offlineDisplayPolicy,
       renderGeometry: { ...sceneGeometry(runtime, current), cad: runtime.nativeCadGeometry, transient: runtime.transientGeometry.snapshot() },
   } as NativeMapRenderState & { renderGeometry: ReturnType<typeof createNativeSceneGeometry> & { cad: FeatureCollection | null; transient: FeatureCollection } };

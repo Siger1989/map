@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   Bookmark,
+  ScanLine,
   Box,
   ChevronDown,
   ChevronRight,
@@ -60,7 +61,7 @@ import { CachePackageList } from './CachePackageList';
 import type { TripPackage } from '../outdoor/offline';
 
 type Props = {
-  guideShelf?: Omit<import('react').ComponentProps<typeof GuideShelf>, 'query'> & {error:string};
+  guideShelf?: Omit<import('react').ComponentProps<typeof GuideShelf>, 'query'> & {error:string; onScan?:()=>void};
   initialFolderName?: string;
   onImport?: () => void;
   onTerrainModels?: () => void;
@@ -580,6 +581,9 @@ export function WorkbenchPanel(props: Props) {
                   : `${workbenchLeaves(items).length} 项`}
               </small>
             </div>
+            {guideMode && props.guideShelf?.onScan && (
+              <button type="button" onClick={props.guideShelf.onScan} aria-label="扫码导入攻略"><ScanLine size={17}/>扫码</button>
+            )}
             {!guideMode&&<>{props.onImport && <button aria-label="导入收藏文件" onClick={props.onImport}>导入</button>}
             {props.onTerrainModels && <button type="button" aria-label="模型预览" title="模型预览" onClick={props.onTerrainModels}><Box size={17} /></button>}
             <button

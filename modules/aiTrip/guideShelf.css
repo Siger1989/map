@@ -148,6 +148,31 @@
   white-space: nowrap;
 }
 
+.gshelf-legs {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 2px 8px 4px 27px;
+  list-style: none;
+  font-size: 12px;
+}
+
+.gshelf-legs li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.gshelf-leg-name { overflow-wrap: anywhere; }
+
+.gshelf-leg-distance {
+  color: var(--ui-muted, #c2ccc9);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .gshelf-pin {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 38px 38px;
