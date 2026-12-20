@@ -1,8 +1,14 @@
 export type TripChatMessage = { role: 'user' | 'assistant'; content: string };
 export type TripAnswer = { reply: string; stops: { name: string; city: string; note: string }[] };
-export type TripConfig = { baseUrl: string; model: string; key: string };
+export type TripConfig = { baseUrl: string; model: string; key: string; deviceGemini?: boolean };
+export const GEMINI_CHAT = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
 
 type TripNativeBridge = {
+  tripGeminiState?: () => 'ready' | 'locked' | 'empty' | '';
+  tripGeminiUnlock?: (code:string) => boolean;
+  tripGeminiSave?: (key:string) => boolean;
+  tripGeminiClear?: () => boolean;
+  tripGeminiStart?: (requestId:string, body:string) => boolean;
   tripAiStart?: (requestId: string, url: string, key: string, body: string) => boolean;
   tripAiResult?: (requestId: string) => string;
   tripAiCancel?: (requestId: string) => void;
@@ -55,21 +61,25 @@ function responseContent(raw: string): string {
   } catch { /* Native bridge may return plain model content. */ }
   return raw;
 }
-function bridge(): TripNativeBridge | undefined {
+export function tripBridge(): TripNativeBridge | undefined {
   return typeof window === 'undefined' ? undefined : (window as unknown as { GuanyunNative?: TripNativeBridge }).GuanyunNative;
 }
 export async function requestTrip(config: TripConfig, messages: TripChatMessage[], signal: AbortSignal): Promise<TripAnswer> {
   const url = endpoint(config.baseUrl);
-  if (!config.key.trim() || config.key.length > 4096 || /[\r\n]/.test(config.key)) throw new Error('API密钥无效');
+  const b = tripBridge();
+  if (config.deviceGemini && (url !== GEMINI_CHAT || !b?.tripGeminiStart || !b.tripAiResult || !b.tripAiCancel))
+    throw new Error('设备密钥仅限 Gemini 官方接口');
+  if (!config.deviceGemini && (!config.key.trim() || config.key.length > 4096 || /[\r\n]/.test(config.key))) throw new Error('API密钥无效');
   if (!config.model.trim() || config.model.length > 200 || /[\r\n]/.test(config.model)) throw new Error('模型名称无效');
   if (!Array.isArray(messages) || !messages.length || messages.length > 100 || messages.some(m => !m || !['user', 'assistant'].includes(m.role) || typeof m.content !== 'string' || m.content.length > 8000)) throw new Error('对话内容无效');
   signal.throwIfAborted();
   const recent = messages.slice(-20).map(m => ({role: m.role, content: m.content}));
-  const payload = () => JSON.stringify({model:config.model.trim(), messages:[{role:'system',content:SYSTEM}, ...recent]});
+  const payload = () => JSON.stringify({model:config.model.trim(),
+    ...(url === GEMINI_CHAT ? { response_format: { type: 'json_object' } } : {}),
+    messages:[{role:'system',content:SYSTEM}, ...recent]});
   while (recent.length > 1 && new TextEncoder().encode(payload()).length > 32000) recent.shift();
   const body = payload();
-  const b = bridge();
-  if (!b?.tripAiStart || !b.tripAiResult || !b.tripAiCancel) {
+  if (!b?.tripAiResult || !b.tripAiCancel || (!config.deviceGemini && !b.tripAiStart)) {
     try {
       const res = await fetch(url, { method: 'POST', redirect: 'error', credentials: 'omit', cache:'no-store', referrerPolicy:'no-referrer', signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${config.key}` }, body });
       if (!res.ok) throw serviceError(res.status);
@@ -83,7 +93,8 @@ export async function requestTrip(config: TripConfig, messages: TripChatMessage[
   const cancel = () => { if (!finished) { finished = true; try { b.tripAiCancel!(id); } catch { /* ignore native failure */ } } };
   signal.addEventListener('abort', cancel, { once: true });
   try {
-    if (!b.tripAiStart(id, url, config.key, body)) throw new Error('攻略服务暂不可用');
+    const started = config.deviceGemini ? b.tripGeminiStart!(id,body) : b.tripAiStart!(id,url,config.key,body);
+    if (!started) throw new Error('攻略服务暂不可用');
     const until = Date.now() + TIMEOUT_MS;
     while (Date.now() < until) {
       signal.throwIfAborted();

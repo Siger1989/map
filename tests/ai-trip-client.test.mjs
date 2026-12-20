@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { requestTrip } from '../modules/aiTrip/client.ts';
+import { requestTrip, GEMINI_CHAT } from '../modules/aiTrip/client.ts';
 
 const config = { baseUrl: 'https://example.test/v1', model: 'demo', key: 'secret' };
 const answer = { reply: '推荐两站。', stops: [{ name: '湖畔咖啡', city: '杭州', note: '环境安静' }] };
@@ -51,4 +51,29 @@ test('native bridge polls, handles service errors, and cancels on abort', async 
     setTimeout(() => c.abort(new Error('stopped')), 20);
     await assert.rejects(p); assert.equal(cancelled, true);
   });
+});
+
+test('device Gemini stays on Google and never passes a key through JS or falls back to fetch', async t => {
+  const cfg = { baseUrl: GEMINI_CHAT, model: 'gemini-3.1-flash-lite', key: '', deviceGemini: true };
+  const run = setup => requestTrip(setup, [{role:'user',content:'昆明半日游'}], new AbortController().signal);
+  const web = t.mock.method(globalThis, 'fetch', async () => { throw new Error('unexpected fetch'); });
+  let count = 0;
+  await withWindow({
+    tripGeminiStart(...args) {
+      count++;
+      assert.equal(args.length,2);
+      const data = JSON.parse(args[1]);
+      assert.equal(data.response_format.type, 'json_object');
+      assert.equal(data.model,cfg.model);
+      assert.equal('key' in data,false);
+      return true;
+    },
+    tripAiResult: () => JSON.stringify(openai(answer)), tripAiCancel() {}
+  }, async () => {
+    assert.deepEqual(await run(cfg), answer);
+    await assert.rejects(run({...cfg,baseUrl:config.baseUrl}));
+    assert.equal(count,1);
+  });
+  await withWindow({},async () => { await assert.rejects(run(cfg)); });
+  assert.equal(web.mock.callCount(),0);
 });

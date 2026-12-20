@@ -64,4 +64,28 @@ test('AI chat keeps follow-up context, previews sourced points and does not expo
   await change('select','1');
   assert.equal(pick('input[type=password]').value,'');
   await React.act(async()=>root.unmount());
+
+  let state='locked';
+  const fake='A'.repeat(22);
+  window.GuanyunNative={
+    tripGeminiState:()=>state,
+    tripGeminiUnlock(code){
+      if(code!==fake) return false;
+      state='ready';
+      return true;
+    }
+  };
+  const privateRoot=createRoot(document.getElementById('root'));
+  await React.act(async()=>privateRoot.render(React.createElement(TripChat,{onPreview(){},onClose(){},onSave(){}})));
+  assert.match(document.body.textContent,/解锁 Gemini/);
+  await click('.trip-intro .trip-primary');
+  await change('input[type=password]','wrong');
+  await click('.trip-settings .trip-primary');
+  assert.match(document.body.textContent,/未能解锁/);
+  assert.equal(pick('input[type=password]').value,'');
+  await change('input[type=password]',fake);
+  await click('.trip-settings .trip-primary');
+  assert.match(document.body.textContent,/本机已启用/);
+  assert.ok(!document.body.textContent.includes(fake));
+  await React.act(async()=>privateRoot.unmount());
 });

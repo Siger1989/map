@@ -16,6 +16,8 @@ final class NativeBridge {
     private String pending;
     private final DevicePlaceSearch devicePlaces;
     private final TripAiTransport tripAi;
+    private final TripGeminiVault gemini;
+    private static final String GEMINI_CHAT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
     @JavascriptInterface public String incomingRouteInfo() { return activity.incomingRoutes == null ? "{}" : activity.incomingRoutes.info(); }
     @JavascriptInterface public String incomingRouteChunk(String token, int offset) { return activity.incomingRoutes == null ? "" : activity.incomingRoutes.chunk(token, offset); }
     @JavascriptInterface public void incomingRouteDismiss(String token) { if(activity.incomingRoutes != null) activity.incomingRoutes.dismiss(token); }
@@ -32,9 +34,29 @@ final class NativeBridge {
     final CompassSensor compass;
     final MotionSensor motion;
     final ArchiveOutput archive;
-    NativeBridge(MainActivity activity,AppFiles files) { this.activity=activity;this.files=files;this.devicePlaces=new DevicePlaceSearch(activity);this.tripAi=new TripAiTransport(activity::trustedForeground);this.position=new ForegroundLocation(activity);this.compass=new CompassSensor(activity);this.motion=new MotionSensor(activity);this.archive=new ArchiveOutput(activity,files); }
+    NativeBridge(MainActivity activity,AppFiles files) { this.activity=activity;this.files=files;this.devicePlaces=new DevicePlaceSearch(activity);this.tripAi=new TripAiTransport(activity::trustedForeground);this.gemini=new TripGeminiVault(activity);this.position=new ForegroundLocation(activity);this.compass=new CompassSensor(activity);this.motion=new MotionSensor(activity);this.archive=new ArchiveOutput(activity,files); }
     @JavascriptInterface public String devicePlaceSearch(String query) { return activity.trustedForeground() ? devicePlaces.search(query) : ""; }
     @JavascriptInterface public String devicePlaceResult(String token) { return activity.trustedForeground() ? devicePlaces.result(token) : "{\"state\":\"error\",\"places\":[]}"; }
+    @JavascriptInterface public String tripGeminiState() {
+        if (!activity.trustedForeground()) return "";
+        if (gemini.ready()) return "ready";
+        return gemini.hasBundle() ? "locked" : "empty";
+    }
+    @JavascriptInterface public boolean tripGeminiUnlock(String code) {
+        return activity.trustedForeground() && gemini.unlock(code);
+    }
+    @JavascriptInterface public boolean tripGeminiSave(String key) {
+        return activity.trustedForeground() && gemini.save(key);
+    }
+    @JavascriptInterface public boolean tripGeminiClear() {
+        return activity.trustedForeground() && gemini.clear();
+    }
+    // Never return the stored credential to JavaScript or accept a caller-supplied URL.
+    @JavascriptInterface public boolean tripGeminiStart(String requestId, String body) {
+        if (!activity.trustedForeground()) return false;
+        String key = gemini.load();
+        return !key.isEmpty() && tripAi.start(requestId, GEMINI_CHAT, key, body);
+    }
     @JavascriptInterface public boolean tripAiStart(String requestId,String url,String key,String body) { return activity.trustedForeground() && tripAi.start(requestId,url,key,body); }
     @JavascriptInterface public String tripAiResult(String requestId) { return activity.trustedForeground() ? tripAi.result(requestId) : ""; }
     @JavascriptInterface public void tripAiCancel(String requestId) { tripAi.cancel(requestId); }

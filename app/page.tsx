@@ -4013,7 +4013,7 @@ export default function Home() {
             follow.pause();
             const points = preview.pins.map(p => p.coordinates);
             if (points.length === 1) map.current?.focusPoint(points[0]!);
-            else map.current?.fitRoute(points);
+            else map.current?.fitCollection(points, {top:115, bottom:112, left:72, right:90});
           }}
           onSave={() => tracks.setVisible(true)}
           onClose={() => { setTripPreview(emptyPreview); setTripChatOpen(false); }}

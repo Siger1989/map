@@ -24,8 +24,8 @@ val personalSigningKey = providers.environmentVariable("GUANYUN_SIGNING_KEY").or
 val productIdentity = rootProject.file("../config/product.ts").readText()
 val personalVersionName = Regex("APP_VERSION = '([^']+)'").find(productIdentity)?.groupValues?.get(1) ?: error("Missing app version")
 val personalVersionCode = Regex("APP_VERSION_CODE = ([0-9]+)").find(productIdentity)?.groupValues?.get(1)?.toInt() ?: error("Missing app version code")
-val vulkanVersionName = providers.gradleProperty("vulkanVersionName").orElse("0.2.272").get()
-val vulkanVersionCode = providers.gradleProperty("vulkanVersionCode").map(String::toInt).orElse(279).get()
+val vulkanVersionName = providers.gradleProperty("vulkanVersionName").orElse("0.2.273").get()
+val vulkanVersionCode = providers.gradleProperty("vulkanVersionCode").map(String::toInt).orElse(280).get()
 if (usePersonalSignature) {
     check(personalSigningKey.isFile) { "The existing personal Android signing key is unavailable; refusing a replacement identity." }
     val keyStore = KeyStore.getInstance("JKS").apply {
@@ -64,6 +64,14 @@ val verifyReactAssets by tasks.registering {
 val prepareHybridAssets by tasks.registering(Sync::class) {
     dependsOn(verifyReactAssets, ":app:preparePrivateAssets", ":app:terrainAssets")
     from(webAssets)
+    // Optional sealed, private provisioning asset. Never include its unlock material.
+    if (vulkanEngine) {
+        providers.gradleProperty("tripGeminiBundle").orNull?.let { path ->
+            val sealed = file(path)
+            require(sealed.isFile && sealed.name == "trip-gemini.bin" && sealed.length() in 52L..240L)
+            from(sealed) { into("native") }
+        }
+    }
     from(rootProject.file("app/src/main/assets"))
     from(rootProject.file("app/build/generated/privateAssets"))
     from(rootProject.file("../.openai/default-map-sources-private.json")) {
