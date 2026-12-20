@@ -95,8 +95,6 @@ test('AI chat keeps follow-up context, previews sourced points and does not expo
   await change('[aria-label="备注甲公园"]','晨骑前补水');
   assert.equal(preview.pins[0].note,'晨骑前补水');
   await change('[aria-label="绘制方式"]','bicycle');
-  assert.equal(preview.lines.length,0);
-  await click('.trip-stops > button');
   assert.equal(preview.lines.length,1);
   assert.match(preview.lines[0].name,/骑行/);
   await change('[aria-label="攻略消息"]','不喝茶了');
@@ -146,7 +144,7 @@ test('AI chat keeps follow-up context, previews sourced points and does not expo
   assert.ok(!calls[4].messages.at(-1).content.includes('https://example.invalid/guide'));
   assert.equal(preview.pins[0].name,'当前位置');
   assert.deepEqual(preview.pins[0].coordinates,fix.coordinates);
-  assert.equal(preview.lines.length,0);
+  assert.equal(preview.lines.length,1);
   const points=preview.pins.map(p=>p.coordinates);
   await click('.trip-collect');
   const [whole]=JSON.parse(prefs.get('shantu-guides-v1'));

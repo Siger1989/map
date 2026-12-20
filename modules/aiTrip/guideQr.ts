@@ -6,7 +6,11 @@ import { coordinate, type Coordinate, type TravelMode } from '../navigation/type
 import { simplify } from '../routeShare/qrCodec.ts';
 import { tripModes } from './client.ts';
 import { guideLineLegs } from './guideDistances.ts';
-import type { Guide, GuideDraft } from './guides.ts';
+import {
+  guideLineAppearance, isGuideLineAppearance,
+  type Guide, type GuideDraft,
+} from './guides.ts';
+import { defaultGuideRouteStyle } from './plan.ts';
 
 export const GUIDE_QR_PREFIX = 'shantu-guide:1:';
 export const GUIDE_QR_BUDGET = 1800;
@@ -134,7 +138,7 @@ function encode(payload: object) {
   return `${GUIDE_QR_PREFIX}${raw.length.toString(36)}:${toBase64(compressed)}`;
 }
 
-export function makeGuideQr(guide: Guide): { text: string; note: string } {
+function* guideQrPayloads(guide: Guide) {
   const pins = guide.preview.pins.filter((pin) => pin.visible);
   const lines = guide.preview.lines
     .filter((line) => !line.hidden)
@@ -143,8 +147,13 @@ export function makeGuideQr(guide: Guide): { text: string; note: string } {
       navigationMode: line.navigationMode,
       segments: line.segments.filter((part) => part.length >= 2),
       legs: packLegs(guideLineLegs(guide, line)),
+      style: line.style ? guideLineAppearance(line.style) : defaultGuideRouteStyle,
     }))
     .filter((line) => line.segments.length);
+  const lineStyles = lines.map(({ style: { color, width } }) => (
+    color === defaultGuideRouteStyle.color && width === defaultGuideRouteStyle.width
+      ? null : [color, width] as const
+  ));
   const areas = (guide.preview.areas ?? []).filter((area) => area.visible);
   if (
     Math.max(pins.length, lines.length, areas.length, guide.pending.length) > MAX_ITEMS ||
@@ -182,17 +191,25 @@ export function makeGuideQr(guide: Guide): { text: string; note: string } {
       }),
       u: guide.pending.map(({ name, city, note }) => [name, city, clip(note, level.note)]),
       f: flags,
+      // An optional top-level field leaves existing line tuples readable by older scanners.
+      ...(lineStyles.some(Boolean) ? { c: lineStyles } : {}),
     };
     // Massively repetitive paths may compress well despite exceeding the
     // geometry limit. Simplify them before returning a QR the reader accepts.
     if (payload.l.some(([, parts]) =>
       parts.some((part) => part.length > MAX_PATH_POINTS * 2))) continue;
+    yield payload;
+  }
+}
+
+export function makeGuideQr(guide: Guide): { text: string; note: string } {
+  for (const payload of guideQrPayloads(guide)) {
     const text = encode(payload);
     if (text && text.length <= GUIDE_QR_BUDGET) {
       // Stored legacy guides have only shallow validation. Reject malformed
       // local content before presenting an apparently usable QR.
       draftFrom(payload);
-      return { text, note: noteFor(flags) };
+      return { text, note: noteFor(payload.f) };
     }
   }
   throw new Error(CAPACITY_ERROR);
@@ -253,7 +270,7 @@ function unpackLegs(value: unknown): ReturnType<typeof guideLineLegs> {
 }
 
 function draftFrom(value: object): { draft: GuideDraft; note: string } {
-  const { n, b, m, s, p, l, a, u, f } = value as Record<string, unknown>;
+  const { n, b, m, s, p, l, a, u, f, c } = value as Record<string, unknown>;
   const mode = tripModes.find((item) => item === m);
   if (!mode || typeof f !== 'number' || !Number.isInteger(f) || f < 0 || f > 3) {
     throw new Error(INVALID_ERROR);
@@ -272,16 +289,26 @@ function draftFrom(value: object): { draft: GuideDraft; note: string } {
       ...(icon ? { icon } : {}),
     };
   });
-  const lines = list(l, MAX_ITEMS).map((entry, i) => {
+  const lineEntries = list(l, MAX_ITEMS);
+  const lineStyles = c === undefined ? [] : list(c, lineEntries.length, lineEntries.length);
+  const lines = lineEntries.map((entry, i) => {
     const [name, paths, nav, legs] = list(entry, 4, 3);
     const navigationMode = navigationModeOf(nav);
+    const appearance = lineStyles[i];
+    let style = { ...defaultGuideRouteStyle };
+    if (appearance !== undefined && appearance !== null) {
+      const [color, width] = list(appearance, 2, 2);
+      const candidate = { color, width };
+      if (!isGuideLineAppearance(candidate)) throw new Error(INVALID_ERROR);
+      style = candidate;
+    }
     return {
       id: `guide-qr-line-${i}`,
       name: string(name, MAX_NAME),
       segments: list(paths, MAX_PARTS, 1).map(unpackPath),
       createdAt: 0,
       source: 'manual' as const,
-      style: { color: COLOR, width: 4 },
+      style,
       ...(navigationMode ? { navigationMode } : {}),
       ...(legs !== undefined ? { guideLegs: unpackLegs(legs) } : {}),
     };
@@ -320,7 +347,11 @@ function adler32(raw: Uint8Array) {
   return ((b << 16) | a) >>> 0;
 }
 
-export function readGuideQr(text: string): { draft: GuideDraft; note: string } {
+function guideQrContent({ n, m, b, s, p, l, a, u, f }: Record<string, unknown>) {
+  return JSON.stringify([n, m, b, s, p, l, a, u, f]);
+}
+
+export function readGuideQr(text: string): { draft: GuideDraft; note: string; matchesGuide: (guide: Guide) => boolean } {
   if (!text.startsWith(GUIDE_QR_PREFIX) || text.length > GUIDE_QR_BUDGET) {
     throw new Error('不是受支持的山兔攻略二维码。');
   }
@@ -340,7 +371,20 @@ export function readGuideQr(text: string): { draft: GuideDraft; note: string } {
     if (raw.length !== length || adler32(raw) !== checksum) throw new Error(INVALID_ERROR);
     const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(INVALID_ERROR);
-    return draftFrom(value);
+    const result = draftFrom(value);
+    const content = guideQrContent(value as Record<string, unknown>);
+    function matchesGuide(guide: Guide) {
+      if (guide.mode !== result.draft.mode || trimForQr(guide.title, MAX_NAME) !== result.draft.title) return false;
+      try {
+        // The amount of simplification may change when a new style takes up space.
+        // Compare each candidate before compression, excluding the appearance field.
+        for (const payload of guideQrPayloads(guide)) {
+          if (guideQrContent(payload) === content) return true;
+        }
+      } catch { return false; }
+      return false;
+    }
+    return { ...result, matchesGuide };
   } catch {
     throw new Error(INVALID_ERROR);
   }

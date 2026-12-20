@@ -13,6 +13,8 @@ export type Stop = TripAnswer['stops'][number];
 export type Match = Stop & { options: RoutePlace[]; selected: number };
 export type GuideLeg = { coordinates: Coordinate; metres: number; straight: boolean };
 export type Preview = { pins: Annotation[]; lines: (ManualTrack & { guideLegs?: GuideLeg[] })[]; areas?: MapArea[] };
+export type GuideRouteStyle = { color: string; width: number };
+export const defaultGuideRouteStyle: GuideRouteStyle = { color: '#4cddbd', width: 4 };
 export const emptyPreview: Preview = { pins: [], lines: [] };
 const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]/gu, '');
 
@@ -40,7 +42,7 @@ export function matchStop(stop: Stop, hits: RoutePlace[]): Match {
   return { ...stop, options: [...exact, ...options.filter(p => !exact.includes(p))].slice(0, 8), selected: certain ? 0 : -1 };
 }
 
-export function previewOf(rows: Match[], mode: 'line'|'area'|'pins'|'bicycle'|'pedestrian'|'auto' = 'line', route: PlannedRoute|null = null): Preview {
+export function previewOf(rows: Match[], mode: 'line'|'area'|'pins'|'bicycle'|'pedestrian'|'auto' = 'line', route: PlannedRoute|null = null, style: GuideRouteStyle = defaultGuideRouteStyle): Preview {
   const pins: Annotation[] = [];
   const segments: ManualTrack['segments'] = [];
   let part: ManualTrack['segments'][number] = [];
@@ -64,8 +66,8 @@ export function previewOf(rows: Match[], mode: 'line'|'area'|'pins'|'bicycle'|'p
   if (mode === 'area' && rows.length && rows.every(r => r.options[r.selected])) {
     try { const boundary = closeBoundary(rows.map(r=>r.options[r.selected]!.coordinates)); return { pins, lines:[], areas:[{id:'trip-preview-area',name,note:rows.map(r=>r.note).filter(Boolean).join('\n').slice(0,500),color:'#4cddbd',visible:true,boundary,createdAt:0}] }; } catch { return {pins,lines:[]}; }
   }
-  const lines: ManualTrack[] = mode === 'line' && segments.length ? [{ id:'trip-preview-line', name, segments, createdAt:0, source:'manual', style:{color:'#4cddbd',width:4} }] : [];
-  if (mode === 'bicycle' || mode === 'pedestrian' || mode === 'auto') return {pins,lines:route?.coordinates?.length ? [{id:'trip-preview-line',name,segments:[route.coordinates],createdAt:0,source:'manual',style:{color:'#4cddbd',width:4} }] : []};
+  const lines: ManualTrack[] = mode === 'line' && segments.length ? [{ id:'trip-preview-line', name, segments, createdAt:0, source:'manual', style }] : [];
+  if (mode === 'bicycle' || mode === 'pedestrian' || mode === 'auto') return {pins,lines:route?.coordinates?.length ? [{id:'trip-preview-line',name,segments:[route.coordinates],createdAt:0,source:'manual',style }] : []};
   return { pins, lines };
 }
 

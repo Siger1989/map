@@ -1,12 +1,29 @@
 import { planRoute } from '../navigation/provider.ts';
 import { coordinate, type PlannedRoute, type RoutePlace } from '../navigation/types.ts';
 import type { Match } from './plan.ts';
+import type { TripMode } from './client.ts';
 
-export async function buildRoad(rows: Match[], mode: 'bicycle'|'pedestrian'|'auto', signal: AbortSignal): Promise<PlannedRoute> {
-  const selected=rows.map(r=>r.options[r.selected]).filter((p):p is RoutePlace=>!!p);
-  if (selected.length!==rows.length || selected.length<2 || !selected.every(p=>coordinate(p.coordinates))) throw new Error('请先选择全部路线地点');
-  const route=await planRoute(selected[0]!,selected.at(-1)!,mode,signal,selected.slice(1,-1));
-  return route;
+type RoadMode = 'bicycle'|'pedestrian'|'auto';
+
+export function isRoad(mode: TripMode): mode is RoadMode {
+  return mode==='bicycle'||mode==='pedestrian'||mode==='auto';
+}
+
+function roadPlaces(rows: Match[]): RoutePlace[] | null {
+  const places=rows.map(row=>row.options[row.selected]);
+  if (places.length<2 || !places.every((p):p is RoutePlace=>!!p && coordinate(p.coordinates))) return null;
+  return places;
+}
+
+export function roadKey(rows: Match[], mode: TripMode): string | null {
+  const places=isRoad(mode) ? roadPlaces(rows) : null;
+  return places ? JSON.stringify([mode, ...places.map(p=>p.coordinates)]) : null;
+}
+
+export async function buildRoad(rows: Match[], mode: RoadMode, signal: AbortSignal): Promise<PlannedRoute> {
+  const places=roadPlaces(rows);
+  if (!places) throw new Error('请先选择全部路线地点');
+  return planRoute(places[0]!,places.at(-1)!,mode,signal,places.slice(1,-1));
 }
 
 export async function climbMetres(route: PlannedRoute, signal: AbortSignal): Promise<number|null> {

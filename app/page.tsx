@@ -464,7 +464,7 @@ export default function Home() {
     },
   };
   const library=useGuideLibrary(annotations.items,tracks.saved,areas.items);
-  const {preview:guidePreview,hidden:hiddenLegacy,owners:guideOwners,shownLegacyLines}=library.layers;
+  const {preview:guidePreview,hidden:hiddenLegacy,owners:guideOwners,shownLegacyLines,legacyLineStyles}=library.layers;
   const selectedGuide = library.guides.find(g => g.id === guideTarget?.id);
   const guidePin = selectedGuide?.preview.pins.find(pin => pin.id === guideTarget?.pinId);
   const snapshotPin = selectedGuide && !selectedGuide.id.startsWith('trip-') ? guidePin : undefined;
@@ -2068,12 +2068,15 @@ export default function Home() {
   const mapTracks = useMemo(() => {
     const base = socialRouteOverlay(routeDisplay.tracks, sharedRoute);
     const lines = guideDrawings.lines;
-    if (!lines.length && !hiddenLegacy.size && !shownLegacyLines.length) return base;
+    if (!lines.length && !hiddenLegacy.size && !shownLegacyLines.length && !legacyLineStyles.size) return base;
     if (!base.visible) return lines.length ? { ...base, visible:true, saved:lines, draft:[], nodes:[], linePoint:null, activeNode:null } : base;
-    const saved = base.saved.filter(t => !hiddenLegacy.has(t.id));
+    const saved = base.saved.filter(t => !hiddenLegacy.has(t.id)).map(track => {
+      const style = legacyLineStyles.get(track.id);
+      return style ? { ...track, style: { ...track.style, ...style } } : track;
+    });
     const restored = shownLegacyLines.filter(line => line.id !== editor.session?.track.id && !saved.some(t => t.id === line.id));
     return { ...base, saved:[...saved, ...restored, ...lines] };
-  }, [routeDisplay.tracks, sharedRoute, guideDrawings.lines, hiddenLegacy, shownLegacyLines, editor.session?.track.id]);
+  }, [routeDisplay.tracks, sharedRoute, guideDrawings.lines, hiddenLegacy, shownLegacyLines, legacyLineStyles, editor.session?.track.id]);
   const mapTracksWithDistances = useMemo(() => mapTracks.visible && guideLegs.labels.length
     ? { ...mapTracks, guideDistances: guideLegs.labels } : mapTracks, [mapTracks, guideLegs.labels]);
   function openGuidePin(guide: Guide, pinId: string, origin: 'map' | 'shelf' | 'comparison' = 'shelf') {

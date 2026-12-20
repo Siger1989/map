@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { BookOpen, ChevronDown, ChevronRight, CircleHelp, Crosshair, Eye, EyeOff, MapPin, Pencil, Route, Share2, Trash2 } from 'lucide-react';
-import type { Guide } from './guides';
+import { guideLineAppearance, type Guide } from './guides';
 import { guideLineLegs, guideMileage, legsMatchStations } from './guideDistances';
+import { GuideLineStyle } from './GuideLineStyle';
 import './guideShelf.css';
 
 const modeLabels = { pins: '标记', line: '示意线', bicycle: '骑行', auto: '驾车', pedestrian: '步行', area: '区域' };
@@ -118,6 +119,15 @@ export function GuideShelf({ guides, query, initial, onLocate, onOpenPin, onUpda
                       lines: current.preview.lines.map(item => item.id === line.id ? { ...item, hidden: !item.hidden } : item),
                     },
                   }))}>{line.hidden ? <EyeOff size={15}/> : <Eye size={15}/>}</button>
+                  <div className="gshelf-route-style">
+                    <GuideLineStyle value={guideLineAppearance(line.style)} onChange={style => patch(guide.id, current => ({
+                      ...current,
+                      preview: {
+                        ...current.preview,
+                        lines: current.preview.lines.map(item => item.id === line.id ? { ...item, style: { ...item.style, ...style } } : item),
+                      },
+                    }))}/>
+                  </div>
                 </div>
                 {legs.length > 0 && <ol className="gshelf-legs" aria-label={name + ' 分段距离'}>
                   {legs.map((leg, legIndex) => {

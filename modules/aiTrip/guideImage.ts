@@ -1,11 +1,14 @@
 import type { Guide } from './guides';
 import type { Coordinate } from '../navigation/types';
-import { guideLineLegs, guideMileage, legsMatchStations } from './guideDistances';
+import { guideLineImageLegs, guideMileage, legsMatchStations } from './guideDistances';
 import type { ShareMapStyle } from '../routeShare/currentMapStyle';
 import { renderGuideBaseMap } from '../routeShare/mapImage';
 import QRCode from 'qrcode';
 import { makeGuideQr } from './guideQr';
 import { layoutGuideCallouts } from './guideCallouts';
+import { layoutGuideMileage } from './guideMileageLayout';
+import { guideLineAppearance } from './guides';
+import { defaultGuideRouteStyle } from './plan';
 
 const W = 1200, H = 1250;
 const ink = '#102c2e', paper = '#fbf9f1', gold = '#ffcb53', teal = '#006b5e';
@@ -82,23 +85,14 @@ async function baseMap(coords:Coordinate[], current:ShareMapStyle|null, signal:A
   }
   return {...schematic(coords),credit:'位置示意图  ·  按实际坐标绘制，未加载底图',fallback:true};
 }
-function drawPins(c:Pen, pins:Pixel[], names:string[], legs:(Pixel & {text:string})[]) {
+function drawPins(c:Pen, pins:Pixel[], names:string[]) {
   font(c,30,true);
   const labels=pins.map((p,i)=>{
     const label=shorten(c,names[i] || '未命名',pins.length>10?126:242);
     return {...p,label,width:Math.ceil(c.measureText(label).width)+90,height:58};
   });
-  font(c,28,true);
-  const badges=legs.map(p=>({...p,width:Math.ceil(c.measureText(p.text).width)+36,height:48}));
-  // Position the arrow callouts and distance badges in the same collision pass.
-  const boxes=layoutGuideCallouts([...labels,...badges],W,H);
-  const pinBoxes=boxes.slice(0,labels.length);
-  const legBoxes=boxes.slice(labels.length);
+  const pinBoxes=layoutGuideCallouts(labels,W,H);
   c.lineJoin='round'; c.lineCap='round';
-  legBoxes.forEach(({fromX,fromY},i)=>{
-    path(c,[{x:fromX,y:fromY},legs[i]]);
-    stroke(c,ink,8);stroke(c,'#8affdf',4);
-  });
   pinBoxes.forEach(({fromX,fromY,tipX,tipY},i)=>{
     const angle=Math.atan2(tipY-fromY,tipX-fromX);
     const wing=(a:number)=>({x:tipX-22*Math.cos(a),y:tipY-22*Math.sin(a)});
@@ -108,11 +102,6 @@ function drawPins(c:Pen, pins:Pixel[], names:string[], legs:(Pixel & {text:strin
     stroke(c,ink,12);stroke(c,gold,6);
     circle(c,pins[i].x,pins[i].y,6);stroke(c,ink,6);stroke(c,'#fff7d9',3);
   });
-  legBoxes.forEach(({left,top},i)=>{
-    const {width,height,text}=badges[i];
-    c.fillStyle=ink;c.beginPath();c.roundRect(left,top,width,height,12);c.fill();stroke(c,'#8affdf',3);
-    c.fillStyle='#a1ffea';font(c,28,true);c.fillText(text,left+18,top+34);
-  });
   pinBoxes.forEach(({left,top},i)=>{
     const {width,height,label}=labels[i];
     c.fillStyle=ink; c.beginPath();c.roundRect(left,top,width,height,16);c.fill();stroke(c,'#f9da83',2);
@@ -120,6 +109,18 @@ function drawPins(c:Pen, pins:Pixel[], names:string[], legs:(Pixel & {text:strin
     c.fillStyle=ink;font(c,25,true); c.textAlign='center';c.fillText(String(i+1),left+30,top+38,38);
     c.textAlign='left';c.fillStyle='#fffdf3';font(c,30,true);c.fillText(label,left+63,top+40);
   });
+  return pinBoxes.map(({left,top,fromX,fromY,tipX,tipY},i)=>({
+    x:pins[i].x, y:pins[i].y,
+    bounds:{left,top,right:left+labels[i].width,bottom:top+labels[i].height},
+    arrow:{start:{x:fromX,y:fromY},end:{x:tipX,y:tipY}},
+  }));
+}
+
+function routeCasing(color:string) {
+  const red=parseInt(color.slice(1,3),16);
+  const green=parseInt(color.slice(3,5),16);
+  const blue=parseInt(color.slice(5,7),16);
+  return .2126*red+.7152*green+.0722*blue < 125 ? '#fffdf3' : ink;
 }
 
 async function guideCode(guide: Guide) {
@@ -148,9 +149,9 @@ export async function renderGuideImage(guide:Guide, current:ShareMapStyle|null, 
   signal.throwIfAborted();
   const pins=guide.preview.pins.filter(p=>p.visible);
   const lines=guide.preview.lines.filter(l=>!l.hidden);
-  const legs=lines.flatMap(line=>guideLineLegs(guide,line)).map(leg=>({
-    ...leg, text:(leg.straight?'直线 ':'')+guideMileage(leg.metres),
-  }));
+  const legs=lines.flatMap((line,lineIndex)=>guideLineImageLegs(guide,line).map(leg=>({
+    ...leg, lineIndex, text:(leg.straight?'直线 ':'')+guideMileage(leg.metres),
+  })));
   const parts=lines.flatMap(l=>l.segments).filter(p=>p.length>1);
   const areas=(guide.preview.areas ?? []).filter(a=>a.visible!==false).map(a=>a.boundary).filter(b=>b.length>2);
   const coords=[...pins.map(p=>p.coordinates),...parts.flat(),...areas.flat(),...legs.map(l=>l.coordinates)];
@@ -161,18 +162,35 @@ export async function renderGuideImage(guide:Guide, current:ShareMapStyle|null, 
     c.lineCap='round';c.lineJoin='round';
     let offset=pins.length;
     const take=(n:number)=>{const list=map.points.slice(offset,offset+n);offset+=n;return list;};
-    const routes=parts.map(part=>take(part.length));
+    const routes=lines.map(line=>{
+      const style=line.style ? guideLineAppearance(line.style) : defaultGuideRouteStyle;
+      // Canvas export uses twice the apparent stroke width of the live map.
+      const width=style.width*2;
+      return line.segments.map(part=>({points:part.length>1?take(part.length):[],color:style.color,width}));
+    });
     for(const area of areas){
       path(c,take(area.length));c.closePath();c.fillStyle='#42e2bb44';c.fill();stroke(c,ink,8);stroke(c,'#67edcf',4);
     }
-    for(const route of routes){
-      path(c,route);stroke(c,'#062a29da',15);
+    for(const {points,color,width} of routes.flat()){
+      if(points.length<2) continue;
+      path(c,points);
       if(guide.mode==='line') c.setLineDash([22,12]);
-      stroke(c,'#70ffe2',8);c.setLineDash([]);
+      stroke(c,routeCasing(color),width+6);stroke(c,color,width);c.setLineDash([]);
     }
     const centres=take(legs.length);
-    drawPins(c,map.points.slice(0,pins.length),pins.map(p=>p.name),
-      legs.map(({text},i)=>({...centres[i],text})));
+    const stations=drawPins(c,map.points.slice(0,pins.length),pins.map(p=>p.name));
+    c.save();
+    font(c,28,true);c.textAlign='center';c.textBaseline='middle';
+    c.strokeStyle=ink;c.fillStyle='#fffdf3';c.lineWidth=7;
+    const labels=layoutGuideMileage(legs.map(({text,lineIndex,span},i)=>({
+      centre:centres[i],routes:routes[lineIndex],span,width:Math.ceil(c.measureText(text).width)+10,height:36,
+    })),stations,W,H);
+    labels.forEach((label,i)=>{
+      if(!label) return;
+      c.save();c.translate(label.x,label.y);c.rotate(label.angle);
+      c.strokeText(legs[i].text,0,0);c.fillText(legs[i].text,0,0);c.restore();
+    });
+    c.restore();
   }
   const qr=await guideCode(guide);
   signal.throwIfAborted();

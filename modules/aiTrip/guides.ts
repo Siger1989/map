@@ -2,10 +2,24 @@ import type { Preview } from './plan.ts';
 
 import type { TripMode } from './client.ts';
 import { coordinate } from '../navigation/types.ts';
+import { normalizeTrackStyle, type TrackStyle } from '../tracks/style.ts';
 export type Guide = { id:string;title:string;body:string;createdAt:number;visible:boolean;mode:TripMode;preview:Preview;pending:{name:string;city:string;note:string}[];stats?:string };
 export type GuideDraft=Pick<Guide,'title'|'body'|'mode'|'preview'|'pending'|'stats'>;
 export const GUIDES_CHANGED='shantu-guides-changed';
 export const GUIDES_KEY='shantu-guides-v1';
+
+export type GuideLineAppearance = Pick<TrackStyle, 'color' | 'width'>;
+
+export function guideLineAppearance(style: TrackStyle | undefined): GuideLineAppearance {
+  const { color, width } = normalizeTrackStyle(style);
+  return { color, width };
+}
+
+export function isGuideLineAppearance(value: unknown): value is GuideLineAppearance {
+  const style = value as Partial<GuideLineAppearance> | null;
+  return typeof style?.color === 'string' && /^#[a-f0-9]{6}$/i.test(style.color) &&
+    typeof style.width === 'number' && style.width >= 0.5 && style.width <= 5 && Number.isInteger(style.width * 2);
+}
 
 const clone=<T>(value:T):T=>JSON.parse(JSON.stringify(value)) as T;
 function freshId(){return `guide-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;}
@@ -37,7 +51,7 @@ function isGuide(v:unknown):v is Guide {
 function semantic(draft:GuideDraft):string{
   const {title,body,mode,preview,pending,stats}=draft;
   return JSON.stringify({title,body,mode,preview,pending,stats},(key,value)=>
-    ['id','createdAt','updatedAt','visible','hidden'].includes(key)?undefined:value);
+    ['id','createdAt','updatedAt','visible','hidden','style'].includes(key)?undefined:value);
 }
 function withUniqueIds(draft:GuideDraft):GuideDraft {
   const copy=clone(draft);
@@ -52,11 +66,30 @@ export function loadGuides(storage:Storage=localStorage,strict=false):Guide[]{
   return result.items;
 }
 export function saveGuide(draft:GuideDraft,storage:Storage=localStorage):Guide{
+  return storeGuide(draft, storage, false);
+}
+export function saveGuideDraft(draft:GuideDraft,storage:Storage=localStorage):Guide{
+  return storeGuide(draft, storage, true);
+}
+function storeGuide(draft: GuideDraft, storage: Storage, applyAppearance: boolean): Guide {
   const current=read(storage);if(!current.valid)throw new Error('攻略收藏数据损坏，已保护原数据');
   const key=semantic(draft);
   const old=current.items.find(g=>semantic(g)===key);
   if(old){
-    if(!old.visible){old.visible=true;storage.setItem(GUIDES_KEY,JSON.stringify(current.items));changed();}
+    let modified = !old.visible;
+    old.visible = true;
+    if (applyAppearance) {
+      old.preview.lines = old.preview.lines.map((line, index) => {
+        const draftStyle = draft.preview.lines[index]?.style;
+        if (!draftStyle) return line;
+        const style = guideLineAppearance(draftStyle);
+        const prior = guideLineAppearance(line.style);
+        if (style.color === prior.color && style.width === prior.width) return line;
+        modified = true;
+        return { ...line, style: { ...line.style, ...style } };
+      });
+    }
+    if (modified) {storage.setItem(GUIDES_KEY,JSON.stringify(current.items));changed();}
     return clone(old);
   }
   const copy=withUniqueIds(draft);

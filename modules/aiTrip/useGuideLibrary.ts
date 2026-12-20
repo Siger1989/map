@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { GUIDES_CHANGED, GUIDES_KEY, loadGuides, updateGuide, type Guide } from './guides';
+import { GUIDES_CHANGED, GUIDES_KEY, isGuideLineAppearance, loadGuides, updateGuide, type Guide } from './guides';
 import { guideLayers, legacyGuidePref, oldGuides, type LegacyPrefs } from './guideLayers';
 import type { Preview } from './plan';
 
@@ -11,6 +11,10 @@ function readOld():LegacyPrefs{
     if(!p || typeof p!=='object' || (p.hidden && !Array.isArray(p.hidden)) || (p.title && typeof p.title!=='string'))throw new Error('旧版攻略状态读取失败');
     if (p.lineHidden !== undefined && (!p.lineHidden || typeof p.lineHidden !== 'object' ||
       Array.isArray(p.lineHidden) || Object.values(p.lineHidden).some(value => typeof value !== 'boolean'))) {
+      throw new Error('旧版攻略状态读取失败');
+    }
+    if (p.lineStyles !== undefined && (!p.lineStyles || typeof p.lineStyles !== 'object' ||
+      Array.isArray(p.lineStyles) || !Object.values(p.lineStyles).every(isGuideLineAppearance))) {
       throw new Error('旧版攻略状态读取失败');
     }
   }

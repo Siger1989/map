@@ -1,23 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { ArrowUp, ChevronDown, MapPinned, Settings2, Sparkles, X } from 'lucide-react';
 import { GEMINI_CHAT, tripBridge, requestTrip, listTripModels, type TripAnswer, type TripChatMessage, type TripConfig, type TripMode } from './client';
-import { saveGuide, type Guide } from './guides';
-import { emptyPreview, previewOf, type Match, type Preview } from './plan';
+import { saveGuideDraft, type Guide } from './guides';
+import { defaultGuideRouteStyle, emptyPreview, previewOf, type GuideRouteStyle, type Match, type Preview } from './plan';
 import { locateTrip } from './lookup';
 import { getAutoOrigin, needsOrigin } from './autoOrigin';
 import type { PositionFix } from '../position/types';
 import { formatDistance, formatDuration, type PlannedRoute } from '../navigation/types';
 import { MARKER_ICONS, type MarkerIconId } from '../annotations/icons';
-import { buildRoad,climbMetres } from './road';
+import { buildRoad,climbMetres,isRoad,roadKey } from './road';
+import { explicitTripMode } from './routeIntent';
+import { GuideLineStyle } from './GuideLineStyle';
 import { extractUrl } from './article';
 import { selectedContext } from './context';
 import { TripMaterials, blankMaterials } from './TripMaterials';
 import './chat.css';
 
 const modes:Record<TripMode,string>={pins:'只标点',line:'示意线',area:'画区域',bicycle:'骑行',pedestrian:'步行',auto:'驾车'};
-function isRoad(mode:TripMode):mode is 'bicycle'|'pedestrian'|'auto' {
-  return mode==='bicycle'||mode==='pedestrian'||mode==='auto';
-}
 
 const providers = [
   {label:'OpenAI',baseUrl:'https://api.openai.com/v1',model:'gpt-4.1-mini'},
@@ -129,6 +128,11 @@ export function TripChat({onPreview,onOpenGuide,onViewGuide,savedGuides,onClose,
   const [activeStop,setActiveStop]=useState<string|null>(null);
   const [editing,setEditing]=useState(false);
   const [mode,setMode]=useState<TripMode>('line');
+  const [draftStyle,setLineStyle]=useState(defaultGuideRouteStyle);
+  const [autoRoad,setAutoRoad]=useState(()=>{
+    try {return localStorage.getItem('trip-auto-road')!=='off';} catch {return true;}
+  });
+  const attemptedRoad=useRef<string|null>(null);
   const [road,setRoad]=useState<PlannedRoute|null>(null);
   const [ascent,setAscent]=useState<number|null>(null);
 
@@ -146,7 +150,14 @@ export function TripChat({onPreview,onOpenGuide,onViewGuide,savedGuides,onClose,
   const [guideBody,setGuideBody]=useState('');
   const request = useRef<AbortController|null>(null);
   const scroll = useRef<HTMLDivElement>(null);
-  const preview = previewOf(rows,mode,road);
+  // The shelf can edit the saved line while the chat is folded.
+  const lineStyle = stored?.preview.lines[0]?.style ?? draftStyle;
+  function resumeDraft(style: GuideRouteStyle = lineStyle) {
+    setLineStyle(style);
+    setSavedId('');
+  }
+  const preview = previewOf(rows,mode,road,lineStyle);
+  const routeKey=roadKey(rows,mode);
   const count = preview.pins.length;
 
   useEffect(() => () => {request.current?.abort();modelRequest.current?.abort();},[]);
@@ -170,7 +181,7 @@ export function TripChat({onPreview,onOpenGuide,onViewGuide,savedGuides,onClose,
     setBusy('');
   }
   function reset() {
-    cancel(); setMaterials(blankMaterials);setEditing(false);setMode('line');setRoad(null);setAscent(null);setRows([]); setMessages([]);setGuideBody(''); setText(''); setSavedId(''); setStatus('');
+    cancel(); attemptedRoad.current=null;setLineStyle(defaultGuideRouteStyle);setMaterials(blankMaterials);setEditing(false);setMode('line');setRoad(null);setAscent(null);setRows([]); setMessages([]);setGuideBody(''); setText(''); setSavedId(''); setStatus('');
     onPreview(emptyPreview,false);
   }
   const defaults = provider===4 ? geminiPresets : [providers[provider]!.model];
@@ -206,9 +217,19 @@ export function TripChat({onPreview,onOpenGuide,onViewGuide,savedGuides,onClose,
     }
   }
   function update(next:Match[],focus=true,nextMode:TripMode=mode,keepRoad=false) {
-    setRows(next); setSavedId('');setStatus('');setMode(nextMode);
-    if(!keepRoad){setRoad(null);setAscent(null);}
-    onPreview(previewOf(next,nextMode,keepRoad?road:null),focus);
+    setRows(next); resumeDraft();setStatus('');setMode(nextMode);
+    if(!keepRoad){attemptedRoad.current=null;setRoad(null);setAscent(null);}
+    onPreview(previewOf(next,nextMode,keepRoad?road:null,lineStyle),focus);
+  }
+  function changeLineStyle(style:GuideRouteStyle) {
+    resumeDraft(style);
+    onPreview(previewOf(rows,mode,road,style),false);
+  }
+  function toggleAutomaticRoad() {
+    const enabled=!autoRoad;
+    if(enabled)attemptedRoad.current=null;
+    setAutoRoad(enabled);
+    try {localStorage.setItem('trip-auto-road',enabled?'on':'off');} catch { /* session only */ }
   }
   function changeStop(index:number,patch:Partial<Match>) {
     update(rows.map((r,i)=>index===i?{...r,...patch}:r),false,mode,true);
@@ -219,23 +240,31 @@ export function TripChat({onPreview,onOpenGuide,onViewGuide,savedGuides,onClose,
     update(next);
   }
   async function calculateRoad() {
-    if(!isRoad(mode)||request.current)return;
+    if(!isRoad(mode)||!routeKey||request.current)return;
+    attemptedRoad.current=routeKey;
     const c=new AbortController(); request.current=c;
     setBusy('正在按道路规划'+modes[mode]+'路线…');setStatus('');
     try {
       const result=await buildRoad(rows,mode,c.signal);
-      c.signal.throwIfAborted();setRoad(result);setSavedId('');setAscent(null);
-      onPreview(previewOf(rows,mode,result),true);
+      c.signal.throwIfAborted();setRoad(result);resumeDraft();setAscent(null);
+      onPreview(previewOf(rows,mode,result,lineStyle),true);
     } catch {
-      if(!c.signal.aborted)setStatus('规划失败，请检查地点、路网覆盖或网络。没有用直线代替道路。');
+      if(!c.signal.aborted){
+        setFolded(false);
+        setStatus('规划失败，请检查地点、路网覆盖或网络。已核对站点仍保留。');
+      }
     } finally { if(request.current===c){request.current=null;setBusy('');} }
   }
+  const calculateAutomaticRoad=useEffectEvent(calculateRoad);
+  useEffect(()=>{
+    if(autoRoad && !busy && !road && routeKey && attemptedRoad.current!==routeKey) void calculateAutomaticRoad();
+  },[autoRoad,busy,road,routeKey]);
   async function calculateAscent() {
     if(!road||request.current)return;
     const c=new AbortController();request.current=c;setBusy('正在估算爬升…');setStatus('');
     try {
       const metres=await climbMetres(road,c.signal);
-      if(!c.signal.aborted){setAscent(metres);if(metres!=null)setSavedId('');if(metres==null)setStatus('海拔数据不可用，暂时无法估算爬升。');}
+      if(!c.signal.aborted){setAscent(metres);if(metres!=null)resumeDraft();if(metres==null)setStatus('海拔数据不可用，暂时无法估算爬升。');}
     } catch {if(!c.signal.aborted)setStatus('暂时无法估算爬升。');}
     finally{if(request.current===c){request.current=null;setBusy('');}}
   }
@@ -278,16 +307,17 @@ export function TripChat({onPreview,onOpenGuide,onViewGuide,savedGuides,onClose,
       if(!sample)setMaterials({...materials,article:'',image:'',url:''});
       setMessages([...history,{role:'assistant',content:answer.reply,answer}]);
       if(!answer.stops.length && !rows.length){setGuideBody(answer.reply);setSavedId('');}
+      const requestedMode=sample?'line':explicitTripMode(prompt);
       if (answer.stops.length) {
         setBusy('正在核对 ' + answer.stops.length + ' 个地点…');
-        const nextMode:TripMode=sample?'line':answer.mode||(/骑行|自行车/.test(prompt)?'bicycle':/徒步|步行/.test(prompt)?'pedestrian':mode);
+        const nextMode=requestedMode ?? answer.mode ?? mode;
         const stops=[...answer.stops];
         if(!sample && extras.origin && isRoad(nextMode) && needsOrigin(prompt) &&
           !/^(当前位置|我的位置|当前定位|出发位置)$/.test(stops[0]!.name) && stops.length<8) {
           stops.unshift({name:'当前位置',city:stops[0]!.city,note:'出发点',icon:'flag'});
         }
         setGuideBody(answer.reply);
-        setRows([]);setSavedId('');setRoad(null);setAscent(null);
+        setRows([]);resumeDraft();setRoad(null);setAscent(null);
         onPreview(emptyPreview,false);
         let lastCount=0;
         const matches=await locateTrip(stops,controller.signal,sample,sample?{}:extras,partial=>{
@@ -309,6 +339,9 @@ export function TripChat({onPreview,onOpenGuide,onViewGuide,savedGuides,onClose,
           setFolded(false);
           setStatus('未核实到具体地点，地图暂未标点。请核对候选或补充城市和地点全名。');
         }
+      } else if(rows.length && requestedMode && requestedMode!==mode){
+        update(rows,true,requestedMode);
+        if(isRoad(requestedMode) && roadKey(rows,requestedMode))setFolded(true);
       } else if(/攻略|规划|路线|标点|标记|画线|行程|打卡/.test(prompt)){
         setStatus('本次回复没有可标记的站点，地图未更新。请补充目的地或要求列出具体站点。');
       }
@@ -327,7 +360,7 @@ export function TripChat({onPreview,onOpenGuide,onViewGuide,savedGuides,onClose,
     try {
       const names=rows.map(r=>r.name).filter(name=>name!=='当前位置');
       const title=(names.length?names.join(' → '):guideBody.split('\n')[0]||'我的攻略').slice(0,60);
-      const guide=saveGuide({title,body:guideBody,mode,preview,
+      const guide=saveGuideDraft({title,body:guideBody,mode,preview,
         pending:rows.filter(row=>row.selected<0).map(({name,city,note})=>({name,city,note})),
         ...(road?{stats:formatDistance(road.distance)+' · 预计 '+formatDuration(road.duration)+(ascent!==null?' · 爬升约 '+Math.round(ascent)+' 米':'')}:{})});
       setSavedId(guide.id);
@@ -344,6 +377,7 @@ export function TripChat({onPreview,onOpenGuide,onViewGuide,savedGuides,onClose,
   if (folded) return <div className="trip-return" data-map-ui onPointerDown={e=>e.stopPropagation()}>
     <button type="button" onClick={()=>setFolded(false)}><Sparkles size={16}/> 返回攻略
       {count>0?' · 已标 '+count+' 站':''}{busy?' · 处理中':count<rows.length?' · 待核对 '+(rows.length-count):saved?' · 已收藏':''}</button>
+    {busy&&<button type="button" onClick={cancel}>停止</button>}
     {saved&&onOpenGuide&&<button className="trip-collect" onClick={()=>onOpenGuide(savedId)}>查看攻略</button>}
     {count>0&&!saved&&!busy&&<button className="trip-collect" onClick={save}>收藏攻略</button>}
   </div>;
@@ -467,11 +501,12 @@ export function TripChat({onPreview,onOpenGuide,onViewGuide,savedGuides,onClose,
           <label>绘制方式<select aria-label="绘制方式" disabled={!!busy} value={mode} onChange={e=>update(rows,true,e.target.value as TripMode)}>
             {Object.entries(modes).map(([k,v])=><option key={k} value={k}>{v}</option>)}
           </select></label>
+          {(mode==='line'||isRoad(mode))&&<GuideLineStyle value={lineStyle} onChange={changeLineStyle} disabled={!!busy}/>}
           {mode==='line'&&<small>直线示意不能用于导航。未定位的地点会断开连线。</small>}
           {mode==='area'&&!preview.areas?.length&&<small>需要至少三个已核对且不共线的地点。请按边界顺序排列，避免交叉。</small>}
           {isRoad(mode)&&<>
-            <small>请确认全部站点。规划可能把途经点交给当前路网服务。仅在点“估算爬升”时才向 Open-Elevation 发送路线采样点。</small>
-            <button disabled={count!==rows.length||count<2||!!busy} onClick={()=>void calculateRoad()}>{road?'重新规划':'按道路规划'}{modes[mode]}路线</button>
+            <small>{count<rows.length ? '请先核对所有站点。' : ''}联网规划会向路网服务发送站点。点“估算爬升”才会向 Open-Elevation 发送采样点。</small>
+            <button disabled={!routeKey||!!busy} onClick={()=>void calculateRoad()}>{road?'重新规划':'按道路规划'}{modes[mode]}路线</button>
             {road&&<><strong>{formatDistance(road.distance)} · 预计 {formatDuration(road.duration)}{ascent!==null?' · 爬升约 '+Math.round(ascent)+' 米':''}</strong>
               <button disabled={!!busy} onClick={()=>void calculateAscent()}>估算爬升</button></>}
           </>}
@@ -490,6 +525,9 @@ export function TripChat({onPreview,onOpenGuide,onViewGuide,savedGuides,onClose,
         onClick={()=>{setAutomatic(!automatic);try{localStorage.setItem('trip-auto-origin',automatic?'off':'on');}catch{ /* session only */ }}}>
         {automatic?'按需自动定位 · 开':'自动定位 · 关'}{automatic&&<small>本地出行时将位置发给地图和 AI</small>}
       </button>}
+      <button className="trip-auto" role="switch" aria-label="自动规划道路" aria-checked={autoRoad} disabled={!!busy} onClick={toggleAutomaticRoad}>
+        {autoRoad?'自动规划道路 · 开':'自动规划道路 · 关'}{autoRoad&&<small>站点就绪后将途经点发给路网服务</small>}
+      </button>
       {hasMaterials&&<small className="trip-attached">发送至 {providers[provider]?.label} · {[materials.extras.origin&&'位置',materials.extras.weather&&'天气',materials.extras.references?.length&&'参考点',materials.article&&'正文',materials.image&&'截图'].filter(Boolean).join('、')} · 点资料可移除</small>}
       <div className="trip-compose">
         <button aria-label="行程资料" disabled={!!busy} onClick={()=>{setStatus('');setEditing(true);}}>资料</button>

@@ -75,20 +75,21 @@ function roadAnchors(path: Path, stops: Coordinate[], knownEndpoints: boolean, s
 }
 
 type GuideLine = Preview['lines'][number];
+type LegSpan = { partIndex: number; from: number; to: number };
+type MeasuredLeg = GuideLeg & { key: string; span?: LegSpan };
 
-function lineLegs(guide: DistanceGuide, line: GuideLine): (GuideLeg & { key: string })[] {
+function lineLegs(guide: DistanceGuide, line: GuideLine, includeSpans = false): MeasuredLeg[] {
   const stored = line.guideLegs;
-  if (Array.isArray(stored) && stored.length && stored.every(leg =>
+  const exact = Array.isArray(stored) && stored.length && stored.every(leg =>
     leg && coordinate(leg.coordinates) && Number.isFinite(leg.metres) &&
     leg.metres >= SAME_POSITION_METRES && typeof leg.straight === 'boolean',
-  )) {
-    return stored.map((leg, index) => ({ ...leg, key: `stored:${index}` }));
-  }
-  if (!Array.isArray(line.segments)) return [];
+  ) ? stored.map((leg, index) => ({ ...leg, key: `stored:${index}` })) : undefined;
+  if (exact && !includeSpans) return exact;
+  if (!Array.isArray(line.segments)) return exact ?? [];
   const legacy = guide.id.startsWith('trip-');
   const stops = guide.preview.pins.map(pin => pin.coordinates).filter(coordinate);
   const schematic = legacy ? line.name?.startsWith('攻略示意线') === true : guide.mode === 'line';
-  const legs: (GuideLeg & { key: string })[] = [];
+  const legs: MeasuredLeg[] = [];
 
   for (const [partIndex, points] of line.segments.entries()) {
     if (!Array.isArray(points) || points.length < 2 || !points.every(coordinate)) continue;
@@ -98,6 +99,13 @@ function lineLegs(guide: DistanceGuide, line: GuideLine): (GuideLeg & { key: str
     const anchors = schematic ? path.cumulative : roadAnchors(
       path, stops, !legacy && line.segments.length === 1, legacy ? LEGACY_SNAP_METRES : SNAP_METRES,
     );
+    let vertex = 1;
+    const vertexOffset = (distance: number) => {
+      while (vertex < points.length - 1 && path.cumulative[vertex] < distance) vertex++;
+      const from = path.cumulative[vertex - 1];
+      const length = path.cumulative[vertex] - from;
+      return vertex - 1 + (length > 0 ? (distance - from) / length : 0);
+    };
     for (let index = 1; index < anchors.length; index++) {
       const start = anchors[index - 1];
       const metres = anchors[index] - start;
@@ -107,10 +115,22 @@ function lineLegs(guide: DistanceGuide, line: GuideLine): (GuideLeg & { key: str
         coordinates: pointAt(path, start + metres / 2),
         metres,
         straight: schematic,
+        ...(includeSpans && { span: { partIndex, from: vertexOffset(start), to: vertexOffset(anchors[index]) } }),
       });
     }
   }
-  return legs;
+  if (!exact) return legs;
+  // Imported geometry can be simplified. Keep the original measurements and
+  // use derived spans only when their order and midpoints still correspond.
+  return exact.map((leg, index) => ({
+    ...leg,
+    span: exact.length === legs.length && metresBetween(leg.coordinates, legs[index].coordinates) <= LEGACY_SNAP_METRES
+      ? legs[index].span : undefined,
+  }));
+}
+
+export function guideLineImageLegs(guide: DistanceGuide, line: GuideLine) {
+  return lineLegs(guide, line, true);
 }
 
 export function guideLineLegs(guide: DistanceGuide, line: GuideLine): GuideLeg[] {

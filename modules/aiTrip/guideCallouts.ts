@@ -1,7 +1,7 @@
 type Point = { x: number; y: number };
 type Pin = Point & { width: number; height: number };
 type Callout = { left: number; top: number; fromX: number; fromY: number; tipX: number; tipY: number };
-type Rectangle = { left: number; top: number; right: number; bottom: number };
+export type Rectangle = { left: number; top: number; right: number; bottom: number };
 type Segment = { start: Point; end: Point };
 type Candidate = { bounds: Rectangle; arrow: Segment; score: number; blocked: boolean };
 
@@ -57,7 +57,7 @@ function labelArrow(pin: Pin, rect: Rectangle): Segment {
   return { start, end };
 }
 
-function crossesRect(segment: Segment, rect: Rectangle): boolean {
+export function crossesRect(segment: Segment, rect: Rectangle): boolean {
   const { start, end } = segment;
   const dx = end.x - start.x;
   const dy = end.y - start.y;

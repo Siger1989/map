@@ -136,6 +136,12 @@
 
 .gshelf-route > svg { color: var(--ui-accent, #ffca53); }
 
+.gshelf-route-style {
+  grid-column: 1 / -1;
+  margin-block: -4px 4px;
+  margin-inline: 4px;
+}
+
 .gshelf-route-name {
   overflow: hidden;
   text-overflow: ellipsis;

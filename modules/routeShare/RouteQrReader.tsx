@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { saveGuide, type Guide } from '../aiTrip/guides';
-import { GUIDE_QR_PREFIX, makeGuideQr, readGuideQr } from '../aiTrip/guideQr';
+import { GUIDE_QR_PREFIX, readGuideQr } from '../aiTrip/guideQr';
 import { useRouteDialogFocus } from '../tracks/useRouteDialogFocus';
 import { X } from 'lucide-react';
 import { QrCamera } from '../mapSources/QrCamera';
@@ -13,7 +13,7 @@ import type { ManualTrack } from '../tracks/drawing';
 import '../mapSources/mapSources.css';
 import './routeShare.css';
 function parseCode(text: string) {
-  return text.startsWith(GUIDE_QR_PREFIX) ? {...readGuideQr(text), text} : readRouteQr(text);
+  return text.startsWith(GUIDE_QR_PREFIX) ? readGuideQr(text) : readRouteQr(text);
 }
 
 export function RouteQrReader({
@@ -58,13 +58,7 @@ export function RouteQrReader({
   const load = () => {
     try {
       if (guide) {
-        // Older guides and uncompressed originals have different local metadata.
-        // Compare their share payloads before creating a second, lossy copy.
-        const original = guides.find(item => {
-          if (item.mode !== guide.draft.mode || item.title !== guide.draft.title) return false;
-          try { return makeGuideQr(item).text === guide.text; }
-          catch { return false; }
-        });
+        const original = guides.find(guide.matchesGuide);
         onGuideLoaded(original ?? saveGuide(guide.draft));
         return;
       }

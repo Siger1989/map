@@ -1,0 +1,78 @@
+.guide-line-style {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  color: var(--ui-muted, #c2ccc9);
+  font-size: 12px;
+}
+
+.guide-line-style .guide-line-style-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.guide-line-style .guide-line-style-control[role='group'] { gap: 2px; }
+
+.guide-line-style .guide-line-style-swatch {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 34px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-control, 8px);
+  background: transparent;
+  cursor: pointer;
+}
+
+.guide-line-style .guide-line-style-swatch span {
+  width: 20px;
+  height: 16px;
+  border-radius: 4px;
+}
+
+.guide-line-style .guide-line-style-swatch[aria-pressed='true'] {
+  border-color: var(--ui-ink, var(--ui-text, #faf8ef));
+  background: var(--ui-field, #ffffff0b);
+}
+
+.guide-line-style input[type='color'],
+.guide-line-style .guide-line-style-control select {
+  box-sizing: border-box;
+  height: 36px;
+  margin: 0;
+  border: 1px solid var(--ui-line, #ffffff26);
+  border-radius: var(--ui-radius-control, 8px);
+  background: var(--ui-field, #ffffff0b);
+  color: var(--ui-ink, var(--ui-text, #faf8ef));
+  font: inherit;
+  cursor: pointer;
+}
+
+.guide-line-style .guide-line-style-custom { position: relative; display: inline-flex; }
+
+.guide-line-style .guide-line-style-custom svg {
+  position: absolute;
+  inset-inline-end: 5px;
+  inset-block-start: 12px;
+  pointer-events: none;
+}
+
+.guide-line-style .guide-line-style-custom input[type='color'] {
+  width: 44px;
+  min-width: 44px;
+  padding: 4px 20px 4px 4px;
+}
+
+.guide-line-style input[type='color']::-webkit-color-swatch-wrapper { padding: 0; }
+.guide-line-style input[type='color']::-webkit-color-swatch { border: 0; border-radius: 4px; }
+.guide-line-style input[type='color']::-moz-color-swatch { border: 0; border-radius: 4px; }
+.guide-line-style .guide-line-style-control select { width: auto; min-width: 62px; padding: 0 4px; }
+.guide-line-style select option { color: var(--ui-ink, #faf8ef); background: var(--ui-panel, #192122); }
+.guide-line-style .guide-line-style-swatch:disabled, .guide-line-style input:disabled, .guide-line-style select:disabled { cursor: default; opacity: .55; }
+.guide-line-style .guide-line-style-swatch:focus-visible, .guide-line-style input:focus-visible, .guide-line-style select:focus-visible { outline: 2px solid var(--ui-accent, #ffca53); outline-offset: -2px; }
