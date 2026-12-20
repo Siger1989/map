@@ -592,7 +592,7 @@ export default function Home() {
   };
   const areaOverlay = useMemo(
     () => ({
-      items: areas.items,
+      items: tripPreview.areas?.length ? [...areas.items,...tripPreview.areas] : areas.items,
       selected: areas.selected,
       draft: areas.draft,
       preview:
@@ -604,7 +604,7 @@ export default function Home() {
             }
           : null,
     }),
-    [areas.items, areas.selected, areas.draft, featureMove],
+    [areas.items, areas.selected, areas.draft, featureMove, tripPreview.areas],
   );
   const [sectionListOpen, setSectionListOpen] = useState(false);
   const {
@@ -4006,12 +4006,14 @@ export default function Home() {
           </Suspense>
         </SpringPresence>
         {tripChatOpen && <TripChat
+          fix={displayedFix?.provider==='ip' ? null : displayedFix}
+          locate={() => position.locate()}
           onPreview={(preview, focus) => {
             setTripPreview(preview);
             if (!focus || !preview.pins.length) return;
             userBrowse();
             follow.pause();
-            const points = preview.pins.map(p => p.coordinates);
+            const points = [...preview.pins.map(p => p.coordinates), ...preview.lines.flatMap(line=>line.segments.flat())];
             if (points.length === 1) map.current?.focusPoint(points[0]!);
             else map.current?.fitCollection(points, {top:115, bottom:112, left:72, right:90});
           }}

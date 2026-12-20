@@ -13,9 +13,9 @@ test('AI chat keeps follow-up context, previews sourced points and does not expo
     entryPoints:['modules/aiTrip/TripChat.tsx'],outdir:'.openai/trip-ui-test',
     bundle:true,format:'esm',platform:'node',packages:'external',jsx:'automatic',
     plugins:[{name:'local-trip-candidates',setup(api){
-      api.onResolve({filter:/navigation\/provider$/},()=>({path:'provider',namespace:'trip'}));
+      api.onResolve({filter:/navigation\/provider(?:\.ts)?$/},()=>({path:'provider',namespace:'trip'}));
       api.onLoad({filter:/.*/,namespace:'trip'},()=>({contents:
-        "export const searchPlacesDetailed=async (name)=>({places:[{name,detail:'昆明市',precision:'poi',coordinates:[name==='甲公园'?102.71:102.73,25.04]}]});"}));
+        "export const planRoute=async (a,b,mode)=>({coordinates:[a.coordinates,b.coordinates],distance:3000,duration:900,mode});export const searchPlacesDetailed=async (name)=>({places:[{name,detail:'昆明市',precision:'poi',coordinates:[name==='甲公园'?102.71:102.73,25.04]}]});"}));
     }}],
   });
   const React=await import('react');
@@ -24,8 +24,14 @@ test('AI chat keeps follow-up context, previews sourced points and does not expo
   const root=createRoot(document.getElementById('root'));
   const calls=[];
   let preview;
+  let articleCalls=0;
+  const contextRequests=[];
+  const fix={coordinates:[102.71,25.05],timestamp:Date.now(),accuracy:8};
   let proxy={mode:'auto',address:'',detected:'127.0.0.1:7890'};
   window.GuanyunNative={
+    tripArticleStart(id,url){articleCalls++;assert.equal(url,'https://example.invalid/guide');return true;},
+    tripArticleResult(){return '测试文章，推荐桥头休息。';},
+    tripArticleCancel(){},
     tripAiProxyInfo:()=>JSON.stringify(proxy),
     tripAiProxySave(mode,address){proxy={...proxy,mode,address};return true;},
     tripAiStart(id,url,key,body){
@@ -42,6 +48,12 @@ test('AI chat keeps follow-up context, previews sourced points and does not expo
     tripAiCancel(){}
   };
   t.mock.method(globalThis,'fetch',async path=>{
+    if(String(path).startsWith('https:')) {
+      contextRequests.push(String(path));
+      if(path.includes('/reverse'))return Response.json({features:[{properties:{city:'昆明'}}]});
+      if(path.includes('/elevation'))return Response.json({elevation:[1910]});
+      if(path.includes('/forecast'))return Response.json({daily:{time:['2026-12-21'],temperature_2m_min:[9],temperature_2m_max:[18],precipitation_probability_max:[20],wind_speed_10m_max:[11]}});
+    }
     assert.equal(path,'/poi-osm/yunnan.tsv');
     return new Response('');
   });
@@ -51,7 +63,7 @@ test('AI chat keeps follow-up context, previews sourced points and does not expo
     e[Object.keys(e).find(k=>k.startsWith('__reactProps$'))].onChange({target:{value}});
   });
   const click=async s=>React.act(async()=>pick(s).click());
-  await React.act(async()=>root.render(React.createElement(TripChat,{onPreview:p=>{preview=p;},onClose(){},onSave(){}})));
+  await React.act(async()=>root.render(React.createElement(TripChat,{fix,onPreview:p=>{preview=p;},onClose(){},onSave(){}})));
   await click('[aria-label="服务设置"]');
   assert.match(document.body.textContent,/AI 网络代理/);
   assert.match(document.body.textContent,/127\.0\.0\.1:7890/);
@@ -70,17 +82,52 @@ test('AI chat keeps follow-up context, previews sourced points and does not expo
   assert.match(pick('[aria-label="模型"]').textContent,/test-model/);
   await change('input[type=password]','example-only');
   await click('[aria-label="返回对话"]');
-  await change('textarea','昆明看公园喝茶');
+  await change('[aria-label="攻略消息"]','昆明看公园喝茶');
   await click('[aria-label="发送消息"]');
   assert.equal(preview.pins.length,2);
   assert.equal(preview.lines.length,1);
-  await change('textarea','不喝茶了');
+  await change('[aria-label="备注甲公园"]','晨骑前补水');
+  assert.equal(preview.pins[0].note,'晨骑前补水');
+  await change('[aria-label="绘制方式"]','bicycle');
+  assert.equal(preview.lines.length,0);
+  await click('.trip-stops > button');
+  assert.equal(preview.lines.length,1);
+  assert.match(preview.lines[0].name,/骑行/);
+  await change('[aria-label="攻略消息"]','不喝茶了');
   await click('[aria-label="发送消息"]');
   assert.equal(calls.length,2);
+  assert.match(calls[1].messages.at(-1).content,/晨骑前补水/);
   assert.deepEqual(calls[1].messages.map(m=>m.role),['system','user','assistant','user']);
   assert.equal(preview.pins.length,1);
   assert.equal(preview.lines.length,0);
   assert.ok(!document.body.textContent.includes('example-only'));
+  assert.equal(contextRequests.length,0);
+  await change('[aria-label="攻略消息"]','根据我的定位规划骑行');
+  await click('[aria-label="发送消息"]');
+  assert.equal(calls.length,2);
+  assert.equal(contextRequests.length,0);
+  await click('.trip-context-actions button');
+  assert.equal(contextRequests.length,2);
+  await click('.trip-context-actions button:nth-child(2)');
+  assert.equal(contextRequests.length,3);
+  assert.match(document.body.textContent,/1910/);
+  assert.match(document.body.textContent,/Open-Meteo/);
+  await click('.trip-done');
+  await change('[aria-label="攻略消息"]','从当前位置骑行，参考 https://example.invalid/guide');
+  await click('[aria-label="发送消息"]');
+  assert.equal(articleCalls,0);
+  await click('.trip-materials .trip-compose button');
+  assert.equal(articleCalls,1);
+  assert.equal(calls.length,2);
+  await click('.trip-done');
+  await click('[aria-label="发送消息"]');
+  assert.equal(calls.length,3);
+  assert.match(calls[2].messages.at(-1).content,/桥头休息/);
+  assert.match(calls[2].messages.at(-1).content,/102.71000/);
+  assert.ok(!calls[2].messages.at(-1).content.includes('https://example.invalid/guide'));
+  assert.equal(preview.pins[0].name,'当前位置');
+  assert.deepEqual(preview.pins[0].coordinates,fix.coordinates);
+  assert.equal(preview.lines.length,0);
   await click('[aria-label="服务设置"]');
   await change('select','1');
   assert.equal(proxy.mode,'proxy');

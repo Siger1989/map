@@ -52,7 +52,7 @@ final class TripAiTransport {
     static boolean valid(String url, String key, String body) {
         if (url == null || key == null || body == null || key.isEmpty()
             || key.indexOf('\r') >= 0 || key.indexOf('\n') >= 0
-            || body.getBytes(StandardCharsets.UTF_8).length > 32768) return false;
+            || body.getBytes(StandardCharsets.UTF_8).length > (body.contains("data:image/jpeg;base64,") ? 1320000 : 64000)) return false;
         try {
             java.net.URI uri = new java.net.URI(url);
             return "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null

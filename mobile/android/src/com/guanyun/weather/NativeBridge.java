@@ -16,6 +16,7 @@ final class NativeBridge {
     private String pending;
     private final DevicePlaceSearch devicePlaces;
     private final TripAiProxy tripProxy;
+    private final TripArticle tripArticle;
     private final TripAiTransport tripAi;
     private final TripGeminiVault gemini;
     private static final String GEMINI_CHAT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
@@ -35,9 +36,16 @@ final class NativeBridge {
     final CompassSensor compass;
     final MotionSensor motion;
     final ArchiveOutput archive;
-    NativeBridge(MainActivity activity,AppFiles files) { this.activity=activity;this.files=files;this.devicePlaces=new DevicePlaceSearch(activity);this.tripProxy=new TripAiProxy(activity);this.tripAi=new TripAiTransport(activity::trustedForeground,tripProxy::open);this.gemini=new TripGeminiVault(activity);this.position=new ForegroundLocation(activity);this.compass=new CompassSensor(activity);this.motion=new MotionSensor(activity);this.archive=new ArchiveOutput(activity,files); }
+    NativeBridge(MainActivity activity,AppFiles files) { this.activity=activity;this.files=files;this.devicePlaces=new DevicePlaceSearch(activity);this.tripArticle=new TripArticle(activity::trustedForeground);this.tripProxy=new TripAiProxy(activity);this.tripAi=new TripAiTransport(activity::trustedForeground,tripProxy::open);this.gemini=new TripGeminiVault(activity);this.position=new ForegroundLocation(activity);this.compass=new CompassSensor(activity);this.motion=new MotionSensor(activity);this.archive=new ArchiveOutput(activity,files); }
     @JavascriptInterface public String devicePlaceSearch(String query) { return activity.trustedForeground() ? devicePlaces.search(query) : ""; }
     @JavascriptInterface public String devicePlaceResult(String token) { return activity.trustedForeground() ? devicePlaces.result(token) : "{\"state\":\"error\",\"places\":[]}"; }
+    @JavascriptInterface public boolean tripArticleStart(String id, String url) {
+        return activity.trustedForeground() && tripArticle.start(id, url);
+    }
+    @JavascriptInterface public String tripArticleResult(String id) {
+        return activity.trustedForeground() ? tripArticle.result(id) : "";
+    }
+    @JavascriptInterface public void tripArticleCancel(String id) { tripArticle.cancel(id); }
     @JavascriptInterface public String tripAiProxyInfo() {
         return activity.trustedForeground() ? tripProxy.info() : "{}";
     }

@@ -120,3 +120,19 @@ test('custom API catalogs reuse the provider endpoint, without following redirec
   assert.deepEqual(await listTripModels(config,new AbortController().signal),['lab/new-model:free']);
   assert.equal(get.mock.callCount(),1);
 });
+
+test('location and article are explicit one-turn inputs; inline image and supported style reach the model',async()=>{
+  let body;
+  const reply={reply:'按顺序骑行',mode:'bicycle',stops:[{name:'当前位置',city:'昆明',note:'补水15分钟',icon:'water',color:'#01aaff'}]};
+  await withWindow({tripAiStart(id,url,key,b){body=JSON.parse(b);return true;},tripAiResult:()=>JSON.stringify(openai(reply)),tripAiCancel(){}},async()=>{
+    const inputs={context:'测试出发地',article:'公开文章测试',image:'data:image/jpeg;base64,YQ=='};
+    const q=[{role:'user',content:'做攻略'}];
+    assert.deepEqual(await requestTrip(config,q,new AbortController().signal,inputs),reply);
+    const content=body.messages.at(-1).content;
+    assert.equal(content[1].image_url.url,inputs.image);
+    assert.ok(content[0].text.includes(inputs.context)&&content[0].text.includes(inputs.article));
+    await requestTrip(config,q,new AbortController().signal);
+    assert.equal(body.messages.at(-1).content,'做攻略');
+    await assert.rejects(requestTrip(config,q,new AbortController().signal,{image:'https://invalid.test/picture'}));
+  });
+});

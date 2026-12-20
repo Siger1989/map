@@ -21,7 +21,7 @@ class TripAiTransportTest {
             "https://api.example/v1/chat/completions/other"
         ).forEach { assertFalse(it, TripAiTransport.valid(it, "secret", "{}")) }
         assertFalse(TripAiTransport.valid(good, "bad\nkey", "{}"))
-        assertFalse(TripAiTransport.valid(good, "secret", "x".repeat(32769)))
+        assertFalse(TripAiTransport.valid(good, "secret", "x".repeat(64001)))
     }
 
     @Test fun cancelAndReuseOfSameIdCannotPublishOldResponse() {

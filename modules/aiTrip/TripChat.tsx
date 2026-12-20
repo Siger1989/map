@@ -1,9 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, ChevronDown, MapPinned, Settings2, Sparkles, X } from 'lucide-react';
-import { GEMINI_CHAT, tripBridge, requestTrip, listTripModels, type TripAnswer, type TripChatMessage, type TripConfig } from './client';
-import { emptyPreview, previewOf, savePreview, type Match, type Preview } from './plan';
+import { GEMINI_CHAT, tripBridge, requestTrip, listTripModels, type TripAnswer, type TripChatMessage, type TripConfig, type TripMode } from './client';
+import { emptyPreview, previewOf, savePreview, hasPinChanges, type Match, type Preview } from './plan';
 import { locateTrip } from './lookup';
+import type { PositionFix } from '../position/types';
+import { formatDistance, formatDuration, type PlannedRoute } from '../navigation/types';
+import { MARKER_ICONS, type MarkerIconId } from '../annotations/icons';
+import { buildRoad,climbMetres } from './road';
+import { extractUrl } from './article';
+import { selectedContext } from './context';
+import { TripMaterials, blankMaterials } from './TripMaterials';
 import './chat.css';
+
+const modes:Record<TripMode,string>={pins:'只标点',line:'示意线',area:'画区域',bicycle:'骑行',pedestrian:'步行',auto:'驾车'};
+function isRoad(mode:TripMode):mode is 'bicycle'|'pedestrian'|'auto' {
+  return mode==='bicycle'||mode==='pedestrian'||mode==='auto';
+}
 
 const providers = [
   {label:'OpenAI',baseUrl:'https://api.openai.com/v1',model:'gpt-4.1-mini'},
@@ -50,7 +62,8 @@ function modelFor(endpoint:string,fallback:string) {
   catch { return fallback; }
 }
 
-export function TripChat({onPreview,onSave,onClose}:{
+export function TripChat({onPreview,onSave,onClose,fix,locate}:{
+  fix?:PositionFix|null;locate?:()=>void;
   onPreview:(preview:Preview,focus:boolean)=>void;
   onSave:()=>void;
   onClose:()=>void;
@@ -73,11 +86,12 @@ export function TripChat({onPreview,onSave,onClose}:{
       ? '已保存。请启动代理或填写本机代理地址后再发送。' : '已保存，所有 AI 服务共用此设置。');
   }
   function openSettings() {
+    setEditing(false);
     const current = readNetwork();
     setProxyInfo(current); setProxyAddress(current.address);
     setStatus(''); setSettings(true);
   }
-  const [provider,setProvider] = useState(() => vault === 'ready' || vault === 'locked' ? 4 : 0);
+  const [provider,setProvider] = useState(() => vault ? 4 : 0);
   const [config,setConfig] = useState<TripConfig>(() => ({...providers[provider]!,model:modelFor(providers[provider]!.baseUrl,providers[provider]!.model),key:''}));
   const [models,setModels] = useState<string[]>([]);
   const [modelBusy,setModelBusy] = useState(false);
@@ -101,6 +115,14 @@ export function TripChat({onPreview,onSave,onClose}:{
     setManual(false); setSettings(false);
     setStatus('已在本机启用 Gemini，可发送攻略消息。');
   }
+  const [materials,setMaterials]=useState(blankMaterials);
+  const [editing,setEditing]=useState(false);
+  const [mode,setMode]=useState<TripMode>('line');
+  const [road,setRoad]=useState<PlannedRoute|null>(null);
+  const [ascent,setAscent]=useState<number|null>(null);
+  const [overwrite,setOverwrite]=useState(false);
+  const context=selectedContext(materials.extras);
+  const hasMaterials=!!(context||materials.article||materials.image);
   const [settings,setSettings] = useState(false);
   const [folded,setFolded] = useState(false);
   const [text,setText] = useState('');
@@ -110,13 +132,13 @@ export function TripChat({onPreview,onSave,onClose}:{
   const [saved,setSaved] = useState(false);
   const request = useRef<AbortController|null>(null);
   const scroll = useRef<HTMLDivElement>(null);
-  const preview = previewOf(rows);
+  const preview = previewOf(rows,mode,road);
   const count = preview.pins.length;
 
   useEffect(() => () => {request.current?.abort();modelRequest.current?.abort();},[]);
   useEffect(() => {
-    if (scroll.current && !settings) scroll.current.scrollTop = scroll.current.scrollHeight;
-  },[messages,busy,settings,folded]);
+    if (scroll.current) scroll.current.scrollTop = editing||settings ? 0 : scroll.current.scrollHeight;
+  },[messages,busy,settings,folded,editing]);
 
   function cancel() {
     request.current?.abort();
@@ -124,7 +146,7 @@ export function TripChat({onPreview,onSave,onClose}:{
     setBusy('');
   }
   function reset() {
-    cancel(); setRows([]); setMessages([]); setText(''); setSaved(false); setStatus('');
+    cancel(); setMaterials(blankMaterials);setEditing(false);setMode('line');setRoad(null);setAscent(null);setOverwrite(false);setRows([]); setMessages([]); setText(''); setSaved(false); setStatus('');
     onPreview(emptyPreview,false);
   }
   const defaults = provider===4 ? geminiPresets : [providers[provider]!.model];
@@ -159,37 +181,85 @@ export function TripChat({onPreview,onSave,onClose}:{
       if (modelRequest.current===controller) {modelRequest.current=null;setModelBusy(false);}
     }
   }
-  function update(next:Match[],focus=true) {
-    setRows(next); setSaved(false); setStatus('');
-    onPreview(previewOf(next),focus);
+  function update(next:Match[],focus=true,nextMode:TripMode=mode,keepRoad=false) {
+    setRows(next); setSaved(false);setOverwrite(false);setStatus('');setMode(nextMode);
+    if(!keepRoad){setRoad(null);setAscent(null);}
+    onPreview(previewOf(next,nextMode,keepRoad?road:null),focus);
+  }
+  function changeStop(index:number,patch:Partial<Match>) {
+    update(rows.map((r,i)=>index===i?{...r,...patch}:r),false,mode,true);
+  }
+  function moveStop(index:number,delta:number) {
+    const next=rows.slice();const [removed]=next.splice(index,1);
+    if(removed&&delta)next.splice(index+delta,0,removed);
+    update(next);
+  }
+  async function calculateRoad() {
+    if(!isRoad(mode)||request.current)return;
+    const c=new AbortController(); request.current=c;
+    setBusy('正在按道路规划'+modes[mode]+'路线…');setStatus('');setOverwrite(false);
+    try {
+      const result=await buildRoad(rows,mode,c.signal);
+      c.signal.throwIfAborted();setRoad(result);setSaved(false);setAscent(null);
+      onPreview(previewOf(rows,mode,result),true);
+    } catch {
+      if(!c.signal.aborted)setStatus('规划失败，请检查地点、路网覆盖或网络。没有用直线代替道路。');
+    } finally { if(request.current===c){request.current=null;setBusy('');} }
+  }
+  async function calculateAscent() {
+    if(!road||request.current)return;
+    const c=new AbortController();request.current=c;setBusy('正在估算爬升…');setStatus('');
+    try {
+      const metres=await climbMetres(road,c.signal);
+      if(!c.signal.aborted){setAscent(metres);if(metres==null)setStatus('海拔数据不可用，暂时无法估算爬升。');}
+    } catch {if(!c.signal.aborted)setStatus('暂时无法估算爬升。');}
+    finally{if(request.current===c){request.current=null;setBusy('');}}
   }
   async function run(sample=false) {
-    if (request.current || (!sample && !text.trim())) return;
+    if(request.current || (!sample&&!text.trim()&&!materials.image&&!materials.article.trim()))return;
+    const link=extractUrl(text);
+    if(!sample && link && !materials.article && !materials.image){
+      setMaterials({...materials,url:link});setEditing(true);
+      setStatus('点“读取”预览正文，确认后再发送。');return;
+    }
+    if(!sample && !materials.extras.origin && /我(的)?(当前|现在|目前|实时)?(位置|定位)|我的出发地|从(这里|当前位置)|根据.{0,8}定位|我定位好了/.test(text)){
+      setEditing(true);setStatus('请先选择“使用当前位置”，再返回对话发送。');return;
+    }
     if (!sample && !((deviceGemini || config.key.trim()) && config.model.trim() && config.baseUrl.trim())) {
       setSettings(true); setStatus(locked ? '首次使用，请粘贴私人包解锁码。' : '请先设置服务地址、模型和密钥。'); return;
     }
-    if (!sample && (/(?:sk-|AQ\.|AIza)[\w-]{12,}/i.test(text) || /^[\w-]{22}$/.test(text.trim()) || (config.key.length >= 8 && text.includes(config.key)))) {
-      setStatus('请从消息中删除密钥，只在设置中填写。'); return;
+    const outgoing=[text,materials.article,context].join('\n');
+    if (!sample && (/(?:sk-|AQ\.|AIza)[\w-]{12,}/i.test(outgoing) || /^[\w-]{22}$/.test(text.trim()) || (config.key.length >= 8 && outgoing.includes(config.key)))) {
+      setStatus('请从消息和资料中删除密钥，只在设置中填写。'); return;
     }
     const controller = new AbortController();
     request.current = controller;
     const question = text.trim();
-    const history: Bubble[] = sample ? [] : [...messages,{role:'user',content:question}];
-    setStatus(''); setSettings(false);
+    const prompt=question.replace(/https:\/\/[^\s<>"，。！？、）】』」]+/gi,'').trim()||'请根据所附资料提取行程，按游览顺序标记地点并把攻略写进每站备注。';
+    const history: Bubble[] = sample ? [] : [...messages,{role:'user',content:prompt}];
+    setStatus(''); setSettings(false);setOverwrite(false);
     if (!sample) { setText(''); setMessages(history); }
     try {
       setBusy(sample ? '正在读取本地示例…' : '正在生成攻略…');
+      const current=rows.map(({name,city,note,icon,color})=>({name,city,note,icon,color}));
+      const extra=[context,current.length?'当前地图草稿 '+JSON.stringify({mode,stops:current}):''].filter(Boolean).join('\n');
       const answer = sample ? example : await requestTrip({...config,deviceGemini},history.slice(-20).map(m=>({
         role:m.role,content:m.answer ? JSON.stringify(m.answer) : m.content,
-      })),controller.signal);
+      })),controller.signal,{context:extra,article:materials.article,image:materials.image});
       controller.signal.throwIfAborted();
+      if(!sample)setMaterials({...materials,article:'',image:'',url:''});
       setMessages([...history,{role:'assistant',content:answer.reply,answer}]);
       if (answer.stops.length) {
         setBusy('正在核对 ' + answer.stops.length + ' 个地点…');
-        update([],false);
-        const matches = await locateTrip(answer.stops,controller.signal,sample);
+        const nextMode:TripMode=sample?'line':answer.mode||(/骑行|自行车/.test(prompt)?'bicycle':/徒步|步行/.test(prompt)?'pedestrian':mode);
+        const stops=[...answer.stops];
+        if(!sample && materials.extras.origin && isRoad(nextMode) && /从这里|当前位置|我.{0,6}定位|根据.{0,8}定位/.test(prompt) &&
+          !/^(当前位置|我的位置|当前定位|出发位置)$/.test(stops[0]!.name) && stops.length<8) {
+          stops.unshift({name:'当前位置',city:stops[0]!.city,note:'出发点',icon:'flag'});
+        }
+        const matches=await locateTrip(stops,controller.signal,sample,sample?{}:materials.extras);
         controller.signal.throwIfAborted();
-        update(matches);
+        update(matches,true,nextMode);
       }
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -200,10 +270,11 @@ export function TripChat({onPreview,onSave,onClose}:{
       if (request.current === controller) { request.current = null; setBusy(''); }
     }
   }
-  function save() {
+  function save(replace?:boolean) {
     if (!count || saved || busy) return;
     try {
-      savePreview(preview); setSaved(true); onPreview(emptyPreview,false); onSave();
+      if(replace===undefined&&hasPinChanges(preview)){setOverwrite(true);return;}
+      savePreview(preview,localStorage,replace===true);setOverwrite(false);setSaved(true);onPreview(emptyPreview,false);onSave();
       setStatus('已保存到收藏，关闭对话后仍会保留。');
     } catch { setStatus('保存未完成，请检查收藏数量和存储空间。'); }
   }
@@ -217,7 +288,7 @@ export function TripChat({onPreview,onSave,onClose}:{
       <button onClick={()=>{cancel();onClose();}} aria-label="结束会话"><X size={19}/></button>
     </header>
     <div className="trip-body" ref={scroll}>
-      {settings ? <div className="trip-settings">
+      {editing ? <TripMaterials value={materials} change={setMaterials} fix={fix} locate={locate}/> : settings ? <div className="trip-settings">
         <label>服务商<select value={provider} onChange={e=>{
           const index=Number(e.target.value);
           modelRequest.current?.abort(); setModels([]); setCustomModel(false); setSecret(''); setManual(false); setConfirmClear(false); setProvider(index); const next={...providers[index]!,key:''}; next.model=modelFor(next.baseUrl,next.model); setConfig(next); reset();
@@ -289,37 +360,73 @@ export function TripChat({onPreview,onSave,onClose}:{
         <button className="trip-primary" aria-label="返回对话" onClick={()=>{setSecret('');setManual(false);setConfirmClear(false);setStatus('');setSettings(false);}}>返回对话</button>
       </div> : <>
         {!messages.length && <div className="trip-intro">
-          <b>这次想去哪儿？</b><p>告诉我城市、天数和偏好。我会把每一站标到地图上，你也可以随时调整行程。</p>
+          <b>这次想去哪儿？</b><p>说说目的地和偏好，或用下方“资料”添加位置、天气、文章和截图。每站攻略会写入标记备注。</p>
           {locked && <button className="trip-primary" onClick={openSettings}>解锁 Gemini</button>}
           <button onClick={()=>setText('帮我规划昆明半日游，逛翠湖、看历史建筑，最后喝杯咖啡。')}>昆明半日游，散步和咖啡</button>
-          <button onClick={()=>setText('安排两天大理旅行，带老人，少走坡路。')}>大理两日，带老人慢游</button>
+          <button onClick={()=>{setText('根据我的定位，规划明天的骑行环线，标出补水点、拍照点和休息时间，最后回到起点。');setEditing(true);}}>从当前位置出发，明天去骑行</button>
           <button disabled={!!busy} onClick={()=>void run(true)}><MapPinned size={16}/> 查看昆明示例 · 不调用 AI</button>
         </div>}
         <div role="log" aria-live="polite">{messages.map((m,i)=><p className={'trip-bubble '+m.role} key={i}>{m.content}</p>)}</div>
         {!!rows.length && <div className="trip-stops">
-          <strong>已定位 {count} / {rows.length} 站</strong>
+          <strong>已定位 {count} / {rows.length} 站 · 备注将随标记收藏</strong>
           {rows.map((r,i)=><div className="trip-stop" key={i}>
-            <b>{i+1}　{r.name}</b><small>{r.city} · {r.note}</small>
-            {r.options.length ? <select disabled={saved || !!busy} aria-label={'核对'+r.name} value={r.selected} onChange={e=>update(rows.map((item,j)=>j===i?{...item,selected:Number(e.target.value)}:item))}>
+            <b>{i+1}　{r.name}</b><small style={{whiteSpace:'pre-wrap'}}>{r.city} · {r.note}</small>
+            {r.options.length ? <select disabled={!!busy} aria-label={'核对'+r.name} value={r.selected} onChange={e=>update(rows.map((item,j)=>j===i?{...item,selected:Number(e.target.value)}:item))}>
               <option value={-1}>待核对 · 请选择具体地点</option>
               {r.options.map((p,j)=><option value={j} key={j}>{p.name} · {p.detail || p.coordinates.map(v=>v.toFixed(5)).join(', ')}</option>)}
             </select> : <small>未找到可靠位置，请补充地名或地址。</small>}
             {r.selected>=0 && <small>{r.options[r.selected]?.detail} {r.options[r.selected]?.source==='osm'?' · © OpenStreetMap contributors · ODbL':''}</small>}
+            <details className="trip-editor">
+              <summary>编辑备注和样式</summary>
+              <label>标记备注 · {r.note.length}/500
+                <textarea aria-label={'备注'+r.name} disabled={!!busy} rows={4} value={r.note} maxLength={500}
+                  onChange={e=>changeStop(i,{note:e.target.value})}/>
+              </label>
+              <div className="trip-compose">
+                <select aria-label="图标" disabled={!!busy} value={r.icon||'pin'} onChange={e=>changeStop(i,{icon:e.target.value as MarkerIconId})}>
+                  {Object.entries(MARKER_ICONS).map(([k,v])=><option key={k} value={k}>{v.name}</option>)}
+                </select>
+                <select aria-label="标记颜色" disabled={!!busy} value={r.color||'#4cddbd'} style={{color:r.color||'#4cddbd'}} onChange={e=>changeStop(i,{color:e.target.value})}>
+                  {Object.entries({'#4cddbd':'薄荷绿','#ffca53':'金黄','#fe716d':'珊瑚红','#65adff':'蓝色','#c994ff':'紫色','#ffffff':'白色',...(r.color?{[r.color]:r.color}:{})}).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+                </select>
+              </div>
+              <div className="trip-compose">
+                <button disabled={!!busy||i===0} onClick={()=>moveStop(i,-1)}>上移</button>
+                <button disabled={!!busy||i===rows.length-1} onClick={()=>moveStop(i,1)}>下移</button>
+                <button disabled={!!busy} onClick={()=>moveStop(i,0)}>移出草稿</button>
+              </div>
+            </details>
           </div>)}
-          <small>仅连接相邻已确认地点，直线示意不能用于导航。未定位的站点不会保存。</small>
+          <label>绘制方式<select aria-label="绘制方式" disabled={!!busy} value={mode} onChange={e=>update(rows,true,e.target.value as TripMode)}>
+            {Object.entries(modes).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+          </select></label>
+          {mode==='line'&&<small>直线示意不能用于导航。未定位的地点会断开连线。</small>}
+          {mode==='area'&&!preview.areas?.length&&<small>需要至少三个已核对且不共线的地点。请按边界顺序排列，避免交叉。</small>}
+          {isRoad(mode)&&<>
+            <small>请确认全部站点。规划可能把途经点交给当前路网服务。仅在点“估算爬升”时才向 Open-Elevation 发送路线采样点。</small>
+            <button disabled={count!==rows.length||count<2||!!busy} onClick={()=>void calculateRoad()}>{road?'重新规划':'按道路规划'}{modes[mode]}路线</button>
+            {road&&<><strong>{formatDistance(road.distance)} · 预计 {formatDuration(road.duration)}{ascent!==null?' · 爬升约 '+Math.round(ascent)+' 米':''}</strong>
+              <button disabled={!!busy} onClick={()=>void calculateAscent()}>估算爬升</button></>}
+          </>}
         </div>}
       </>}
     </div>
     {(status || busy) && <div role="status" className="trip-status">{busy || status}</div>}
-    {!settings && <footer>
-      {count>0 && <div className="trip-actions">
+    {editing && <footer><button className="trip-primary trip-done" onClick={()=>{setEditing(false);setStatus('');}}>返回对话</button></footer>}
+    {!settings && !editing && <footer>
+      {overwrite&&<><small>已有同名同位置标记。是否更新备注、图标和颜色？</small>
+        <div className="trip-actions"><button onClick={()=>save(false)}>保留原有</button>
+        <button onClick={()=>save(true)}>确认更新</button><button onClick={()=>setOverwrite(false)}>取消</button></div></>}
+      {count>0 && !overwrite && <div className="trip-actions">
         <button onClick={()=>{onPreview(saved ? emptyPreview : preview,true);setFolded(true);}}>看地图</button>
-        <button className="trip-primary" disabled={saved || !!busy} onClick={save}>{saved?'已收藏':preview.lines.length?'保存标记和连线':'保存已定位标记'}</button>
+        <button className="trip-primary" disabled={saved || !!busy} onClick={()=>save()}>{saved?'已收藏':preview.areas?.length?'保存标记和区域':preview.lines.length?'保存标记和连线':'仅保存已定位标记'}</button>
       </div>}
+      {hasMaterials&&<small className="trip-attached">发送至 {providers[provider]?.label} · {[materials.extras.origin&&'位置',materials.extras.weather&&'天气',materials.extras.references?.length&&'参考点',materials.article&&'正文',materials.image&&'截图'].filter(Boolean).join('、')} · 点资料可移除</small>}
       <div className="trip-compose">
+        <button aria-label="行程资料" disabled={!!busy} onClick={()=>{setStatus('');setEditing(true);}}>资料</button>
         <textarea value={text} maxLength={1200} rows={2} placeholder={messages.length?'继续调整行程…':'输入你的旅行想法…'} aria-label="攻略消息"
           onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing){e.preventDefault();void run();}}}/>
-        {busy ? <button onClick={cancel}>停止</button> : <button className="trip-primary" disabled={!text.trim()} aria-label="发送消息" onClick={()=>void run()}><ArrowUp size={20}/></button>}
+        {busy ? <button onClick={cancel}>停止</button> : <button className="trip-primary" disabled={!text.trim()&&!materials.image&&!materials.article.trim()} aria-label="发送消息" onClick={()=>void run()}><ArrowUp size={20}/></button>}
       </div>
       <div className="trip-meta"><button disabled={!!busy} onClick={openSettings}>{providers[provider]?.label} · {config.model||'未选模型'} · {deviceGemini?'本机已启用':locked?'首次解锁':config.key?'本次会话':'设置密钥'}{proxyAvailable?` · AI ${proxyInfo.mode==='proxy'?'代理':proxyInfo.mode==='direct'?'直连':'自动'}`:''}</button>
       {!!messages.length && <button onClick={reset}>新对话</button>}</div>

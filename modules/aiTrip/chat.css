@@ -50,3 +50,13 @@
   .trip-chat header {padding-block:2px}
   .trip-chat textarea {height:40px}
 }
+
+.trip-done {width:100%;margin-bottom:4px}
+.trip-editor summary {cursor:pointer;color:var(--ui-accent,#ffca53);font-size:13px;line-height:32px}
+.trip-editor .trip-compose {margin-top:6px}
+.trip-editor .trip-compose button {flex:1;padding:5px;min-height:34px;font-size:13px}
+.trip-attached {display:block;margin:0 0 5px;line-height:1.3}
+.trip-materials textarea,.trip-editor textarea {resize:vertical;min-height:85px;user-select:text}
+.trip-chat footer {max-height:47%;overflow:auto}
+.trip-chat .trip-context-actions button {min-height:36px}
+.trip-chat .trip-stop b,.trip-chat .trip-stop small {overflow-wrap:anywhere}
