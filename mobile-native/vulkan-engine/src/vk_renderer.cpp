@@ -1,6 +1,7 @@
 #include "vk_renderer.h"
 #include "screen_rect_geometry.h"
 #include "tile_transition.h"
+#include "imagery_policy.h"
 #include "generated_shaders.h"
 
 #include <android/log.h>
@@ -1547,13 +1548,15 @@ void VulkanRenderer::recordPendingUploads(VkCommandBuffer cmd, FrameSync& f, siz
                     evictTextureCache(demCache_, 280);
                     uploaded++;
                 }
-            } else if (job.kind == TileKind::Imagery) {
+            } else if (job.kind == TileKind::Imagery || job.kind == TileKind::Overview) {
                 GpuTexture tex{};
                 if (recordRgbaUpload(cmd, f, offset, job.rgbaBytes.data(), job.width, job.height, true, tex)) {
-                    auto it = imageryCache_.find(job.key);
-                    if (it != imageryCache_.end()) retireTexture(it->second);
-                    imageryCache_[job.key] = tex;
-                    evictTextureCache(imageryCache_, 768);
+                    const bool overview = job.kind == TileKind::Overview;
+                    auto& cache = overview ? overviewCache_ : imageryCache_;
+                    auto it = cache.find(job.key);
+                    if (it != cache.end()) retireTexture(it->second);
+                    cache[job.key] = tex;
+                    evictTextureCache(cache, overview ? 148 : 704);
                     uploaded++;
                 }
             } else if (job.kind == TileKind::Label) {
@@ -1737,6 +1740,8 @@ void VulkanRenderer::renderThreadMain() {
         imageryCache_.clear();
         for (auto& kv : labelCache_) retireTexture(kv.second);
         labelCache_.clear();
+        for (auto& kv : overviewCache_) retireTexture(kv.second);
+        overviewCache_.clear();
         for (auto& kv : demCache_) retireTexture(kv.second);
         demCache_.clear();
         for (auto& kv : spriteCache_) retireTexture(kv.second);
@@ -2071,6 +2076,7 @@ bool VulkanRenderer::drawFrame() {
         TileKey imgKey{};
         TileKey parentKey{};
         bool hasImg = false;
+        bool overview = false;
         GpuTexture* lblTex = nullptr;
         TileKey lblKey{};
         bool hasLbl = false;
@@ -2106,12 +2112,21 @@ bool VulkanRenderer::drawFrame() {
                 if (r.imgKey.z < imgReq.z) ++coarseImg;
             }
         }
-        resolvedImgZoomMap[vt.key] = r.hasImg ? r.imgKey.z : -1;
+        // Only provider imagery can satisfy the detail request. The overview
+        // is resolved below, after demand and actual detail have been recorded.
+        if (cfg.imageryEnabled && needsProviderRoot(cfg.tiandituImagery, focusZ, imgReq.z, r.hasImg))
+            addMissingUnique(TileKind::Imagery, providerRoot(imgReq), -0.5f);
 
         if (cfg.imageryEnabled && (!r.hasImg || !(r.imgKey == imgReq))) {
             addMissingUnique(TileKind::Imagery, imgReq, vt.screenPriority);
             addImageryPreview(imgReq, focusZ, vt.screenPriority, r.hasImg ? r.imgKey.z : -1);
         }
+
+        if (cfg.imageryEnabled && !r.hasImg) {
+            r.hasImg = resolveTile(overviewCache_, imgReq, r.imgTex, r.imgKey, r.parentTex, r.parentKey);
+            r.overview = r.hasImg;
+        }
+        resolvedImgZoomMap[vt.key] = r.hasImg && !r.overview ? r.imgKey.z : -1;
 
         GpuTexture* lblParent = nullptr;
         TileKey lblPKey{};
@@ -2226,7 +2241,7 @@ bool VulkanRenderer::drawFrame() {
         if (r.hasImg && r.parentTex) {
             fadeAlpha = tileReveal(elapsedSec, r.imgTex->uploadedAtSec, r.imgKey.z - r.parentKey.z);
             visibleFade |= fadeAlpha < 1.0f;
-            if (r.imgKey.z > 1) {
+            if (!r.overview && r.imgKey.z > 1) {
                 int myZ = r.imgKey.z;
                 // Check ALL 8 neighbors (4 cardinal + 4 diagonal) of the ACTUAL resolved image tile (r.imgKey)
                 // so concave L-corners and shared edges match bit-for-bit across adjacent tiles with ZERO hard seams!
@@ -2258,6 +2273,7 @@ bool VulkanRenderer::drawFrame() {
                         bindParentTex = matchedTex;
                         bindParentKey = matchedKey;
                     }
+                    if (!useBorderParent(myZ, minCoarserZ, bindParentKey.z)) featherMask = 0;
                     // Multi-level gaps are usually a temporary placeholder. Do not
                     // download another coarse copy while the real neighbor is pending.
                     if (fadeAlpha >= 1.0f && matchedKey.z < minCoarserZ && minCoarserZ >= 4 && myZ - minCoarserZ == 1) {
@@ -2323,7 +2339,7 @@ bool VulkanRenderer::drawFrame() {
         float labelAlpha = 0.0f;
         if (r.hasLbl && vt.labelKey.z - r.lblKey.z <= 1) {
             const float reveal = static_cast<float>(std::clamp(
-                (elapsedSec - r.lblTex->uploadedAtSec) / 0.14, 0.0, 1.0));
+                (elapsedSec - r.lblTex->uploadedAtSec) / 0.065, 0.0, 1.0));
             labelAlpha = cfg.labelOpacity * reveal;
             visibleFade |= reveal < 1.0f;
         }
@@ -2459,7 +2475,7 @@ bool VulkanRenderer::drawFrame() {
             if (iImg < missingImg.size() && merged.size() < 216) merged.push_back(missingImg[iImg++]);
             if (iDem < missingDem.size() && merged.size() < 216) merged.push_back(missingDem[iDem++]);
         }
-        // Always include top-priority place-name labels (up to 40) so ground labels appear reliably!
+        // The remaining 40+ slots are dedicated to visible place names and roads.
         while (merged.size() < 256 && iLbl < missingLbl.size()) {
             merged.push_back(missingLbl[iLbl++]);
         }
@@ -2739,12 +2755,13 @@ void VulkanRenderer::setCelestial(const CelestialState& celestial) {
     wakeCv_.notify_one();
 }
 
-void VulkanRenderer::enqueueImageryTile(int z, int x, int y, int width, int height, std::vector<uint8_t>&& rgba) {
+void VulkanRenderer::enqueueImageryTile(int z, int x, int y, int width, int height, std::vector<uint8_t>&& rgba, bool overview) {
+    const TileKind kind = overview ? TileKind::Overview : TileKind::Imagery;
     {
         std::lock_guard<std::mutex> lock(stateMutex_);
         TileKey k{z, x, y};
         for (auto& existing : pendingTileUploads_) {
-            if (existing.kind == TileKind::Imagery && existing.key == k) {
+            if (existing.kind == kind && existing.key == k) {
                 existing.width = static_cast<uint32_t>(width);
                 existing.height = static_cast<uint32_t>(height);
                 existing.rgbaBytes = std::move(rgba);
@@ -2754,7 +2771,7 @@ void VulkanRenderer::enqueueImageryTile(int z, int x, int y, int width, int heig
             }
         }
         if (pendingTileUploads_.size() > 384) pendingTileUploads_.pop_front();
-        pendingTileUploads_.push_back({TileKind::Imagery, k, static_cast<uint32_t>(width), static_cast<uint32_t>(height), std::move(rgba), {}});
+        pendingTileUploads_.push_back({kind, k, static_cast<uint32_t>(width), static_cast<uint32_t>(height), std::move(rgba), {}});
         needsRedraw_ = true;
     }
     wakeCv_.notify_one();
@@ -2808,7 +2825,7 @@ void VulkanRenderer::clearImageryAndLabels() {
         clearImageryRequested_ = true;
         pendingTileUploads_.erase(
             std::remove_if(pendingTileUploads_.begin(), pendingTileUploads_.end(),
-                           [](const PendingTileUpload& u) { return u.kind != TileKind::Dem; }),
+                           [](const PendingTileUpload& u) { return u.kind != TileKind::Dem && u.kind != TileKind::Overview; }),
             pendingTileUploads_.end());
         needsRedraw_ = true;
     }

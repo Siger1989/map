@@ -186,7 +186,7 @@ Java_com_shantu_nativeapp_vulkan_ShantuVulkanNative_nativeSetRenderSettings(
     jboolean elevColorsEnabled, jfloat elevColorsOpacity, jboolean naturalPalette,
     jfloat reliefStrength, jfloat fogStrength, jfloat sharpenStrength,
     jfloat labelOpacity, jfloat qualityScale,
-    jint maxImageryZoom, jint maxDemZoom, jboolean imageryEnabled, jboolean labelsEnabled) {
+    jint maxImageryZoom, jint maxDemZoom, jboolean imageryEnabled, jboolean labelsEnabled, jboolean tiandituImagery) {
     if (auto* engine = fromHandle(handle)) {
         RenderSettings s{};
         s.terrainEnabled = terrainEnabled == JNI_TRUE;
@@ -205,6 +205,7 @@ Java_com_shantu_nativeapp_vulkan_ShantuVulkanNative_nativeSetRenderSettings(
         s.maxDemZoom = maxDemZoom;
         s.imageryEnabled = imageryEnabled == JNI_TRUE;
         s.labelsEnabled = labelsEnabled == JNI_TRUE;
+        s.tiandituImagery = tiandituImagery == JNI_TRUE;
         engine->setRenderSettings(s);
     }
 }
@@ -228,7 +229,7 @@ Java_com_shantu_nativeapp_vulkan_ShantuVulkanNative_nativeUploadRgbaTile(
     if (len < width * height * 4) return;
     std::vector<uint8_t> bytes(static_cast<size_t>(len));
     env->GetByteArrayRegion(rgbaArray, 0, len, reinterpret_cast<jbyte*>(bytes.data()));
-    if (kind == 0) engine->enqueueImageryTile(z, x, y, width, height, std::move(bytes));
+    if (kind == 0 || kind == 3) engine->enqueueImageryTile(z, x, y, width, height, std::move(bytes), kind == 3);
     else if (kind == 1) engine->enqueueLabelTile(z, x, y, width, height, std::move(bytes));
 }
 

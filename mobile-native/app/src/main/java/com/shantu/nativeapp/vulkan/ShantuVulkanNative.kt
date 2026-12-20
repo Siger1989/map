@@ -68,6 +68,7 @@ internal object ShantuVulkanNative {
         maxDemZoom: Int,
         imageryEnabled: Boolean,
         labelsEnabled: Boolean,
+        tiandituImagery: Boolean,
     )
 
     @JvmStatic external fun nativeSetCelestial(

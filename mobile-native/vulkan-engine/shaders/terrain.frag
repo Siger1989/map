@@ -253,9 +253,11 @@ void main() {
             float cSW = min(hasW, min(hasS, hasSW));
             float cSE = min(hasE, min(hasS, hasSE));
 
-            // Diffuse the advancing edge while refining. Once settled, only
-            // a two-texel seam may use lower-resolution imagery.
-            float settledBand = min(0.125, 2.0 / float(textureSize(uImageryTex, 0).x));
+            // Only an exact, adjacent provider level may be bound here.
+            // Keep local detail narrow; diffuse differing captures more gently
+            // across the oblique middle distance and toward the horizon.
+            float nearBand = min(0.125, 2.0 / float(textureSize(uImageryTex, 0).x));
+            float settledBand = mix(nearBand, 0.09, smoothstep(1400.0, 9000.0, vViewDist));
             float band = mix(0.18, settledBand, smootherstep01(pc.tileParams.x));
             float sxW = smootherstep01((band - uv0.x) / band);
             float sxE = smootherstep01((uv0.x - (1.0 - band)) / band);

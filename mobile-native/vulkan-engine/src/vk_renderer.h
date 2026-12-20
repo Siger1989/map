@@ -35,6 +35,7 @@ struct RenderSettings {
     int maxDemZoom = 12;
     bool imageryEnabled = true;
     bool labelsEnabled = false;
+    bool tiandituImagery = false;
 };
 
 struct CelestialState {
@@ -143,7 +144,7 @@ public:
     void setCelestial(const CelestialState& celestial);
 
     // Streaming tiles
-    void enqueueImageryTile(int z, int x, int y, int width, int height, std::vector<uint8_t>&& rgba);
+    void enqueueImageryTile(int z, int x, int y, int width, int height, std::vector<uint8_t>&& rgba, bool overview);
     void enqueueLabelTile(int z, int x, int y, int width, int height, std::vector<uint8_t>&& rgba);
     void enqueueDemTile(int z, int x, int y, int size, std::vector<float>&& floats);
     void clearImageryAndLabels();
@@ -306,6 +307,7 @@ private:
     uint64_t frameCounter_ = 0;
 
     // GPU Texture caches (owned by render thread)
+    std::unordered_map<TileKey, GpuTexture, TileKeyHash> overviewCache_;
     std::unordered_map<TileKey, GpuTexture, TileKeyHash> imageryCache_;
     std::unordered_map<TileKey, GpuTexture, TileKeyHash> labelCache_;
     std::unordered_map<TileKey, GpuTexture, TileKeyHash> demCache_;

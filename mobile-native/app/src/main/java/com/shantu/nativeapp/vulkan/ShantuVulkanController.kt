@@ -72,6 +72,7 @@ internal class ShantuVulkanController private constructor(
     private val fabdemBounds: Map<Int, IntArray> by lazy { loadFabdemBounds() }
     private val activeKeys = ConcurrentHashMap.newKeySet<String>()
     private val recentlyUploadedAtMs = ConcurrentHashMap<String, Long>()
+    private val overviewAttempted = ConcurrentHashMap.newKeySet<Int>()
     private val failedBackoff = ConcurrentHashMap<String, Long>()
     private val queueLock = Any()
     private data class QueuedTile(val kind: Int, val z: Int, val x: Int, val y: Int, val gen: Long, val key: String)
@@ -83,6 +84,7 @@ internal class ShantuVulkanController private constructor(
     private val lblWake = Channel<Unit>(Channel.CONFLATED)
     private val sourceGeneration = AtomicLong(1L)
     private val wantedTileSnapshot = VulkanWantedTileSnapshot()
+    private val lastMissingNotice = AtomicLong(0L)
     private val uploadedImageryCount = AtomicLong(0L)
     private val uploadedDemCount = AtomicLong(0L)
 
@@ -219,7 +221,7 @@ internal class ShantuVulkanController private constructor(
                         if (disposed || nativeHandle == 0L) return@launch
                         loadBundledOverviewBitmap(z, x, y)?.let { bmp ->
                             try {
-                                ShantuVulkanNative.nativeUploadRgbaTile(nativeHandle, 0, z, x, y, bmp.width, bmp.height, bitmapToRgbaBytes(bmp))
+                                ShantuVulkanNative.nativeUploadRgbaTile(nativeHandle, OVERVIEW, z, x, y, bmp.width, bmp.height, bitmapToRgbaBytes(bmp))
                             } finally {
                                 bmp.recycle()
                             }
@@ -404,7 +406,6 @@ internal class ShantuVulkanController private constructor(
         failedBackoff.keys.removeIf { !it.startsWith("2:") }
         if (!disposed && nativeHandle != 0L) {
             ShantuVulkanNative.nativeClearImageryAndLabels(nativeHandle)
-            seedBundledOverviewTiles()
         }
     }
 
@@ -435,6 +436,7 @@ internal class ShantuVulkanController private constructor(
             12,
             imageryEnabled,
             labelsEnabled && hasLabelLayer(),
+            customSource == null && builtinSourceId == "tianditu-imagery",
         )
     }
 
@@ -731,9 +733,10 @@ internal class ShantuVulkanController private constructor(
                     }
                     // One send resumes one suspended receiver. Wake the ready batch
                     // immediately; conflation keeps at most one unused notification.
-                    repeat(minOf(imgs.size, IMAGE_WORKERS)) { imgWake.trySend(Unit) }
-                    repeat(minOf(dems.size, DEM_WORKERS)) { demWake.trySend(Unit) }
+                    repeat(minOf(imgs.size, 3)) { imgWake.trySend(Unit) }
                     repeat(minOf(lbls.size, LABEL_WORKERS)) { lblWake.trySend(Unit) }
+                    repeat(minOf(dems.size, DEM_WORKERS)) { demWake.trySend(Unit) }
+                    repeat((minOf(imgs.size, IMAGE_WORKERS) - 3).coerceAtLeast(0)) { imgWake.trySend(Unit) }
 
                     // Periodic cleanup of expired dedup entries
                     if (recentlyUploadedAtMs.size > 512) {
@@ -814,31 +817,32 @@ internal class ShantuVulkanController private constructor(
     }
 
     private suspend fun fetchAndUploadImagery(z: Int, x: Int, y: Int, gen: Long, tileKey: String) {
-        // Instant 0ms bundled offline overview seed for z<=5 (1,365 local JPGs in APK!)
-        // so Earth & regional spherical views paint crisply on Frame 1 before network HD tiles arrive.
-        if (z <= 5) {
-            val isVectorStyle = builtinSourceId == "tianditu-vector" && customSource == null
-            if (!isVectorStyle) {
-                loadBundledOverviewBitmap(z, x, y)?.let { seed ->
-                    try {
-                        if (!disposed && sourceGeneration.get() == gen && nativeHandle != 0L) {
-                            recentlyUploadedAtMs[tileKey] = SystemClock.elapsedRealtime()
-                            ShantuVulkanNative.nativeUploadRgbaTile(nativeHandle, 0, z, x, y, seed.width, seed.height, bitmapToRgbaBytes(seed))
-                        }
-                    } finally {
-                        seed.recycle()
+        // Packaged previews and the selected map have different ocean and land
+        // colors. Never let a preview satisfy a provider tile request. The native
+        // overview cache survives layer changes and cannot overwrite real imagery.
+        if (z in 4..5 && customSource == null && builtinSourceId != "tianditu-vector" &&
+            overviewAttempted.add((z shl 16) or (x shl 8) or y)) {
+            loadBundledOverviewBitmap(z, x, y)?.let { seed ->
+                try {
+                    if (!disposed && nativeHandle != 0L) {
+                        ShantuVulkanNative.nativeUploadRgbaTile(nativeHandle, OVERVIEW, z, x, y, seed.width, seed.height, bitmapToRgbaBytes(seed))
                     }
+                } finally {
+                    seed.recycle()
                 }
-                // For z<=4 global/orbital satellite views, bundled EOxCloudless 2025 is seamless & zero-latency!
-                if (z <= 4) return
             }
         }
         val fetched = fetchRasterBitmap(isLabel = false, z = z, x = x, y = y, shouldFetch = { wantedTileSnapshot.wants(tileKey) })
         if (fetched == null && !wantedTileSnapshot.wants(tileKey)) return
-        val bmp = fetched ?: if (z <= 5) loadBundledOverviewBitmap(z, x, y) else null
+        val bmp = fetched
         if (bmp == null) {
             if (!wantedTileSnapshot.wants(tileKey)) return
-            if (z >= 10) Log.w(TAG, "Imagery NULL z=$z x=$x y=$y src=${currentSourceId()} custom=${customSource?.name} range=${customSource?.minZoom}..${customSource?.maxZoom}")
+            // One cooldown can reject an entire view. Throttle diagnostic writes.
+            val now = SystemClock.elapsedRealtime()
+            val last = lastMissingNotice.get()
+            if (now - last >= 5000L && lastMissingNotice.compareAndSet(last, now)) {
+                Log.w(TAG, "Imagery unavailable z=$z")
+            }
             failedBackoff[tileKey] = System.currentTimeMillis() + 1_200L
             return
         }
@@ -1287,9 +1291,12 @@ internal class ShantuVulkanController private constructor(
     }
 
     companion object {
-        private const val IMAGE_WORKERS = 20
+        // Share the same 22 raster workers and the existing HTTP semaphore.
+        // Roads and names are both on the transparent label layer.
+        private const val OVERVIEW = 3
+        private const val IMAGE_WORKERS = 16
         private const val DEM_WORKERS = 4
-        private const val LABEL_WORKERS = 2
+        private const val LABEL_WORKERS = 6
         private const val TAG = "ShantuVulkanController"
 
         fun tryCreate(context: Context, tiandituKey: String, onStatus: (String) -> Unit): ShantuVulkanController? {

@@ -12,6 +12,7 @@ enum class TileKind : uint8_t {
     Imagery = 0,
     Label = 1,
     Dem = 2,
+    Overview = 3, // packaged images are not network cache entries
 };
 
 struct TileKey {
