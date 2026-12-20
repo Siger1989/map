@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 test('map container resize refreshes layout without refitting the active collection', async () => {
-  const source = await readFile(new URL('../modules/map/TerrainMap.tsx', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../modules/map/WebTerrainMap.tsx', import.meta.url), 'utf8');
   const observer = source.match(/const observer = new ResizeObserver\(\(\[entry\]\) => \{([\s\S]*?)\}\);/);
 
   assert.ok(observer, 'TerrainMap should observe its container size');

@@ -16,17 +16,26 @@ export const emptyPreview: Preview = { pins: [], lines: [] };
 const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]/gu, '');
 
 export function matchStop(stop: Stop, hits: RoutePlace[]): Match {
-  const term = normalize(stop.name);
   const city = normalize(stop.city).replace(/市$/, '');
-  const options: RoutePlace[] = [];
+  const canonical=(name:string)=>{
+    const n=normalize(name);
+    if(!city || !n.startsWith(city))return n;
+    const short=n.slice(city.length).replace(/^市/,'');
+    return short.length>=2?short:n;
+  };
+  const term=canonical(stop.name);
+  const options:RoutePlace[]=[];
+  const inCity=(p:RoutePlace)=>!!city && (normalize(p.name).startsWith(city)||normalize(p.detail||'').includes(city));
   for (const p of hits) {
-    if (!coordinate(p.coordinates) || !p.name || !term || !normalize(p.name).includes(term)) continue;
-    if (options.some(q => normalize(q.name) === normalize(p.name) && metresBetween(q.coordinates, p.coordinates) < 45)) continue;
-    options.push(p);
+    if (!coordinate(p.coordinates) || !p.name || !term || !canonical(p.name).includes(term)) continue;
+    const duplicate=options.findIndex(q=>canonical(q.name)===canonical(p.name) && metresBetween(q.coordinates,p.coordinates)<45);
+    if(duplicate<0)options.push(p);
+    else if(inCity(p)&&!inCity(options[duplicate]!))options[duplicate]=p;
   }
-  const exact = options.filter(p => normalize(p.name) === term);
-  const p = exact[0];
-  const certain = exact.length === 1 && p?.precision === 'poi' && city && normalize(p.name + (p.detail || '')).includes(city);
+  const exact=options.filter(p=>canonical(p.name)===term);
+  const p=exact[0];
+  const certain=exact.length===1 && p && (inCity(p)||(!city && p.precision==='poi')) &&
+    (p.precision==='poi'||p.precision==='address'||!p.precision);
   return { ...stop, options: [...exact, ...options.filter(p => !exact.includes(p))].slice(0, 8), selected: certain ? 0 : -1 };
 }
 

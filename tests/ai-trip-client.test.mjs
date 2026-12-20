@@ -25,6 +25,19 @@ test('web sends system plus recent conversation, parses fenced JSON and rejects 
   } finally { globalThis.fetch = oldFetch; }
 });
 
+test('system requires stops for travel plans, separates place and city, and avoids unrelated chat', async () => {
+  const oldFetch=globalThis.fetch; let body;
+  globalThis.fetch=async(_url,opts)=>{body=JSON.parse(opts.body);return new Response(JSON.stringify(openai(answer)),{status:200});};
+  try {
+    await requestTrip(config,[{role:'user',content:'安排杭州一日游'}],new AbortController().signal);
+    const prompt=body.messages[0].content;
+    assert.match(prompt,/必须.*具体可识别地点.*stops/s);
+    assert.match(prompt,/name与city分开/);
+    assert.match(prompt,/普通闲聊.*不得转成站点/);
+    assert.match(prompt,/不得虚构距离/);
+  } finally {globalThis.fetch=oldFetch;}
+});
+
 test('validates endpoint and credentials without exposing them', async () => {
   for (const baseUrl of ['http://example.test', 'https://u:p@example.test/v1', 'https://example.test/v1?token=x', 'https://example.test/#x'])
     await assert.rejects(requestTrip({ ...config, baseUrl }, [{ role: 'user', content: 'hi' }], new AbortController().signal));

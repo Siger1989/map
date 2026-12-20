@@ -333,6 +333,7 @@ export default function Home() {
   const [mapStatus, setMapStatus] = useState('正在加载真实地形…');
   const [lockedMarkerNotice, setLockedMarkerNotice] = useState('');
   const [tripChatOpen, setTripChatOpen] = useState(false);
+  const [tripPinRequest,setTripPinRequest]=useState<{id:string}>();
   const [tripPreview, setTripPreview] = useState<Preview>(emptyPreview);
   const [panel, setPanelState] = useState<ControlPanel>(null);
   const [chatCompact, setChatCompact] = useState(false);
@@ -2890,6 +2891,10 @@ export default function Home() {
             }
           }}
           onAnnotationSelect={(id) => {
+            if (tripChatOpen && tripPreview.pins.some(pin=>pin.id===id)) {
+              setTripPinRequest({id});
+              return;
+            }
             if (id.startsWith('teammate-')) {
               const person = team.membership?.members.find(member => id === 'teammate-' + member.id);
               if (person && !pointPicker && !focusLock.locked && !comparison && !measurement.active && !survey.active) chatWithTeammate(person);
@@ -4008,8 +4013,10 @@ export default function Home() {
         {tripChatOpen && <TripChat
           fix={displayedFix?.provider==='ip' ? null : displayedFix}
           locate={() => position.locate()}
-          onPreview={(preview, focus) => {
-            setTripPreview(preview);
+          pinRequest={tripPinRequest}
+          onPreview={(preview, focus, persisted) => {
+            // The saved layer owns these pins now. Retain the geometry for camera fitting.
+            setTripPreview(persisted ? emptyPreview : preview);
             if (!focus || !preview.pins.length) return;
             userBrowse();
             follow.pause();
@@ -4018,7 +4025,7 @@ export default function Home() {
             else map.current?.fitCollection(points, {top:115, bottom:112, left:72, right:90});
           }}
           onSave={() => tracks.setVisible(true)}
-          onClose={() => { setTripPreview(emptyPreview); setTripChatOpen(false); }}
+          onClose={() => { setTripPinRequest(undefined); setTripPreview(emptyPreview); setTripChatOpen(false); }}
         />}
         <ControlDock
           onTripChat={() => {

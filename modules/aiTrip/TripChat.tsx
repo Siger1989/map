@@ -3,6 +3,7 @@ import { ArrowUp, ChevronDown, MapPinned, Settings2, Sparkles, X } from 'lucide-
 import { GEMINI_CHAT, tripBridge, requestTrip, listTripModels, type TripAnswer, type TripChatMessage, type TripConfig, type TripMode } from './client';
 import { emptyPreview, previewOf, savePreview, hasPinChanges, type Match, type Preview } from './plan';
 import { locateTrip } from './lookup';
+import { getAutoOrigin, needsOrigin } from './autoOrigin';
 import type { PositionFix } from '../position/types';
 import { formatDistance, formatDuration, type PlannedRoute } from '../navigation/types';
 import { MARKER_ICONS, type MarkerIconId } from '../annotations/icons';
@@ -62,9 +63,10 @@ function modelFor(endpoint:string,fallback:string) {
   catch { return fallback; }
 }
 
-export function TripChat({onPreview,onSave,onClose,fix,locate}:{
+export function TripChat({onPreview,onSave,onClose,fix,locate,pinRequest}:{
+  pinRequest?: {id:string};
   fix?:PositionFix|null;locate?:()=>void;
-  onPreview:(preview:Preview,focus:boolean)=>void;
+  onPreview:(preview:Preview,focus:boolean,persisted?:boolean)=>void;
   onSave:()=>void;
   onClose:()=>void;
 }) {
@@ -116,6 +118,12 @@ export function TripChat({onPreview,onSave,onClose,fix,locate}:{
     setStatus('已在本机启用 Gemini，可发送攻略消息。');
   }
   const [materials,setMaterials]=useState(blankMaterials);
+  const latestFix=useRef(fix);
+  latestFix.current=fix;
+  const [automatic,setAutomatic]=useState(()=>{
+    try {return localStorage.getItem('trip-auto-origin')!=='off';} catch {return true;}
+  });
+  const [activeStop,setActiveStop]=useState<string|null>(null);
   const [editing,setEditing]=useState(false);
   const [mode,setMode]=useState<TripMode>('line');
   const [road,setRoad]=useState<PlannedRoute|null>(null);
@@ -139,6 +147,16 @@ export function TripChat({onPreview,onSave,onClose,fix,locate}:{
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = editing||settings ? 0 : scroll.current.scrollHeight;
   },[messages,busy,settings,folded,editing]);
+
+  useEffect(()=>{
+    if(pinRequest){setActiveStop(pinRequest.id);setFolded(false);setEditing(false);setSettings(false);}
+  },[pinRequest]);
+  useEffect(()=>{
+    if(!activeStop || folded)return;
+    const el=scroll.current?.querySelector<HTMLElement>('[data-trip-id="'+activeStop+'"]');
+    if(el && scroll.current)scroll.current.scrollTop+=el.getBoundingClientRect().top-scroll.current.getBoundingClientRect().top-8;
+    setActiveStop(null);
+  },[activeStop,folded]);
 
   function cancel() {
     request.current?.abort();
@@ -222,9 +240,6 @@ export function TripChat({onPreview,onSave,onClose,fix,locate}:{
       setMaterials({...materials,url:link});setEditing(true);
       setStatus('点“读取”预览正文，确认后再发送。');return;
     }
-    if(!sample && !materials.extras.origin && /我(的)?(当前|现在|目前|实时)?(位置|定位)|我的出发地|从(这里|当前位置)|根据.{0,8}定位|我定位好了/.test(text)){
-      setEditing(true);setStatus('请先选择“使用当前位置”，再返回对话发送。');return;
-    }
     if (!sample && !((deviceGemini || config.key.trim()) && config.model.trim() && config.baseUrl.trim())) {
       setSettings(true); setStatus(locked ? '首次使用，请粘贴私人包解锁码。' : '请先设置服务地址、模型和密钥。'); return;
     }
@@ -240,9 +255,16 @@ export function TripChat({onPreview,onSave,onClose,fix,locate}:{
     setStatus(''); setSettings(false);setOverwrite(false);
     if (!sample) { setText(''); setMessages(history); }
     try {
-      setBusy(sample ? '正在读取本地示例…' : '正在生成攻略…');
+      let extras=materials.extras;
+      if(!sample && automatic && !extras.origin && needsOrigin(prompt) && (!messages.length || !/^(?:帮我|再|重新|给我)*(?:做|规划).{0,4}(?:攻略|行程)$/.test(prompt))){
+        setBusy('正在获取当前地址…');
+        const origin=await getAutoOrigin(()=>latestFix.current,locate,controller.signal);
+        controller.signal.throwIfAborted();
+        extras={...extras,...origin};
+      }
+      setBusy(sample ? '正在读取本地示例…' : extras.origin?'已带上当前位置，正在生成攻略…':'正在生成攻略…');
       const current=rows.map(({name,city,note,icon,color})=>({name,city,note,icon,color}));
-      const extra=[context,current.length?'当前地图草稿 '+JSON.stringify({mode,stops:current}):''].filter(Boolean).join('\n');
+      const extra=[selectedContext(extras),current.length?'当前地图草稿 '+JSON.stringify({mode,stops:current}):''].filter(Boolean).join('\n');
       const answer = sample ? example : await requestTrip({...config,deviceGemini},history.slice(-20).map(m=>({
         role:m.role,content:m.answer ? JSON.stringify(m.answer) : m.content,
       })),controller.signal,{context:extra,article:materials.article,image:materials.image});
@@ -253,13 +275,32 @@ export function TripChat({onPreview,onSave,onClose,fix,locate}:{
         setBusy('正在核对 ' + answer.stops.length + ' 个地点…');
         const nextMode:TripMode=sample?'line':answer.mode||(/骑行|自行车/.test(prompt)?'bicycle':/徒步|步行/.test(prompt)?'pedestrian':mode);
         const stops=[...answer.stops];
-        if(!sample && materials.extras.origin && isRoad(nextMode) && /从这里|当前位置|我.{0,6}定位|根据.{0,8}定位/.test(prompt) &&
+        if(!sample && extras.origin && isRoad(nextMode) && needsOrigin(prompt) &&
           !/^(当前位置|我的位置|当前定位|出发位置)$/.test(stops[0]!.name) && stops.length<8) {
           stops.unshift({name:'当前位置',city:stops[0]!.city,note:'出发点',icon:'flag'});
         }
-        const matches=await locateTrip(stops,controller.signal,sample,sample?{}:materials.extras);
+        let lastCount=0;
+        const matches=await locateTrip(stops,controller.signal,sample,sample?{}:extras,partial=>{
+          if(controller.signal.aborted)return;
+          const n=partial.filter(r=>r.selected>=0).length;
+          if(n>lastCount){
+            update(partial,false,nextMode);
+            lastCount=n;
+            setBusy('已标出 '+n+' / '+stops.length+' 站，正在核对其余地点…');
+          }
+        });
         controller.signal.throwIfAborted();
         update(matches,true,nextMode);
+        const resolved=matches.filter(row=>row.selected>=0).length;
+        if(resolved){
+          setFolded(true);
+          if(resolved<matches.length)setStatus('地图已标出 '+resolved+' 站，其余地点请核对候选或补充地址。');
+        } else {
+          setFolded(false);
+          setStatus('未核实到具体地点，地图暂未标点。请核对候选或补充城市和地点全名。');
+        }
+      } else if(/攻略|规划|路线|标点|标记|画线|行程|打卡/.test(prompt)){
+        setStatus('本次回复没有可标记的站点，地图未更新。请补充目的地或要求列出具体站点。');
       }
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -273,13 +314,16 @@ export function TripChat({onPreview,onSave,onClose,fix,locate}:{
   function save(replace?:boolean) {
     if (!count || saved || busy) return;
     try {
-      if(replace===undefined&&hasPinChanges(preview)){setOverwrite(true);return;}
-      savePreview(preview,localStorage,replace===true);setOverwrite(false);setSaved(true);onPreview(emptyPreview,false);onSave();
+      if(replace===undefined&&hasPinChanges(preview)){setFolded(false);setOverwrite(true);return;}
+      savePreview(preview,localStorage,replace===true);setOverwrite(false);setSaved(true);onSave();onPreview(preview,true,true);setFolded(true);
       setStatus('已保存到收藏，关闭对话后仍会保留。');
-    } catch { setStatus('保存未完成，请检查收藏数量和存储空间。'); }
+    } catch { setFolded(false);setStatus('保存未完成，请检查收藏数量和存储空间。'); }
   }
-  if (folded) return <button type="button" className="trip-return" onClick={()=>setFolded(false)}>
-    <Sparkles size={16}/> 返回攻略 · {count} 个地点</button>;
+  if (folded) return <div className="trip-return" data-map-ui onPointerDown={e=>e.stopPropagation()}>
+    <button type="button" onClick={()=>setFolded(false)}><Sparkles size={16}/> 返回攻略
+      {count>0?' · 已标 '+count+' 站':''}{busy?' · 处理中':count<rows.length?' · 待核对 '+(rows.length-count):saved?' · 已收藏':''}</button>
+    {count>0&&!saved&&!busy&&<button className="trip-collect" onClick={()=>save()}>收藏</button>}
+  </div>;
   return <aside className="trip-chat" role="dialog" aria-label="AI 攻略" data-map-ui
     onPointerDown={e=>e.stopPropagation()} onWheel={e=>e.stopPropagation()}>
     <header><Sparkles size={19}/><strong>AI 攻略</strong>
@@ -360,16 +404,16 @@ export function TripChat({onPreview,onSave,onClose,fix,locate}:{
         <button className="trip-primary" aria-label="返回对话" onClick={()=>{setSecret('');setManual(false);setConfirmClear(false);setStatus('');setSettings(false);}}>返回对话</button>
       </div> : <>
         {!messages.length && <div className="trip-intro">
-          <b>这次想去哪儿？</b><p>说说目的地和偏好，或用下方“资料”添加位置、天气、文章和截图。每站攻略会写入标记备注。</p>
+          <b>这次想去哪儿？</b><p>{automatic?'问附近或从这里出发，发送时自动获取位置。':'已关闭自动定位，可在资料中手动添加位置。'}生成后直接看地图，点标记看攻略，收藏后长期保留。</p>
           {locked && <button className="trip-primary" onClick={openSettings}>解锁 Gemini</button>}
           <button onClick={()=>setText('帮我规划昆明半日游，逛翠湖、看历史建筑，最后喝杯咖啡。')}>昆明半日游，散步和咖啡</button>
-          <button onClick={()=>{setText('根据我的定位，规划明天的骑行环线，标出补水点、拍照点和休息时间，最后回到起点。');setEditing(true);}}>从当前位置出发，明天去骑行</button>
+          <button onClick={()=>{setText('根据我的定位，规划明天的骑行环线，标出补水点、拍照点和休息时间，最后回到起点。');}}>从当前位置出发，明天去骑行</button>
           <button disabled={!!busy} onClick={()=>void run(true)}><MapPinned size={16}/> 查看昆明示例 · 不调用 AI</button>
         </div>}
         <div role="log" aria-live="polite">{messages.map((m,i)=><p className={'trip-bubble '+m.role} key={i}>{m.content}</p>)}</div>
         {!!rows.length && <div className="trip-stops">
           <strong>已定位 {count} / {rows.length} 站 · 备注将随标记收藏</strong>
-          {rows.map((r,i)=><div className="trip-stop" key={i}>
+          {rows.map((r,i)=><div className="trip-stop" key={i} data-trip-id={'trip-preview-'+i}>
             <b>{i+1}　{r.name}</b><small style={{whiteSpace:'pre-wrap'}}>{r.city} · {r.note}</small>
             {r.options.length ? <select disabled={!!busy} aria-label={'核对'+r.name} value={r.selected} onChange={e=>update(rows.map((item,j)=>j===i?{...item,selected:Number(e.target.value)}:item))}>
               <option value={-1}>待核对 · 请选择具体地点</option>
@@ -418,9 +462,13 @@ export function TripChat({onPreview,onSave,onClose,fix,locate}:{
         <div className="trip-actions"><button onClick={()=>save(false)}>保留原有</button>
         <button onClick={()=>save(true)}>确认更新</button><button onClick={()=>setOverwrite(false)}>取消</button></div></>}
       {count>0 && !overwrite && <div className="trip-actions">
-        <button onClick={()=>{onPreview(saved ? emptyPreview : preview,true);setFolded(true);}}>看地图</button>
+        <button onClick={()=>{onPreview(preview,true,saved);setFolded(true);}}>看地图</button>
         <button className="trip-primary" disabled={saved || !!busy} onClick={()=>save()}>{saved?'已收藏':preview.areas?.length?'保存标记和区域':preview.lines.length?'保存标记和连线':'仅保存已定位标记'}</button>
       </div>}
+      {!materials.extras.origin&&<button className="trip-auto" role="switch" aria-checked={automatic} disabled={!!busy}
+        onClick={()=>{setAutomatic(!automatic);try{localStorage.setItem('trip-auto-origin',automatic?'off':'on');}catch{ /* session only */ }}}>
+        {automatic?'按需自动定位 · 开':'自动定位 · 关'}{automatic&&<small>本地出行时将位置发给地图和 AI</small>}
+      </button>}
       {hasMaterials&&<small className="trip-attached">发送至 {providers[provider]?.label} · {[materials.extras.origin&&'位置',materials.extras.weather&&'天气',materials.extras.references?.length&&'参考点',materials.article&&'正文',materials.image&&'截图'].filter(Boolean).join('、')} · 点资料可移除</small>}
       <div className="trip-compose">
         <button aria-label="行程资料" disabled={!!busy} onClick={()=>{setStatus('');setEditing(true);}}>资料</button>

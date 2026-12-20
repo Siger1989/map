@@ -36,6 +36,26 @@ export async function openPlaces(raw: string, city: string, near: Coordinate | n
   return results.sort((a,b) => a.rank - b.rank || a.distance - b.distance).slice(0, 10).map(r => r.place);
 }
 
+// For an unaddressed local POI, only use corroborating addresses within
+// 2.5 km. This is city evidence, never a substitute point or a street address.
+export async function nearbyOpenCity(point: Coordinate, city: string, signal: AbortSignal) {
+  const term=normalize(city).replace(/市$/, '');
+  if(term.length<2 || !index)return false;
+  const records=await index;
+  signal.throwIfAborted();
+  const addresses=new Set<string>();
+  for(const {row} of records){
+    if(!row.includes(term+'市'))continue;
+    const [,x,y,address]=row.split('\t');
+    if(!address || !address.startsWith(term+'市') || !x || !y)continue;
+    const at=[Number(x),Number(y)];
+    if(!coordinate(at) || Math.abs(at[1]-point[1])>0.025 || metresBetween(at,point)>2500)continue;
+    addresses.add(address);
+    if(addresses.size>=2)return true;
+  }
+  return false;
+}
+
 export function mergeOpenPlaces(other: RoutePlace[], local: RoutePlace[]) {
   if (!local.length) return other;
   const merged = [...other];

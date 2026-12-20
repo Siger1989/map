@@ -60,3 +60,10 @@
 .trip-chat footer {max-height:47%;overflow:auto}
 .trip-chat .trip-context-actions button {min-height:36px}
 .trip-chat .trip-stop b,.trip-chat .trip-stop small {overflow-wrap:anywhere}
+
+.trip-return {padding:4px 6px;max-width:calc(100vw - 75px);border-radius:16px}
+.trip-return button {display:flex;align-items:center;gap:6px;background:transparent;border:0;color:inherit;min-height:38px;font:inherit;cursor:pointer;padding:5px 8px}
+.trip-return .trip-collect {flex:none;background:var(--ui-accent,#ffca53);color:#241b08;border-radius:12px;padding-inline:14px}
+.trip-chat button.trip-auto {min-height:29px;justify-content:flex-start;text-align:left;flex-wrap:wrap;gap:2px 8px;border:0;background:none;padding:2px 0;font-size:12px}
+.trip-chat button.trip-auto[aria-checked=true] {color:var(--ui-accent,#ffca53)}
+.trip-auto small {font-size:11px}
