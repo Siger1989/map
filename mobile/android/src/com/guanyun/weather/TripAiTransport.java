@@ -39,8 +39,8 @@ final class TripAiTransport {
         volatile HttpURLConnection connection;
     }
 
-    TripAiTransport(Foreground foreground) {
-        this(foreground, url -> (HttpURLConnection) url.openConnection(), WORKER);
+    TripAiTransport(Foreground foreground, ConnectionFactory connections) {
+        this(foreground, connections, WORKER);
     }
 
     TripAiTransport(Foreground foreground, ConnectionFactory connections, Executor executor) {
@@ -65,7 +65,15 @@ final class TripAiTransport {
         }
     }
 
-    synchronized boolean start(String id, String url, String key, String body) {
+    boolean start(String id, String url, String key, String body) {
+        return submit(id, url, key, body, false);
+    }
+
+    boolean startModels(String id, String chatUrl, String key) {
+        return submit(id, chatUrl, key, "", true);
+    }
+
+    private synchronized boolean submit(String id, String url, String key, String body, boolean models) {
         if (!foreground.trusted() || id == null || id.isEmpty() || id.length() > 128
             || !valid(url, key, body) || active.containsKey(id) || active.size() >= MAX_ACTIVE) return false;
         RequestState state = new RequestState();
@@ -75,7 +83,13 @@ final class TripAiTransport {
             executor.execute(() -> {
                 String response;
                 try {
-                    response = request(url, key, body, state);
+                    response = request(url, key, body, state, models);
+                } catch (TripAiProxy.MissingProxyException missing) {
+                    response = "{\"shantuError\":\"proxy_missing\",\"code\":-1}";
+                } catch (java.net.SocketTimeoutException timeout) {
+                    response = "{\"shantuError\":\"timeout\",\"code\":-2}";
+                } catch (java.net.ConnectException | java.net.UnknownHostException network) {
+                    response = "{\"shantuError\":\"unreachable\",\"code\":-3}";
                 } catch (Exception failure) {
                     response = GENERIC_ERROR;
                 }
@@ -116,12 +130,15 @@ final class TripAiTransport {
     }
 
     String request(String url, String key, String body) throws Exception {
-        return request(url, key, body, null);
+        return request(url, key, body, null, false);
     }
 
-    private String request(String url, String key, String body, RequestState state) throws Exception {
+    private String request(String url, String key, String body, RequestState state, boolean models) throws Exception {
         if (!valid(url, key, body)) return GENERIC_ERROR;
-        HttpURLConnection connection = connections.open(new URL(url));
+        // Derive the catalog from the already validated chat endpoint, never a second caller-supplied origin.
+        URL chat = new URL(url);
+        URL target = models ? new URL(chat, "../models") : chat;
+        HttpURLConnection connection = connections.open(target);
         if (state != null) {
             state.connection = connection;
             if (state.cancelled) { connection.disconnect(); return GENERIC_ERROR; }
@@ -129,16 +146,17 @@ final class TripAiTransport {
         try {
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(8000);
-            connection.setReadTimeout(45000);
-            connection.setRequestMethod("POST");
-            connection.setDoOutput(true);
+            connection.setReadTimeout(models ? 12000 : 45000);
+            connection.setRequestMethod(models ? "GET" : "POST");
             connection.setRequestProperty("Authorization", "Bearer " + key);
-            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-
-            byte[] requestBytes = body.getBytes(StandardCharsets.UTF_8);
-            connection.setFixedLengthStreamingMode(requestBytes.length);
-            try (OutputStream output = connection.getOutputStream()) {
-                output.write(requestBytes);
+            if (!models) {
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                byte[] requestBytes = body.getBytes(StandardCharsets.UTF_8);
+                connection.setFixedLengthStreamingMode(requestBytes.length);
+                try (OutputStream output = connection.getOutputStream()) {
+                    output.write(requestBytes);
+                }
             }
 
             int status = connection.getResponseCode();

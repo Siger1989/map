@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, ChevronDown, MapPinned, Settings2, Sparkles, X } from 'lucide-react';
-import { GEMINI_CHAT, tripBridge, requestTrip, type TripAnswer, type TripChatMessage, type TripConfig } from './client';
+import { GEMINI_CHAT, tripBridge, requestTrip, listTripModels, type TripAnswer, type TripChatMessage, type TripConfig } from './client';
 import { emptyPreview, previewOf, savePreview, type Match, type Preview } from './plan';
 import { locateTrip } from './lookup';
 import './chat.css';
@@ -19,6 +19,37 @@ const example: TripAnswer = {reply:'昆明半日散步示例，先看讲武堂�
 ]};
 type Bubble = TripChatMessage & { answer?: TripAnswer };
 
+type AiNetwork = {mode:'auto'|'proxy'|'direct', address:string, detected:string};
+const defaultNetwork: AiNetwork = {mode:'auto',address:'',detected:''};
+function readNetwork(): AiNetwork {
+  try {
+    const raw = JSON.parse(tripBridge()?.tripAiProxyInfo?.() || '{}');
+    if (['auto','proxy','direct'].includes(raw.mode) && typeof raw.address === 'string' &&
+        typeof raw.detected === 'string') return raw;
+  } catch { /* Native network information may be unavailable. */ }
+  return defaultNetwork;
+}
+const geminiPresets = [
+  'gemini-pro-latest','gemini-flash-latest','gemini-flash-lite-latest',
+  'gemini-4-argon','gemini-4-carbon','gemini-4-helium','gemini-4-hydrogen','gemini-4-neon',
+  'gemini-3.8-flash','gemini-3.7-flash','gemini-3.6-flash','gemini-3.5-flash',
+  'gemini-3.5-flash-lite','gemini-3.1-pro-preview','gemini-3.1-flash-lite',
+];
+const otherUses = /image|tts|transcribe|robotic|live|audio|banana|embed|lyria|computer-use|video|antigravity|genie-|decision-|^aqa$|deep-research/i;
+function modelStorageKey(endpoint:string) {
+  try {
+    const u = new URL(endpoint);
+    if (u.protocol!=='https:' || u.username || u.password || u.search || u.hash ||
+        /(?:sk-|AQ\.|AIza)[\w-]{10,}/i.test(u.pathname)) return '';
+    return 'trip-model:' + u.host + u.pathname.replace(/\/chat\/completions\/?$/,'').replace(/\/+$/,'');
+  } catch { return ''; }
+}
+function modelFor(endpoint:string,fallback:string) {
+  const key = modelStorageKey(endpoint);
+  try { return key ? localStorage.getItem(key) || fallback : fallback; }
+  catch { return fallback; }
+}
+
 export function TripChat({onPreview,onSave,onClose}:{
   onPreview:(preview:Preview,focus:boolean)=>void;
   onSave:()=>void;
@@ -27,8 +58,30 @@ export function TripChat({onPreview,onSave,onClose}:{
   const [messages,setMessages] = useState<Bubble[]>([]);
   const bridge = tripBridge();
   const [vault,setVault] = useState(() => bridge?.tripGeminiState?.() || '');
+  const proxyAvailable = !!bridge?.tripAiProxyInfo && !!bridge?.tripAiProxySave;
+  const [proxyInfo,setProxyInfo] = useState(readNetwork);
+  const [proxyAddress,setProxyAddress] = useState(proxyInfo.address);
+  function saveNetwork(mode: AiNetwork['mode'], address: string) {
+    if (!bridge?.tripAiProxySave?.(mode,address)) {
+      setStatus('保存失败，请填写本机 HTTP 代理地址，如 127.0.0.1:7890。');
+      return;
+    }
+    const saved = readNetwork();
+    setProxyInfo(saved);
+    setProxyAddress(saved.address);
+    setStatus(saved.mode==='proxy' && !saved.address && !saved.detected
+      ? '已保存。请启动代理或填写本机代理地址后再发送。' : '已保存，所有 AI 服务共用此设置。');
+  }
+  function openSettings() {
+    const current = readNetwork();
+    setProxyInfo(current); setProxyAddress(current.address);
+    setStatus(''); setSettings(true);
+  }
   const [provider,setProvider] = useState(() => vault === 'ready' || vault === 'locked' ? 4 : 0);
-  const [config,setConfig] = useState<TripConfig>(() => ({...providers[provider]!,key:''}));
+  const [config,setConfig] = useState<TripConfig>(() => ({...providers[provider]!,model:modelFor(providers[provider]!.baseUrl,providers[provider]!.model),key:''}));
+  const [models,setModels] = useState<string[]>([]);
+  const [modelBusy,setModelBusy] = useState(false);
+  const modelRequest=useRef<AbortController|null>(null);
   const [secret,setSecret] = useState('');
   const [manual,setManual] = useState(false);
   const [confirmClear,setConfirmClear] = useState(false);
@@ -36,6 +89,7 @@ export function TripChat({onPreview,onSave,onClose}:{
   const deviceGemini = gemini && vault === 'ready';
   const locked = gemini && vault === 'locked' && !manual;
   function provision() {
+    modelRequest.current?.abort(); setModels([]);
     const ok = locked ? bridge?.tripGeminiUnlock?.(secret.trim()) : bridge?.tripGeminiSave?.(secret.trim());
     setSecret('');
     const state = bridge?.tripGeminiState?.() || '';
@@ -59,7 +113,7 @@ export function TripChat({onPreview,onSave,onClose}:{
   const preview = previewOf(rows);
   const count = preview.pins.length;
 
-  useEffect(() => () => request.current?.abort(),[]);
+  useEffect(() => () => {request.current?.abort();modelRequest.current?.abort();},[]);
   useEffect(() => {
     if (scroll.current && !settings) scroll.current.scrollTop = scroll.current.scrollHeight;
   },[messages,busy,settings,folded]);
@@ -72,6 +126,38 @@ export function TripChat({onPreview,onSave,onClose}:{
   function reset() {
     cancel(); setRows([]); setMessages([]); setText(''); setSaved(false); setStatus('');
     onPreview(emptyPreview,false);
+  }
+  const defaults = provider===4 ? geminiPresets : [providers[provider]!.model];
+  const choices = [...new Set((models.length ? models : defaults).filter(Boolean))];
+  const mainModels = choices.filter(m=>!otherUses.test(m));
+  const otherModels = choices.filter(m=>otherUses.test(m));
+  const [customModel,setCustomModel] = useState(false);
+  function setModel(value:string) {
+    if (/(?:sk-|AQ\.|AIza)[\w-]{10,}/i.test(value) || (config.key.length>=8 && value.includes(config.key))) {
+      setStatus('请在密钥栏填写密钥。'); return;
+    }
+    setConfig(c=>({...c,model:value}));
+    const key = modelStorageKey(config.baseUrl);
+    try { if (key) localStorage.setItem(key,value.trim()); }
+    catch { setStatus('本机无法保存模型，本次对话仍可使用。'); }
+  }
+  async function refreshModels() {
+    if (!modelStorageKey(config.baseUrl)) { setStatus('请先填写有效的 HTTPS 服务地址。'); return; }
+    if (!deviceGemini && !config.key.trim()) { setStatus(locked?'请先解锁 Gemini。':'请先设置密钥。'); return; }
+    modelRequest.current?.abort();
+    const controller = new AbortController();
+    modelRequest.current = controller;
+    setModelBusy(true); setStatus('');
+    try {
+      const list = await listTripModels({...config,deviceGemini},controller.signal);
+      if (controller.signal.aborted) return;
+      setModels(list);
+      setStatus('已获取 '+list.length+' 个模型。列表含其他用途的模型，请核对对话权限。');
+    } catch(error) {
+      if (!controller.signal.aborted) setStatus(error instanceof Error?error.message:'模型获取失败。');
+    } finally {
+      if (modelRequest.current===controller) {modelRequest.current=null;setModelBusy(false);}
+    }
   }
   function update(next:Match[],focus=true) {
     setRows(next); setSaved(false); setStatus('');
@@ -126,7 +212,7 @@ export function TripChat({onPreview,onSave,onClose}:{
   return <aside className="trip-chat" role="dialog" aria-label="AI 攻略" data-map-ui
     onPointerDown={e=>e.stopPropagation()} onWheel={e=>e.stopPropagation()}>
     <header><Sparkles size={19}/><strong>AI 攻略</strong>
-      <button disabled={!!busy} onClick={()=>{setStatus('');setSettings(!settings);setSecret('');setManual(false);setConfirmClear(false);}} aria-label="服务设置"><Settings2 size={18}/></button>
+      <button disabled={!!busy} onClick={()=>{if(settings){setStatus('');setSettings(false);}else openSettings();setSecret('');setManual(false);setConfirmClear(false);}} aria-label="服务设置"><Settings2 size={18}/></button>
       <button onClick={()=>setFolded(true)} aria-label="收起看地图"><ChevronDown size={20}/></button>
       <button onClick={()=>{cancel();onClose();}} aria-label="结束会话"><X size={19}/></button>
     </header>
@@ -134,18 +220,33 @@ export function TripChat({onPreview,onSave,onClose}:{
       {settings ? <div className="trip-settings">
         <label>服务商<select value={provider} onChange={e=>{
           const index=Number(e.target.value);
-          setSecret(''); setManual(false); setConfirmClear(false); setProvider(index); setConfig({...providers[index]!,key:''}); reset();
+          modelRequest.current?.abort(); setModels([]); setCustomModel(false); setSecret(''); setManual(false); setConfirmClear(false); setProvider(index); const next={...providers[index]!,key:''}; next.model=modelFor(next.baseUrl,next.model); setConfig(next); reset();
         }}>{providers.map((p,i)=><option key={p.label} value={i}>{p.label}</option>)}</select></label>
         {gemini ? <small>Google 官方服务 · generativelanguage.googleapis.com</small> :
         <label>服务地址<input type="url" value={config.baseUrl} readOnly={provider<2 || provider===4} placeholder="填写服务商提供的 HTTPS 地址"
-          onChange={e=>{setConfig({...config,baseUrl:e.target.value,key:''});reset();}}/></label>}
-        <label>模型<input value={config.model} onChange={e=>setConfig({...config,model:e.target.value})}/></label>
+          onChange={e=>{modelRequest.current?.abort();setModels([]);const endpoint=e.target.value;setConfig({...config,baseUrl:endpoint,key:'',model:modelFor(endpoint,providers[provider]!.model)});reset();}}/></label>}
+        <div className="trip-model">
+          <label>模型<select aria-label="模型" value={customModel?'':config.model}
+            onChange={e=>{setCustomModel(!e.target.value); if(e.target.value) setModel(e.target.value);}}>
+            {config.model && !choices.includes(config.model) && <option value={config.model}>{config.model}（当前）</option>}
+            {mainModels.map(m=><option key={m} value={m}>{m}</option>)}
+            {!!otherModels.length && <optgroup label="其他用途 · 可能不支持攻略">
+              {otherModels.map(m=><option key={m} value={m}>{m}</option>)}
+            </optgroup>}
+            <option value="">手动输入模型名</option>
+          </select></label>
+          <button aria-label="刷新模型" disabled={modelBusy} onClick={()=>void refreshModels()}>{modelBusy?'刷新中…':'刷新模型'}</button>
+        </div>
+        {(customModel || !config.model) && <input aria-label="自定义模型" value={config.model} maxLength={200}
+          onChange={e=>{setCustomModel(true);setModel(e.target.value);}} placeholder="输入模型名称"/>}
+        {otherUses.test(config.model) && <small>该模型可能不支持文本攻略，建议选择对话模型。</small>}
         {gemini ? <>
           {deviceGemini && !manual ? <>
             <b>已启用 · 本机安全保存</b>
             <button onClick={()=>{setManual(true);setConfirmClear(false);setStatus('');}}>更换 Gemini 密钥</button>
             <button onClick={()=>{
               if (!confirmClear) {setConfirmClear(true);return;}
+              modelRequest.current?.abort(); setModels([]);
               const ok = bridge?.tripGeminiClear?.();
               setVault(bridge?.tripGeminiState?.() || '');
               setStatus(ok?'已移除本机密钥。':'请检查设备密钥库。');setConfirmClear(false);
@@ -161,13 +262,35 @@ export function TripChat({onPreview,onSave,onClose}:{
           </>}
           <small>密钥由 Android 密钥库保护，仅用于 Google 官方接口。对话发送到 Gemini，可能消耗额度。地名和城市用于地图检索。</small>
         </> : <><label>API Key<input type="password" autoComplete="off" spellCheck={false} value={config.key} placeholder="只在本次会话中使用"
-          onChange={e=>setConfig({...config,key:e.target.value.trim()})}/></label>
+          onChange={e=>{modelRequest.current?.abort(); setModels([]); setConfig({...config,key:e.target.value.trim()});}}/></label>
         <small>请核对服务域名。对话会发送给该服务，可能消耗 API 额度。核对地点时仅用地名和城市向地图服务检索。切换服务会清空对话和密钥，关闭窗口后不保留。</small></>}
-        <button className="trip-primary" onClick={()=>{setSecret('');setManual(false);setConfirmClear(false);setStatus('');setSettings(false);}}>返回对话</button>
+        {proxyAvailable && <section className="trip-proxy">
+          <label>AI 网络代理
+            <select aria-label="AI 代理模式" value={proxyInfo.mode}
+              onChange={e=>saveNetwork(e.target.value as AiNetwork['mode'],proxyInfo.address)}>
+              <option value="auto">自动</option><option value="proxy">始终代理</option><option value="direct">始终直连</option>
+            </select>
+          </label>
+          <small>所有 AI 服务共用，地图联网方式不变。</small>
+          {proxyInfo.mode==='auto' && <small>DeepSeek、国内千问等直连。其他 API 优先走本机代理，未发现时使用系统网络。</small>}
+          {proxyInfo.mode==='proxy' && <small>仅通过本机代理连接，代理不可用时停止请求。</small>}
+          {proxyInfo.mode!=='direct' && <>
+            <small>{proxyInfo.address ? '使用手动地址 ' + proxyInfo.address :
+              proxyInfo.detected ? '已检测到本机代理 ' + proxyInfo.detected : '未检测到本机代理，可手动填写。'}</small>
+            <details open={!!proxyInfo.address || (proxyInfo.mode==='proxy' && !proxyInfo.detected)}>
+              <summary>手动设置 HTTP 代理</summary>
+              <input aria-label="手动 HTTP 代理" placeholder="127.0.0.1:7890" value={proxyAddress}
+                autoComplete="off" spellCheck={false} onChange={e=>setProxyAddress(e.target.value)}/>
+              <button onClick={()=>saveNetwork(proxyInfo.mode,proxyAddress.trim())}>保存地址</button>
+              <button onClick={()=>saveNetwork(proxyInfo.mode,'')}>清除地址，自动检测</button>
+            </details>
+          </>}
+        </section>}
+        <button className="trip-primary" aria-label="返回对话" onClick={()=>{setSecret('');setManual(false);setConfirmClear(false);setStatus('');setSettings(false);}}>返回对话</button>
       </div> : <>
         {!messages.length && <div className="trip-intro">
           <b>这次想去哪儿？</b><p>告诉我城市、天数和偏好。我会把每一站标到地图上，你也可以随时调整行程。</p>
-          {locked && <button className="trip-primary" onClick={()=>setSettings(true)}>解锁 Gemini</button>}
+          {locked && <button className="trip-primary" onClick={openSettings}>解锁 Gemini</button>}
           <button onClick={()=>setText('帮我规划昆明半日游，逛翠湖、看历史建筑，最后喝杯咖啡。')}>昆明半日游，散步和咖啡</button>
           <button onClick={()=>setText('安排两天大理旅行，带老人，少走坡路。')}>大理两日，带老人慢游</button>
           <button disabled={!!busy} onClick={()=>void run(true)}><MapPinned size={16}/> 查看昆明示例 · 不调用 AI</button>
@@ -198,7 +321,7 @@ export function TripChat({onPreview,onSave,onClose}:{
           onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing){e.preventDefault();void run();}}}/>
         {busy ? <button onClick={cancel}>停止</button> : <button className="trip-primary" disabled={!text.trim()} aria-label="发送消息" onClick={()=>void run()}><ArrowUp size={20}/></button>}
       </div>
-      <div className="trip-meta"><button disabled={!!busy} onClick={()=>{setStatus('');setSettings(true);}}>{providers[provider]?.label} · {deviceGemini?'本机已启用':locked?'首次解锁':config.key?'本次会话':'设置密钥'}</button>
+      <div className="trip-meta"><button disabled={!!busy} onClick={openSettings}>{providers[provider]?.label} · {config.model||'未选模型'} · {deviceGemini?'本机已启用':locked?'首次解锁':config.key?'本次会话':'设置密钥'}{proxyAvailable?` · AI ${proxyInfo.mode==='proxy'?'代理':proxyInfo.mode==='direct'?'直连':'自动'}`:''}</button>
       {!!messages.length && <button onClick={reset}>新对话</button>}</div>
     </footer>}
   </aside>;

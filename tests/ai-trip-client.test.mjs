@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { requestTrip, GEMINI_CHAT } from '../modules/aiTrip/client.ts';
+import { requestTrip, GEMINI_CHAT, listTripModels } from '../modules/aiTrip/client.ts';
 
 const config = { baseUrl: 'https://example.test/v1', model: 'demo', key: 'secret' };
 const answer = { reply: '推荐两站。', stops: [{ name: '湖畔咖啡', city: '杭州', note: '环境安静' }] };
@@ -76,4 +76,47 @@ test('device Gemini stays on Google and never passes a key through JS or falls b
   });
   await withWindow({},async () => { await assert.rejects(run(cfg)); });
   assert.equal(web.mock.callCount(),0);
+});
+
+test('AI network errors explain missing proxy, timeout and unreachable hosts without retrying', async () => {
+  for (const [code,message] of [[-1,/未找到本机代理/],[-2,/超时/],[-3,/无法连接/]]) {
+    let attempts=0;
+    await withWindow({
+      tripAiStart() { attempts++; return true; },
+      tripAiResult: () => JSON.stringify({shantuError:'failure',code}),
+      tripAiCancel() {}
+    }, async () => {
+      await assert.rejects(requestTrip(config,[{role:'user',content:'go'}],new AbortController().signal),message);
+      assert.equal(attempts,1);
+    });
+  }
+});
+
+test('Gemini catalog keeps future, preview and special-purpose IDs on the fixed device bridge', async () => {
+  const cfg={baseUrl:GEMINI_CHAT,model:'',key:'',deviceGemini:true};
+  let called=0;
+  await withWindow({
+    tripGeminiModels(...args){assert.equal(args.length,1);called++;return true;},
+    tripAiResult:()=>JSON.stringify({data:[
+      {id:'models/gemini-4-neon'}, {id:'models/gemini-pro-latest'}, {id:'models/gemini-4-neon'},
+      {id:'models/gemini-3.8-live'}, {id:'models/future-preview'}, {id:'<invalid>'}
+    ]}), tripAiCancel(){}
+  },async()=>{
+    const models=await listTripModels(cfg,new AbortController().signal);
+    assert.deepEqual(new Set(models),new Set(['gemini-4-neon','gemini-pro-latest','gemini-3.8-live','future-preview']));
+    await assert.rejects(listTripModels({...cfg,baseUrl:config.baseUrl},new AbortController().signal));
+    assert.equal(called,1);
+  });
+});
+
+test('custom API catalogs reuse the provider endpoint, without following redirects or sending a prompt', async t=>{
+  const get=t.mock.method(globalThis,'fetch',async(url,opts)=>{
+    assert.equal(String(url),'https://example.test/v1/models');
+    assert.equal(opts.method,'GET');
+    assert.equal(opts.redirect,'error');
+    assert.equal(opts.body,undefined);
+    return new Response(JSON.stringify({data:[{id:'lab/new-model:free'}]}));
+  });
+  assert.deepEqual(await listTripModels(config,new AbortController().signal),['lab/new-model:free']);
+  assert.equal(get.mock.callCount(),1);
 });

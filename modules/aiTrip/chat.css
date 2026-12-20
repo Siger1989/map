@@ -25,6 +25,14 @@
 .trip-chat option {color:#141a19;background:white}
 .trip-chat label {display:grid;gap:4px;min-width:0}
 .trip-settings,.trip-stops,.trip-stop {display:grid;grid-template-columns:minmax(0,1fr);gap:11px}
+.trip-model {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:7px}
+.trip-model button {white-space:nowrap}
+.trip-meta button:first-child {overflow-wrap:anywhere;line-height:1.35;text-align:left}
+.trip-meta button+button {flex:none}
+.trip-proxy {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;border-top:1px solid #ffffff17;padding-top:10px}
+.trip-proxy summary {cursor:pointer;line-height:32px}
+.trip-proxy input {margin:4px 0 8px}
+.trip-proxy details button {margin:0 6px 4px 0;font-size:13px}
 .trip-stop {border-left:2px solid #4cddbd;gap:4px;padding-left:10px}
 .trip-stop b {font-size:14px}
 .trip-bubble {margin:0 0 12px;max-width:92%;white-space:pre-wrap;padding:10px 12px;border-radius:13px 13px 13px 3px;background:#ffffff0d;user-select:text;width:fit-content}

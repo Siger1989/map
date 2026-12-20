@@ -4,11 +4,15 @@ export type TripConfig = { baseUrl: string; model: string; key: string; deviceGe
 export const GEMINI_CHAT = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
 
 type TripNativeBridge = {
+  tripAiProxyInfo?: () => string;
+  tripAiProxySave?: (mode:string,address:string) => boolean;
   tripGeminiState?: () => 'ready' | 'locked' | 'empty' | '';
   tripGeminiUnlock?: (code:string) => boolean;
   tripGeminiSave?: (key:string) => boolean;
   tripGeminiClear?: () => boolean;
   tripGeminiStart?: (requestId:string, body:string) => boolean;
+  tripGeminiModels?: (requestId:string) => boolean;
+  tripAiModels?: (requestId:string, chatUrl:string, key:string) => boolean;
   tripAiStart?: (requestId: string, url: string, key: string, body: string) => boolean;
   tripAiResult?: (requestId: string) => string;
   tripAiCancel?: (requestId: string) => void;
@@ -17,6 +21,9 @@ const SYSTEM = '你是旅行攻略助手。只输出JSON对象 {"reply":"...","s
 const POLL_MS = 100;
 const TIMEOUT_MS = 55_000;
 function serviceError(code: unknown) {
+  if (code === -1) return new Error('未找到本机代理，请开启代理应用或在服务设置中填写本机 HTTP 代理地址。');
+  if (code === -2) return new Error('AI 连接或响应超时，请检查 AI 网络模式与代理端口。');
+  if (code === -3) return new Error('无法连接 AI 服务，请检查服务地址、网络模式和代理端口。');
   if (code === 401 || code === 403) return new Error('请核对密钥、API 项目和模型权限');
   if (code === 429) return new Error('请求受限，请核对 API 余额和频率限制');
   return new Error('攻略服务暂不可用');
@@ -88,24 +95,66 @@ export async function requestTrip(config: TripConfig, messages: TripChatMessage[
       return parseAnswer(data.choices[0].message.content);
     } catch (e) { if (signal.aborted) throw e; throw new Error(e instanceof Error && ['攻略响应格式无效', serviceError(401).message, serviceError(429).message].includes(e.message) ? e.message : '攻略服务暂不可用'); }
   }
+  const raw = await nativeResult(b,signal,id=>config.deviceGemini
+    ? b.tripGeminiStart!(id,body) : b.tripAiStart!(id,url,config.key,body));
+  return parseAnswer(responseContent(raw));
+}
+
+export async function listTripModels(config:TripConfig, signal:AbortSignal):Promise<string[]> {
+  signal.throwIfAborted();
+  const url = endpoint(config.baseUrl);
+  const b = tripBridge();
+  let data: unknown;
+  if (config.deviceGemini && (url !== GEMINI_CHAT || !b?.tripGeminiModels))
+    throw new Error('设备密钥仅限 Gemini 官方接口');
+  if (!config.deviceGemini && (!config.key.trim() || config.key.length > 4096 || /[\r\n]/.test(config.key)))
+    throw new Error('请先配置密钥，再刷新模型。');
+  if (b) {
+    if (!b.tripAiResult || !b.tripAiCancel || (!config.deviceGemini && !b.tripAiModels))
+      throw new Error('当前版本不支持刷新模型，请手动填写。');
+    const raw = await nativeResult(b,signal,id=>config.deviceGemini
+      ? b.tripGeminiModels!(id) : b.tripAiModels!(id,url,config.key),true);
+    data = JSON.parse(raw);
+  } else {
+    const res = await fetch(new URL('../models',url), {
+      method:'GET', redirect:'error', credentials:'omit', cache:'no-store', referrerPolicy:'no-referrer',
+      signal, headers:{authorization:'Bearer '+config.key},
+    });
+    if (!res.ok) throw serviceError(res.status);
+    try { data = await res.json(); } catch { throw new Error('服务未返回模型列表，请手动填写。'); }
+  }
+  const models = new Set<string>();
+  const items = (data as {data?:unknown}|null)?.data;
+  if (Array.isArray(items)) for (const item of items) {
+    if (typeof item?.id !== 'string') continue;
+    const name = url === GEMINI_CHAT ? item.id.replace(/^models\//,'') : item.id;
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.:/@+-]{0,199}$/.test(name) || /^(?:sk-|AQ\.|AIza)/i.test(name)
+        || (config.key.length >= 8 && name.includes(config.key))) continue;
+    models.add(name);
+    if (models.size >= 500) break;
+  }
+  if (!models.size) throw new Error('没有可选模型，请手动填写模型名称。');
+  return [...models].sort((a,b)=>a.localeCompare(b, 'en',{numeric:true}));
+}
+
+async function nativeResult(b:TripNativeBridge, signal:AbortSignal, start:(id:string)=>boolean, catalog=false) {
   const id = `trip-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   let finished = false;
   const cancel = () => { if (!finished) { finished = true; try { b.tripAiCancel!(id); } catch { /* ignore native failure */ } } };
   signal.addEventListener('abort', cancel, { once: true });
   try {
-    const started = config.deviceGemini ? b.tripGeminiStart!(id,body) : b.tripAiStart!(id,url,config.key,body);
+    const started = start(id);
     if (!started) throw new Error('攻略服务暂不可用');
-    const until = Date.now() + TIMEOUT_MS;
+    const until = Date.now() + (catalog ? 22_000 : TIMEOUT_MS);
     while (Date.now() < until) {
       signal.throwIfAborted();
-      const result = b.tripAiResult(id);
+      const result = b.tripAiResult!(id);
       if (result) {
         finished = true;
         let data: unknown;
         try { data = JSON.parse(result); } catch { throw new Error('攻略响应格式无效'); }
         if (data && typeof data === 'object' && 'shantuError' in data) throw serviceError('code' in data ? data.code : null);
-        const content = responseContent(result);
-        return parseAnswer(content);
+        return result;
       }
       await new Promise<void>((resolve, reject) => {
         const onAbort = () => { clearTimeout(timer); signal.removeEventListener('abort', onAbort); reject(signal.reason); };
@@ -113,6 +162,7 @@ export async function requestTrip(config: TripConfig, messages: TripChatMessage[
         signal.addEventListener('abort', onAbort, { once: true });
       });
     }
-    throw new Error('攻略请求超时');
+    if (catalog) throw new Error('刷新模型超时，请检查 AI 网络模式或手动填写。');
+    throw new Error('攻略请求超时，请检查服务设置中的 AI 网络模式和代理。');
   } finally { signal.removeEventListener('abort', cancel); if (!finished) cancel(); }
 }

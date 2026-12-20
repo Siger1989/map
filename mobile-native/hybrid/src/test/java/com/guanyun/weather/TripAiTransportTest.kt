@@ -88,6 +88,31 @@ class TripAiTransportTest {
         assertTrue(large.request("https://api.example/chat/completions", "key", "{}").contains("shantuError"))
     }
 
+    @Test fun proxyMissingDoesNotRetryOrLeakTheCredential() {
+        var attempts = 0
+        val transport = TripAiTransport({ true }, { attempts++; throw TripAiProxy.MissingProxyException() }, Executor { it.run() })
+        assertTrue(transport.start("proxy", "https://example.test/chat/completions", "secret", "{}"))
+        val result = transport.result("proxy")
+        assertTrue(result.contains("\"code\":-1"))
+        assertFalse(result.contains("secret"))
+        assertEquals(1, attempts)
+    }
+
+    @Test fun modelListIsGetOnSameServiceWithoutCredentialInUrlOrBody() {
+        lateinit var connection: FakeConnection
+        val transport = TripAiTransport({ true }, { url ->
+            FakeConnection(url, "{}".toByteArray()).also { connection = it }
+        }, Executor { it.run() })
+        assertTrue(transport.startModels("catalog", "https://api.example/v1beta/openai/chat/completions", "test"))
+        assertEquals("https://api.example/v1beta/openai/models", connection.url.toString())
+        assertEquals("GET", connection.capturedMethod)
+        assertFalse(connection.redirectsAllowed)
+        assertFalse(connection.outputClosed)
+        assertEquals("Bearer test", connection.authorization)
+        assertEquals("{}", transport.result("catalog"))
+        assertFalse(transport.startModels("catalog", "http://api.example/v1/chat/completions", "test"))
+    }
+
     private class FakeConnection(
         url: URL,
         private val response: ByteArray,

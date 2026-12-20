@@ -15,6 +15,7 @@ final class NativeBridge {
     private final AppFiles files;
     private String pending;
     private final DevicePlaceSearch devicePlaces;
+    private final TripAiProxy tripProxy;
     private final TripAiTransport tripAi;
     private final TripGeminiVault gemini;
     private static final String GEMINI_CHAT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
@@ -34,9 +35,15 @@ final class NativeBridge {
     final CompassSensor compass;
     final MotionSensor motion;
     final ArchiveOutput archive;
-    NativeBridge(MainActivity activity,AppFiles files) { this.activity=activity;this.files=files;this.devicePlaces=new DevicePlaceSearch(activity);this.tripAi=new TripAiTransport(activity::trustedForeground);this.gemini=new TripGeminiVault(activity);this.position=new ForegroundLocation(activity);this.compass=new CompassSensor(activity);this.motion=new MotionSensor(activity);this.archive=new ArchiveOutput(activity,files); }
+    NativeBridge(MainActivity activity,AppFiles files) { this.activity=activity;this.files=files;this.devicePlaces=new DevicePlaceSearch(activity);this.tripProxy=new TripAiProxy(activity);this.tripAi=new TripAiTransport(activity::trustedForeground,tripProxy::open);this.gemini=new TripGeminiVault(activity);this.position=new ForegroundLocation(activity);this.compass=new CompassSensor(activity);this.motion=new MotionSensor(activity);this.archive=new ArchiveOutput(activity,files); }
     @JavascriptInterface public String devicePlaceSearch(String query) { return activity.trustedForeground() ? devicePlaces.search(query) : ""; }
     @JavascriptInterface public String devicePlaceResult(String token) { return activity.trustedForeground() ? devicePlaces.result(token) : "{\"state\":\"error\",\"places\":[]}"; }
+    @JavascriptInterface public String tripAiProxyInfo() {
+        return activity.trustedForeground() ? tripProxy.info() : "{}";
+    }
+    @JavascriptInterface public boolean tripAiProxySave(String mode, String address) {
+        return activity.trustedForeground() && tripProxy.save(mode, address);
+    }
     @JavascriptInterface public String tripGeminiState() {
         if (!activity.trustedForeground()) return "";
         if (gemini.ready()) return "ready";
@@ -56,6 +63,14 @@ final class NativeBridge {
         if (!activity.trustedForeground()) return false;
         String key = gemini.load();
         return !key.isEmpty() && tripAi.start(requestId, GEMINI_CHAT, key, body);
+    }
+    @JavascriptInterface public boolean tripGeminiModels(String requestId) {
+        if (!activity.trustedForeground()) return false;
+        String key = gemini.load();
+        return !key.isEmpty() && tripAi.startModels(requestId, GEMINI_CHAT, key);
+    }
+    @JavascriptInterface public boolean tripAiModels(String requestId, String chatUrl, String key) {
+        return activity.trustedForeground() && tripAi.startModels(requestId, chatUrl, key);
     }
     @JavascriptInterface public boolean tripAiStart(String requestId,String url,String key,String body) { return activity.trustedForeground() && tripAi.start(requestId,url,key,body); }
     @JavascriptInterface public String tripAiResult(String requestId) { return activity.trustedForeground() ? tripAi.result(requestId) : ""; }
