@@ -437,6 +437,26 @@ bool GeoCamera::isSphereVisible(const CameraMatrices& m, const Vec3d& centerRte,
     return true;
 }
 
+double projectedBearingRotation(const CameraMatrices& camera, const Vec3d& rte,
+    double latDeg, double lonDeg, double bearingRad, int widthPx, int heightPx) {
+    const double lat = latDeg * kDegToRad;
+    const double lon = lonDeg * kDegToRad;
+    const Vec3d east = {-std::sin(lon), std::cos(lon), 0.0};
+    const Vec3d north = {-std::sin(lat) * std::cos(lon), -std::sin(lat) * std::sin(lon), std::cos(lat)};
+    const Vec3d forward = north * std::cos(bearingRad) + east * std::sin(bearingRad);
+    const double* m = camera.viewProjRte.m;
+    const auto projectRow = [m](const Vec3d& p, int row) {
+        return m[row] * p.x + m[row + 4] * p.y + m[row + 8] * p.z;
+    };
+    const double w = projectRow(rte, 3) + m[15];
+    if (w <= 1e-6) return 0.0;
+    // Differentiate the perspective divide along the local direction of travel.
+    const double dw = projectRow(forward, 3);
+    const double dx = (projectRow(forward, 0) * w - (projectRow(rte, 0) + m[12]) * dw) * widthPx;
+    const double dy = (projectRow(forward, 1) * w - (projectRow(rte, 1) + m[13]) * dw) * heightPx;
+    return std::hypot(dx, dy) > w * 1e-9 ? std::atan2(dx, -dy) : 0.0;
+}
+
 bool GeoCamera::project(double latDeg, double lonDeg, double altMeters, const ElevationQueryFn& elevFn, double& outX, double& outY) const {
     auto m = computeMatrices(elevFn);
     Vec3d world = geodeticToEcef(latDeg, lonDeg, altMeters);

@@ -9,9 +9,11 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.os.SystemClock;
+import android.util.Log;
 
 /** Periodically checks active recording sessions in the background and alerts the user if killed. */
 public final class RecordingWatchdog extends BroadcastReceiver {
+    private static final String TAG = "ShantuRecording";
     static final String ACTION_WATCHDOG = "com.guanyun.weather.RECORDING_WATCHDOG";
     static final String ALERT_CHANNEL = "trip-recording-alert";
     static final int ALERT_NOTIFICATION_ID = 52;
@@ -32,7 +34,9 @@ public final class RecordingWatchdog extends BroadcastReceiver {
                 SystemClock.elapsedRealtime() + WATCHDOG_INTERVAL_MS,
                 pending
             );
-        } catch (Exception ignored) { }
+        } catch (Exception error) {
+            Log.w(TAG, "Recording watchdog schedule failed: " + error.getClass().getSimpleName());
+        }
     }
 
     static void cancel(Context context) {
@@ -100,6 +104,7 @@ public final class RecordingWatchdog extends BroadcastReceiver {
                 return;
             }
             if (!expectedId.equals(RecordingService.activeSessionId())) {
+                Log.i(TAG, "Recording watchdog found a stopped service for an active checkpoint");
                 if (!RecordingService.recoverIfNeeded(context)) {
                     notifyInterrupted(context);
                 }
@@ -107,6 +112,8 @@ public final class RecordingWatchdog extends BroadcastReceiver {
                 RecordingService.nudgeFrozenIfNeeded(context, expectedId);
             }
             schedule(context);
-        } catch (Exception ignored) { }
+        } catch (Exception error) {
+            Log.w(TAG, "Recording watchdog check failed: " + error.getClass().getSimpleName());
+        }
     }
 }

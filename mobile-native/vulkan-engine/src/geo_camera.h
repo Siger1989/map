@@ -36,6 +36,10 @@ struct CameraMatrices {
 
 using ElevationQueryFn = std::function<double(double latDeg, double lonDeg)>;
 
+// Screen clockwise rotation for a north-pointing icon at the supplied camera-relative position.
+double projectedBearingRotation(const CameraMatrices& camera, const Vec3d& rte,
+    double latDeg, double lonDeg, double bearingRad, int widthPx, int heightPx);
+
 class GeoCamera {
 public:
     void setViewport(int widthPx, int heightPx, double density);

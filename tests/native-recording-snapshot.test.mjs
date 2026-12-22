@@ -65,3 +65,16 @@ test('failed native payloads do not poison cache and a recovered poll clears tra
   assert.notEqual(recovered, displayedError);
   assert.equal(recovered.error, '');
 });
+
+test('a course correction on an otherwise unchanged sample reaches the recording arrow', () => {
+  const read = nativeRecordingSnapshot();
+  const sample = { coordinates: [103, 30], time: 1800000000000, accuracy: 4, altitude: null, source: 'gps', speed: 6, heading: 0, headingAccuracy: 8 };
+  const snapshot = fix => read(JSON.stringify({ ...emptyRecording(), phase: 'recording', segments: [[fix]] }));
+  const original = snapshot(sample);
+  for (const change of [{ heading: 90 }, { speed: 2 }, { headingAccuracy: 30 }, { source: 'network' }]) {
+    const updated = snapshot({ ...sample, ...change });
+    assert.deepEqual(updated.segments[0][0], { ...sample, ...change });
+    assert.notEqual(updated.segments, original.segments);
+    assert.deepEqual(snapshot(sample).segments[0][0], sample);
+  }
+});

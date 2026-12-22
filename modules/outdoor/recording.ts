@@ -14,6 +14,11 @@ export type Fix = {
   time: number;
   accuracy: number;
   altitude: number | null;
+  // Optional for recordings made before course information was stored.
+  source?: 'gps' | 'network';
+  heading?: number;
+  headingAccuracy?: number;
+  speed?: number;
 };
 export type Recording = {
   style?: TrackStyle;

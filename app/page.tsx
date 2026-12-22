@@ -859,13 +859,16 @@ export default function Home() {
         : position.fix;
   const manualNavigationPose = useRef<ManualCameraPose | null>(null);
   const manualAngleGesture = useRef(false);
-  const motionHeading = useMotionHeading(cameraFix, guidance.active || position.direction === 'motion' || layers.outdoorContours === true);
+  // Recording also needs a travel arrow on a fixed or freely rotated map.
+  // Only motion-up mode should let that course turn the camera.
+  const recordingActive = recorder.record.phase === 'recording';
+  const motionHeading = useMotionHeading(cameraFix, recordingActive || guidance.active || position.direction === 'motion' || layers.outdoorContours === true);
   const directionHeading = position.direction === 'motion' ? motionHeading.heading : position.heading;
   const gpsDirectionFix = cameraFix && canFollow(cameraFix) && cameraFix.source !== 'network' && cameraFix.provider !== 'ip';
   const gpsCourse = gpsDirectionFix ? reliableGpsCourse(cameraFix) : null;
   const actualMotionHeading = gpsDirectionFix ? motionHeading.heading : null;
   const markerHeading = guidance.active || layers.outdoorContours ? actualMotionHeading : position.direction === 'device' ? position.heading :
-    position.direction === 'motion' ? actualMotionHeading : gpsCourse;
+    position.direction === 'motion' ? actualMotionHeading : gpsCourse ?? (recordingActive ? actualMotionHeading : null);
   const navigationSession = guidance.session;
   const navigationPath = guidance.rejoin?.route.coordinates ??
     (navigationSession?.offRoute ? undefined : navigationSession?.departurePending

@@ -250,6 +250,8 @@ export function useRecording() {
             coordinates: [p.coords.longitude, p.coords.latitude],
             accuracy: p.coords.accuracy,
             altitude: p.coords.altitude,
+            ...(p.coords.speed !== null && Number.isFinite(p.coords.speed) && p.coords.speed >= 0 ? { speed: p.coords.speed } : {}),
+            ...(p.coords.heading !== null && Number.isFinite(p.coords.heading) && p.coords.heading >= 0 && p.coords.heading < 360 ? { heading: p.coords.heading } : {}),
             time: p.timestamp,
           },
           Date.now(),

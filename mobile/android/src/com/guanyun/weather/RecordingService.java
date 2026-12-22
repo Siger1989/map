@@ -6,11 +6,13 @@ import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.location.*;
 import android.os.*;
+import android.util.Log;
 import java.util.HashMap;
 import java.util.Map;
 
 /** Explicit foreground recording survives WebView pause; no silent boot restart. */
 public final class RecordingService extends Service implements LocationListener {
+    private static final String TAG = "ShantuRecording";
     static final String EXPECTED_RECORDING_ID = "recording.expectedId";
     static final long FREEZE_HEARTBEAT_GAP_MS = 90_000L;
     static final long SILENT_LOCATION_GAP_MS = 180_000L;
@@ -23,7 +25,6 @@ public final class RecordingService extends Service implements LocationListener 
     private LocationManager manager;
     private PowerManager.WakeLock cpuLock;
     private long nextCpuLockRenewal;
-    private long nextWatchdogSchedule;
     private void renewCpuLock() {
         long now = SystemClock.elapsedRealtime();
         if (cpuLock.isHeld() && now < nextCpuLockRenewal) return;
@@ -33,6 +34,7 @@ public final class RecordingService extends Service implements LocationListener 
     }
     private final Handler scheduler = new Handler(Looper.getMainLooper());
     private final Map<String, Long> providerIntervals = new HashMap<>();
+    private final Map<String, LocationListener> providerListeners = new HashMap<>();
     private final Map<String, Long> providerActivity = new HashMap<>();
     private final Map<String, Long> providerLastElapsedFixNanos = new HashMap<>();
     private final Map<String, Long> providerLastWallFixTime = new HashMap<>();
@@ -58,10 +60,6 @@ public final class RecordingService extends Service implements LocationListener 
                 }
                 renewCpuLock();
                 configureRequests();
-                if (now >= nextWatchdogSchedule) {
-                    RecordingWatchdog.schedule(RecordingService.this);
-                    nextWatchdogSchedule = now + 2 * 60 * 1000L;
-                }
             } catch (SecurityException e) {
                 RecordingStore.error(RecordingService.this, "需要精确定位权限，恢复授权后将自动续录");
                 stopSelf();
@@ -96,12 +94,18 @@ public final class RecordingService extends Service implements LocationListener 
                     providerActivity.remove(name);
                     continue;
                 }
-                if (!Long.valueOf(interval).equals(providerIntervals.get(name)) ||
-                    now - providerActivity.getOrDefault(name, 0L) >= SILENT_PROVIDER_RETRY_MS) {
-                    // Android updates the listener/provider pair without unregistering the other provider.
-                    manager.requestLocationUpdates(name, interval, 0, this);
+                Long priorInterval = providerIntervals.get(name);
+                boolean silent = priorInterval != null &&
+                    now - providerActivity.getOrDefault(name, 0L) >= SILENT_PROVIDER_RETRY_MS;
+                if (silent) {
+                    Log.i(TAG, "Rebinding silent location provider: " + name);
+                    unbindProvider(name);
+                }
+                if (silent || !Long.valueOf(interval).equals(priorInterval)) {
+                    LocationListener listener = providerListeners.computeIfAbsent(name, ProviderListener::new);
+                    manager.requestLocationUpdates(name, interval, 0, listener, Looper.getMainLooper());
                     providerIntervals.put(name, interval);
-                    providerActivity.put(name, now);
+                    providerActivity.putIfAbsent(name, now);
                 }
                 available = true;
             } catch (IllegalArgumentException | SecurityException unavailableProvider) {
@@ -110,6 +114,36 @@ public final class RecordingService extends Service implements LocationListener 
             }
         }
         if (!available) RecordingStore.error(this, "定位信号不可用；恢复后将自动继续");
+    }
+    private final class ProviderListener implements LocationListener {
+        private final String provider;
+
+        ProviderListener(String provider) { this.provider = provider; }
+
+        @Override public void onLocationChanged(Location location) {
+            if (providerListeners.get(provider) == this) RecordingService.this.onLocationChanged(location);
+        }
+        @Override public void onProviderEnabled(String name) {
+            if (providerListeners.get(provider) == this) RecordingService.this.onProviderEnabled(name);
+        }
+        @Override public void onProviderDisabled(String name) {
+            if (providerListeners.get(provider) == this) RecordingService.this.onProviderDisabled(name);
+        }
+        @Override public void onStatusChanged(String name, int status, Bundle extras) { }
+    }
+    private void unbindProvider(String name) {
+        LocationListener listener = providerListeners.remove(name);
+        providerIntervals.remove(name);
+        providerActivity.remove(name);
+        if (listener != null && manager != null) manager.removeUpdates(listener);
+    }
+    private void unbindProviders() {
+        for (String name : PROVIDERS) {
+            try { unbindProvider(name); }
+            catch (IllegalArgumentException | SecurityException error) {
+                Log.w(TAG, "Location provider cleanup failed: " + name + " (" + error.getClass().getSimpleName() + ")");
+            }
+        }
     }
     private boolean observeMotion(Location p) {
         if (motionAnchor == null) { motionAnchor = new Location(p); lastMotion = SystemClock.elapsedRealtime(); return true; }
@@ -151,13 +185,17 @@ public final class RecordingService extends Service implements LocationListener 
         try {
             String expectedId = RecordingStore.recoverableSessionId(context);
             if (expectedId == null) return false;
-            if (expectedId.equals(activeSessionId)) return true;
+            if (expectedId.equals(activeSessionId)) {
+                nudgeFrozenIfNeeded(context, expectedId);
+                return true;
+            }
             if (context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return false;
             Intent intent = new Intent(context, RecordingService.class).setAction("recover")
                 .putExtra(EXPECTED_RECORDING_ID, expectedId);
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent); else context.startService(intent);
             return true;
-        } catch (Exception ignored) {
+        } catch (Exception error) {
+            Log.w(TAG, "Recording recovery start failed: " + error.getClass().getSimpleName());
             /* Keep the active checkpoint intact for the next foreground retry. */
             RecordingWatchdog.notifyInterrupted(context);
             RecordingStore.error(context, "后台记录被系统中断，打开山兔后自动继续");
@@ -165,18 +203,17 @@ public final class RecordingService extends Service implements LocationListener 
         }
     }
     private void handleFreezeRecovery(long gapMs) {
-        providerIntervals.clear();
-        providerActivity.clear();
+        unbindProviders();
         nextCpuLockRenewal = 0L;
         renewCpuLock();
         int gapSec = (int) Math.max(1L, Math.min(86_400L, gapMs / 1000L));
         RecordingPreferences.recordBackgroundFreeze(this, System.currentTimeMillis(), gapSec);
         int mins = Math.max(1, (int) Math.round(gapSec / 60.0));
-        RecordingStore.setQuality("后台曾被系统冻结约 " + mins + " 分钟，已自动恢复定位；建议开启系统后台防冻结设置");
+        Log.i(TAG, "Retrying location after recording heartbeat gap: " + gapSec + "s");
+        RecordingStore.setQuality("后台曾被系统冻结约 " + mins + " 分钟，已尝试恢复定位；建议开启系统后台防冻结设置");
     }
     private void forceRebindProviders() {
-        providerIntervals.clear();
-        providerActivity.clear();
+        unbindProviders();
         nextCpuLockRenewal = 0L;
         refreshRequestsSoon();
     }
@@ -195,7 +232,13 @@ public final class RecordingService extends Service implements LocationListener 
             RecordingWatchdog.notifyInterrupted(context, "后台记录曾被系统冻结约 " + mins + " 分钟，点按检查防冻结设置");
         }
         RecordingService instance = activeInstance;
-        if (instance != null) instance.scheduler.post(instance::forceRebindProviders);
+        if (instance != null) instance.scheduler.post(() -> {
+            if (activeInstance != instance || !expectedId.equals(activeSessionId)) return;
+            // Foreground checks run every 30 s. Don't interrupt a new GPS lock attempt
+            // on each check when only the location stream (not the CPU) went quiet.
+            if (heartbeatGap >= FREEZE_HEARTBEAT_GAP_MS) instance.forceRebindProviders();
+            else instance.refreshRequestsSoon();
+        });
         return true;
     }
     @Override public int onStartCommand(Intent intent,int flags,int id) {
@@ -218,7 +261,7 @@ public final class RecordingService extends Service implements LocationListener 
                 if (activeSessionId != null && activeSessionId.equals(RecordingStore.recoverableSessionId(this))) {
                     activeInstance = this;
                     RecordingWatchdog.clearInterrupted(this);
-                    RecordingWatchdog.schedule(this);
+                    nudgeFrozenIfNeeded(this, activeSessionId);
                     return START_STICKY;
                 }
                 if (!RecordingStore.recover(this, expectedId)) { stopSelf(id); return START_NOT_STICKY; }
@@ -240,14 +283,16 @@ public final class RecordingService extends Service implements LocationListener 
             lastHeartbeatElapsed = nowElapsed;
             lastLocationElapsed = nowElapsed;
             RecordingWatchdog.clearInterrupted(this);
+            // Heartbeats may run more frequently than the alarm. Only start the chain here;
+            // the watchdog itself schedules each subsequent check after delivery.
             RecordingWatchdog.schedule(this);
-            nextWatchdogSchedule = SystemClock.elapsedRealtime() + 2 * 60 * 1000L;
             renewCpuLock();
             lastMotion = SystemClock.elapsedRealtime(); motionAnchor = null;
             scheduler.removeCallbacks(refreshPolicy);
             scheduler.post(refreshPolicy);
         } catch (Exception e) {
             if ("recover".equals(action)) {
+                Log.w(TAG, "Recording service recovery failed: " + e.getClass().getSimpleName());
                 // A recovery failure must not turn the disk checkpoint into an explicit pause.
                 RecordingWatchdog.notifyInterrupted(this);
                 RecordingStore.error(this, "后台记录被系统中断，打开山兔后自动继续");
@@ -303,7 +348,7 @@ public final class RecordingService extends Service implements LocationListener 
         lastHeartbeatElapsed = 0L;
         lastLocationElapsed = 0L;
         scheduler.removeCallbacks(refreshPolicy);
-        if (manager != null) manager.removeUpdates(this);
+        unbindProviders();
         if(cpuLock!=null && cpuLock.isHeld()) cpuLock.release();
         // Explicit pause/finish already persist their state; process recreation may recover an active session.
         stopForeground(STOP_FOREGROUND_REMOVE); super.onDestroy();

@@ -771,19 +771,21 @@ internal class ShantuVulkanController private constructor(
 
         val pos = positionState?.fix
         if (pos != null && pos.latitude.isFinite() && pos.longitude.isFinite()) {
-            val arrowKey = 0x47505341L // "GPSA"
-            if (!uploadedSprites.contains(arrowKey)) {
-                val bmp = buildGpsArrowBitmap()
-                ensureSpriteUploaded(arrowKey, bmp)
+            val heading = (positionState?.headingDegrees ?: pos.courseDegrees)
+                ?.takeIf { it.isFinite() && it in 0.0..<360.0 }
+            // GPSA carries a geographic bearing; GPSD is the directionless dot.
+            val key = if (heading != null) 0x47505341L else 0x47505344L
+            if (key !in uploadedSprites) {
+                val bmp = buildGpsPositionBitmap(heading != null)
+                ensureSpriteUploaded(key, bmp)
                 bmp.recycle()
             }
             val sizePx = (36.0 * cssScale).toFloat()
-            val headingDeg = positionState?.headingDegrees ?: pos.courseDegrees ?: 0.0
-            val headingRad = (headingDeg * PI / 180.0).toFloat()
+            val headingRad = ((heading ?: 0.0) * PI / 180.0).toFloat()
             combined += MarkerRecord(
                 id = "", lat = pos.latitude, lon = pos.longitude, title = "", icon = "gps",
                 color = Color.WHITE, widthPx = sizePx, heightPx = sizePx,
-                anchorX = 0.5f, anchorY = 0.5f, rotationRad = headingRad, texKey = arrowKey,
+                anchorX = 0.5f, anchorY = 0.5f, rotationRad = headingRad, texKey = key,
             )
         }
 
@@ -1358,13 +1360,20 @@ internal class ShantuVulkanController private constructor(
         return bmp
     }
 
-    private fun buildGpsArrowBitmap(): Bitmap {
+    private fun buildGpsPositionBitmap(directional: Boolean): Bitmap {
         val d = cssScale.toFloat()
         val s = (38f * d).toInt().coerceAtLeast(36)
         val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val cx = s * 0.5f; val cy = s * 0.5f
         c.drawCircle(cx, cy, s * 0.44f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(64, 56, 178, 255) })
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(42, 168, 255) }
+        val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f * d; color = Color.WHITE }
+        if (!directional) {
+            c.drawCircle(cx, cy, s * 0.22f, fill)
+            c.drawCircle(cx, cy, s * 0.22f, outline)
+            return bmp
+        }
         val path = Path().apply {
             moveTo(cx, s * 0.14f)
             lineTo(s * 0.78f, s * 0.80f)
@@ -1372,8 +1381,8 @@ internal class ShantuVulkanController private constructor(
             lineTo(s * 0.22f, s * 0.80f)
             close()
         }
-        c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(42, 168, 255) })
-        c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f * d; color = Color.WHITE })
+        c.drawPath(path, fill)
+        c.drawPath(path, outline)
         return bmp
     }
 

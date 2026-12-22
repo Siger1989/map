@@ -9,6 +9,8 @@ import android.content.Intent
 import android.location.Location
 import android.location.LocationManager
 import android.database.sqlite.SQLiteDatabase
+import android.os.Looper
+import java.time.Duration
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -79,6 +81,40 @@ class RecordingRecoveryTest {
         } finally {
             controller.destroy()
         }
+    }
+
+    @Test fun acceptedGpsCourseSurvivesStorageAndRejectedOrNetworkFixesCannotSteer() {
+        RecordingStore.command(context, "clear")
+        RecordingStore.command(context, "start")
+        val now = System.currentTimeMillis()
+        RecordingStore.add(context, location(103.0, 30.0, now - 25_000L).apply {
+            bearing = 90f
+            speed = 7f
+            bearingAccuracyDegrees = 4f
+        })
+        RecordingStore.add(context, location(103.0005, 30.0, now - 12_000L, accuracy = 100f).apply {
+            bearing = 270f
+            speed = 8f
+        })
+        val snapshot = JSONObject(RecordingStore.snapshot(context))
+        assertEquals(1, pointCount(snapshot))
+        val point = snapshot.getJSONArray("segments").getJSONArray(0).getJSONObject(0)
+        assertEquals("gps", point.getString("source"))
+        assertEquals(90, point.getInt("heading"))
+        assertEquals(4, point.getInt("headingAccuracy"))
+        assertEquals(7, point.getInt("speed"))
+        setStoreField("lastGpsAcceptedAt", now - 25_000L)
+        RecordingStore.add(context, location(103.001, 30.0, now, LocationManager.NETWORK_PROVIDER).apply {
+            bearing = 180f
+            speed = 9f
+        })
+        val network = JSONObject(RecordingStore.snapshot(context)).getJSONArray("segments").getJSONArray(0).getJSONObject(1)
+        assertEquals("network", network.getString("source"))
+        assertFalse(network.has("heading"))
+        assertFalse(network.has("speed"))
+        val noCourse = RecordingStore.recordingPoint(location(103.001, 30.0, now))
+        assertFalse(noCourse.has("heading"))
+        assertFalse(noCourse.has("speed"))
     }
 
     @Test fun gpsPreferredOverNetworkFor20sThenNetworkFillsGapsAndResetsOnNewStart() {
@@ -172,6 +208,49 @@ class RecordingRecoveryTest {
         pauseController.get().onStartCommand(Intent(context, RecordingService::class.java).setAction("pause"), 0, 2)
         assertTrue(shadowOf(alarms).scheduledAlarms.isEmpty())
         pauseController.destroy()
+    }
+
+    @Test fun recordingHeartbeatDoesNotKeepPostponingTheWatchdogAlarm() {
+        val controller = Robolectric.buildService(RecordingService::class.java).create()
+        try {
+            assertEquals(RecordingService.START_STICKY, controller.get().onStartCommand(null, 0, 1))
+            val alarms = shadowOf(context.getSystemService(AlarmManager::class.java))
+            val originalDeadline = alarms.scheduledAlarms.single().triggerAtTime
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(3))
+            assertEquals(originalDeadline, alarms.scheduledAlarms.single().triggerAtTime)
+            controller.get().onStartCommand(Intent(context, RecordingService::class.java).setAction("pause"), 0, 2)
+            assertTrue(alarms.scheduledAlarms.isEmpty())
+            RecordingWatchdog().onReceive(context, Intent(RecordingWatchdog.ACTION_WATCHDOG))
+            assertTrue("a queued alarm cannot restart a paused session", alarms.scheduledAlarms.isEmpty())
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test fun silentGpsGetsANewListenerWithoutUnregisteringWorkingNetworkProvider() {
+        val controller = Robolectric.buildService(RecordingService::class.java).create()
+        try {
+            val service = controller.get()
+            val manager = shadowOf(service.getSystemService(LocationManager::class.java))
+            manager.setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+            manager.setProviderEnabled(LocationManager.NETWORK_PROVIDER, true)
+            assertEquals(RecordingService.START_STICKY, service.onStartCommand(null, 0, 1))
+            val looper = shadowOf(Looper.getMainLooper())
+            looper.idle()
+            val oldGps = manager.getLocationUpdateListeners(LocationManager.GPS_PROVIDER).single()
+            val network = manager.getLocationUpdateListeners(LocationManager.NETWORK_PROVIDER).single()
+            looper.idleFor(Duration.ofSeconds(110))
+            network.onLocationChanged(location(103.0, 30.0, System.currentTimeMillis(), provider = LocationManager.NETWORK_PROVIDER))
+            looper.idleFor(Duration.ofSeconds(20))
+            assertTrue(oldGps !== manager.getLocationUpdateListeners(LocationManager.GPS_PROVIDER).single())
+            assertTrue(network === manager.getLocationUpdateListeners(LocationManager.NETWORK_PROVIDER).single())
+
+            val before = pointCount(JSONObject(RecordingStore.snapshot(context)))
+            oldGps.onLocationChanged(location(103.1, 30.1, System.currentTimeMillis() + 1))
+            assertEquals("queued fixes from the removed GPS listener are ignored", before, pointCount(JSONObject(RecordingStore.snapshot(context))))
+        } finally {
+            controller.destroy()
+        }
     }
 
     @Test fun staleHeartbeatWithSameActiveSessionTriggersFreezeNoticeAndRebinds() {

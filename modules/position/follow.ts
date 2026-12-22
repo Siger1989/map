@@ -6,12 +6,18 @@ import type { PositionFix } from './types.ts';
 export function recordingPosition(record: Recording): PositionFix | null {
   for (let i = record.segments.length - 1; i >= 0; i--) {
     const point = record.segments[i].at(-1);
-    if (point)
+    if (point) {
+      const { source, heading, speed, headingAccuracy } = point;
       return {
         coordinates: point.coordinates,
         accuracy: point.accuracy,
         timestamp: point.time,
+        ...(source === 'gps' || source === 'network' ? { source } : {}),
+        ...(typeof heading === 'number' && Number.isFinite(heading) && heading >= 0 && heading < 360 ? { heading } : {}),
+        ...(typeof speed === 'number' && Number.isFinite(speed) && speed >= 0 ? { speed } : {}),
+        ...(typeof headingAccuracy === 'number' && Number.isFinite(headingAccuracy) && headingAccuracy >= 0 ? { headingAccuracy } : {}),
       };
+    }
   }
   return null;
 }

@@ -23,8 +23,20 @@ export function useMotionHeading(fix: PositionFix | null, enabled: boolean) {
       const next=model.update(current.current,now,quiet);
       setState(previous=>previous.heading===next.heading&&previous.status===next.status?previous:next);
     };
+    const visibility=()=>{
+      if(document.hidden)return;
+      acceleration=null;
+      model.resetMovement();
+      update();
+    };
+    document.addEventListener('visibilitychange',visibility);
     update();const timer=setInterval(update,500);
-    return()=>{clearInterval(timer);window.removeEventListener('devicemotion',motion);bridge?.motionEnabled?.(false);};
+    return()=>{
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange',visibility);
+      window.removeEventListener('devicemotion',motion);
+      bridge?.motionEnabled?.(false);
+    };
   },[enabled]);
   return state;
 }

@@ -33,6 +33,10 @@ export function nativeRecordingSnapshot() {
               fix.time === old.time &&
               fix.accuracy === old.accuracy &&
               fix.altitude === old.altitude &&
+              fix.source === old.source &&
+              fix.speed === old.speed &&
+              fix.heading === old.heading &&
+              fix.headingAccuracy === old.headingAccuracy &&
               fix.coordinates[0] === old.coordinates[0] &&
               fix.coordinates[1] === old.coordinates[1]
             );

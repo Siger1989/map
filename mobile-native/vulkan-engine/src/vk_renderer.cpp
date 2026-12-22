@@ -2443,7 +2443,11 @@ bool VulkanRenderer::drawFrame() {
             const bool sonar = mk.textureKey == 0x534F4E52ULL;
             const bool anchor = mk.textureKey == 0x414E4348ULL;
             const auto motion = markerMotionFrame(mk.selectedCssScale, motionElapsed, sonar);
-            bpc.rtePosAndRot = {static_cast<float>(rte.x), static_cast<float>(rte.y), static_cast<float>(rte.z), mk.rotationRad};
+            // Only GPSA carries a geographic bearing. Other markers keep their screen rotation.
+            const float rotation = mk.textureKey == 0x47505341ULL
+                ? static_cast<float>(projectedBearingRotation(cam, rte, mk.lat, mk.lon, mk.rotationRad, logicalW, logicalH))
+                : mk.rotationRad;
+            bpc.rtePosAndRot = {static_cast<float>(rte.x), static_cast<float>(rte.y), static_cast<float>(rte.z), rotation};
             float width = mk.widthPx;
             float height = mk.heightPx;
             float anchorY = mk.anchorY;

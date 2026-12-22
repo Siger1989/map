@@ -42,7 +42,7 @@ export function reliableGpsCourse(fix: PositionFix): number | null {
   return accuracy <= 12 && speed >= 2.2 ? heading : null;
 }
 
-type CourseCandidate = { heading: number; timestamp: number; count: number };
+type CourseCandidate = { heading: number; timestamp: number };
 
 /** Acceleration can help distinguish rest, but never establishes absolute direction. */
 export class MotionHeading {
@@ -50,6 +50,12 @@ export class MotionHeading {
   private timestamp = 0;
   private heading: number | null = null;
   private turnCandidate: CourseCandidate | null = null;
+
+  /** A visibility gap provides no continuous displacement or turn confirmation. */
+  resetMovement() {
+    this.anchor = null;
+    this.turnCandidate = null;
+  }
 
   private acceptCourse(course: number, timestamp: number) {
     const normalized = wrapHeading(course);
@@ -74,7 +80,7 @@ export class MotionHeading {
         this.turnCandidate = null;
         this.heading = wrapHeading(this.heading + difference * 0.78);
       } else {
-        this.turnCandidate = { heading: normalized, timestamp, count: 1 };
+        this.turnCandidate = { heading: normalized, timestamp };
       }
       return;
     }
@@ -97,8 +103,7 @@ export class MotionHeading {
     ) return result('等待新定位，运动方向保持不变');
 
     if (fix.source === 'network' || fix.provider === 'ip' || fix.accuracy > 30) {
-      this.anchor = null;
-      this.turnCandidate = null;
+      this.resetMovement();
       return result('等待较准确的GPS定位');
     }
     if (fix.timestamp <= this.timestamp)

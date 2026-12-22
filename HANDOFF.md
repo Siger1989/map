@@ -1,5 +1,7 @@
 # 山兔项目进度总结与接手交接
 
+> **2026-12-22 / Vulkan 0.2.290（构建 297）**。录轨保留合格 GPS 航向，自由模式箭头随行进方向变化，运动朝上模式随转弯旋转地图。后台检查不再被心跳反复顺延，长时间无回调时单独重订阅定位源。模拟器结果和真机验收条件见[录轨定位与转向](docs/recording-gps-vk290.md)。
+
 > **核对日期**：2026-12-20
 > **接手顺序**：先读本页，再读 [CURRENT_STATE.md](CURRENT_STATE.md) 和 [AGENTS.md](AGENTS.md)；按任务范围查阅 [项目四项规则](docs/project-rules.md) 与 [历史交接](docs/agent-handoff.md)。
 

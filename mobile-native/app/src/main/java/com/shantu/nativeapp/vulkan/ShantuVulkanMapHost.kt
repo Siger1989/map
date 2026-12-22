@@ -1037,7 +1037,9 @@ class ShantuVulkanMapHost(
         val lon = coords.optDouble(0, Double.NaN)
         val lat = coords.optDouble(1, Double.NaN)
         if (!lat.isFinite() || !lon.isFinite()) return
-        val heading = state.optDouble("positionHeading", pos.optDouble("heading", Double.NaN)).takeIf(Double::isFinite)
+        // An explicit null means the web heading policy found no reliable direction.
+        val heading = (if (state.has("positionHeading")) state.optDouble("positionHeading", Double.NaN)
+            else pos.optDouble("heading", Double.NaN)).takeIf { it.isFinite() && it in 0.0..<360.0 }
         val now = System.currentTimeMillis()
         val fix = NativePositionFix(
             latitude = lat,

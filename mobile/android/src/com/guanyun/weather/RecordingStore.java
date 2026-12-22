@@ -350,6 +350,27 @@ final class RecordingStore {
         } catch (Exception ignored) { }
     }
 
+    // Keep the course with the accepted sample. A later, rejected location must
+    // not steer the arrow, and network fixes must never imply GPS direction.
+    static JSONObject recordingPoint(Location p) throws Exception {
+        JSONObject point = new JSONObject()
+            .put("coordinates", new JSONArray().put(p.getLongitude()).put(p.getLatitude()))
+            .put("time", p.getTime()).put("accuracy", p.getAccuracy())
+            .put("altitude", p.hasAltitude() && Double.isFinite(p.getAltitude()) ? p.getAltitude() : JSONObject.NULL);
+        if (!android.location.LocationManager.GPS_PROVIDER.equals(p.getProvider())) {
+            return point.put("source", "network");
+        }
+        point.put("source", "gps");
+        if (p.hasSpeed() && Float.isFinite(p.getSpeed()) && p.getSpeed() >= 0)
+            point.put("speed", p.getSpeed());
+        if (p.hasBearing() && Float.isFinite(p.getBearing()) && p.getBearing() >= 0 && p.getBearing() < 360) {
+            point.put("heading", p.getBearing());
+            if (p.hasBearingAccuracy() && Float.isFinite(p.getBearingAccuracyDegrees()) && p.getBearingAccuracyDegrees() >= 0)
+                point.put("headingAccuracy", p.getBearingAccuracyDegrees());
+        }
+        return point;
+    }
+
     static synchronized void add(Context c, Location p) throws Exception {
         JSONObject value = load(c);
         long now = System.currentTimeMillis();
@@ -377,7 +398,7 @@ final class RecordingStore {
                 policy.getInt("intervalSeconds"), moveMetres,
                 policy.getInt("stationarySeconds"), policy.getBoolean("distanceOnly"))) return;
         }
-        JSONObject point = new JSONObject().put("coordinates",new JSONArray().put(p.getLongitude()).put(p.getLatitude())).put("time",p.getTime()).put("accuracy",p.getAccuracy()).put("altitude",p.hasAltitude()?p.getAltitude():JSONObject.NULL);
+        JSONObject point = recordingPoint(p);
         db.beginTransaction();
         try {
             insertPoint(db, value.optString("id"), segmentIndex, pointCount, point);
